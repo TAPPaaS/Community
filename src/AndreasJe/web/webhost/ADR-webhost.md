@@ -3,12 +3,12 @@
 | | |
 |---|---|
 | **Status** | **Proposed** — every decision is built and tested on a TAPPaaS cluster. |
-| **Version** | 0.7 |
+| **Version** | 0.8 |
 | **Date** | 2026-11-04 |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships. |
 | **Depends on** | ADR-007b (Apps), ADR-007f (Manager → Controller → Service), ADR-020 (declared-field change model), ADR-023 (proxy access rules), ADR-035 (module managers), ADR-038 (declarations; under review), ADR-039 (alert rules). |
-| **Changelog** | v0.7 (2026-11-04) — D24 extended with the portal's second design: dashboard home, mobile-first layouts, one time format. v0.6 (2026-11-03) — D25 states how the line reaches pages and that toggling only reloads the site's web server; D26 a site's first schema comes from its release. v0.5 (2026-11-02) — D25 visitor analytics, bundled and off until a site asks. v0.4 (2026-10-31) — D24 a portal people can read on their own; D20 extended with the pull log. v0.3 (2026-10-31) — D21 data folders, D22 PHP-FPM reload, D23 deploy target; D19 and D7 checked against the code. v0.2 (2026-10-31) — D17 site portal, D18 release inspection; webhost-manager registered by the platform. v0.1 (2026-10-31) — first published version. |
+| **Changelog** | v0.8 (2026-11-04) — D27 crawlers are seen, verified and governed per site (proposed, not built yet). v0.7 (2026-11-04) — D24 extended with the portal's second design: dashboard home, mobile-first layouts, one time format. v0.6 (2026-11-03) — D25 states how the line reaches pages and that toggling only reloads the site's web server; D26 a site's first schema comes from its release. v0.5 (2026-11-02) — D25 visitor analytics, bundled and off until a site asks. v0.4 (2026-10-31) — D24 a portal people can read on their own; D20 extended with the pull log. v0.3 (2026-10-31) — D21 data folders, D22 PHP-FPM reload, D23 deploy target; D19 and D7 checked against the code. v0.2 (2026-10-31) — D17 site portal, D18 release inspection; webhost-manager registered by the platform. v0.1 (2026-10-31) — first published version. |
 
 This is a living document: a decision is changed in place, its status updated and the change noted in the changelog. How each decision is built is in [DESIGN.md](DESIGN.md).
 
@@ -183,6 +183,16 @@ The container's memory limit is 2 GB, which is a limit, not a reservation. It is
 ### D26 — A site's first schema comes from its release
 
 A site with a database can name a file of its release in `options.dbInit` (`.sql`, or `.js` for MongoDB). The site agent loads it once, only into a database that has no tables, using the site's own database user, so the file can do nothing the site could not. A database with data is never touched. The outcome is recorded on the site and shown in the portal; a failed or refused file is not retried for the same release.
+
+### D27 — Crawlers are seen, verified and governed per site
+
+*Proposed; not built yet.*
+
+Visitor analytics (D25) count browsers that run the tracker; crawlers do not, so they are invisible there. Webhost sees them in the sites' own access logs instead: the log keeps the `User-Agent` (other request headers stay dropped, client addresses stay masked) and a pinned list of known crawlers names each one and its operator: AI training and answer crawlers (OpenAI, Anthropic, Mistral, Perplexity, Meta, ByteDance, Common Crawl, …) and search engines (Google, Bing, …). A crawler counts as verified only when its address is in the ranges its operator publishes; the full address is used for that check at request time and never stored. The list and the ranges are refreshed through the webhost container and pinned like other components (D6).
+
+Each site chooses a policy in the portal: allow everything; allow search, block AI training; or block all AI crawlers. Webhost writes the matching `robots.txt` and adds rules to the site's web server that refuse blocked crawlers and anything claiming to be a known crawler from outside its operator's ranges, before the site sees the request. The portal shows per site which crawlers came, verified or claimed, how often, which pages, and whether they kept to `robots.txt`.
+
+This is crawler control, not a web application firewall: attack patterns are stopped before a release goes live (D18), and stock Caddy covers the rules above. The firewall's shared proxy is the stronger enforcement point for all sites; until the platform offers it, enforcement is per site.
 
 ## Fallbacks for core gaps
 
