@@ -60,7 +60,7 @@ class Portal(BaseHTTPRequestHandler):
     def redirect(self, to):
         self.send(303, "", headers={"Location": to})
 
-    def fail(self, code, msg, who=None):
+    def fail(self, code, msg, who=None, home="/"):
         titles = {400: "That did not work.", 401: "You are not signed in.", 403: "You cannot do that.", 404: "We cannot find that page.",
                   409: "That cannot be done right now.", 413: "That file is too big.", 503: "The portal is not ready yet."}
         if code == 404 and who is None:
@@ -83,7 +83,8 @@ class Portal(BaseHTTPRequestHandler):
                      '<section class="card"><h2>You have no sites yet</h2><p class="src">Create one and it will be listed here.</p>'
                      '<div class="actions"><a class="btn" href="/new">Create your first site</a></div></section>')
         else:
-            yours = '<div class="actions" style="justify-content:flex-start"><a class="btn" href="/">Go to your sites</a></div>'
+            label = "Open the portal" if home != "/" else "Go to your sites"
+            yours = f'<div class="actions" style="justify-content:flex-start"><a class="btn" href="{esc(home)}">{label}</a></div>'
         body = (f'<style>.siterow{{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;min-height:44px;padding:8px 4px;border-top:1px solid var(--div);'
                 f'text-decoration:none;color:var(--ink);border-radius:8px}}.siterow:hover{{background:var(--soft);color:var(--ink)}}</style>'
                 f'<div style="max-width:760px;display:flex;flex-direction:column;gap:20px"><div><div class="src" style="margin-bottom:4px">Error {code}</div>'
@@ -93,7 +94,8 @@ class Portal(BaseHTTPRequestHandler):
     def identify(self):
         conf = self.server.conf
         if self.client_address[0] != conf.get("firewall"):
-            self.fail(403, "Reach the portal through its address, not the container.")
+            addr = self.server.conf.get("address", "")
+            self.fail(403, f"The portal only answers through its address{', ' + addr if addr else ''}, where you sign in first.", home=addr or "/")
             return None
         key = load(KEY, None)
         if not key:

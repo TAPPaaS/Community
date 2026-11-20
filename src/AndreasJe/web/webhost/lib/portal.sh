@@ -48,9 +48,9 @@ portal_settings() {
     base="$(jq -r '.tappaas.domain // empty' "${WEBHOST_CONFIG_DIR}/configuration.json")"
     for tj in "${WEBHOST_ROOT}"/templates/*/template.json "${CUSTOM_TEMPLATE_DIR}"/*/template.json; do
         [[ -f "${tj}" ]] || continue; jq -c '{name: .template, runtime, summary, group, label, guide: (.guide // []), hint: (.hint // null), database: (.database // "none"), app: (.app // null)}' "${tj}"
-    done | jq -sc --arg fw "${fw}" --arg base "${base}" --argjson g "${PORTAL_GROUPS}" --argjson a "${PORTAL_ADMIN_GROUPS}" \
+    done | jq -sc --arg fw "${fw}" --arg base "${base}" --arg addr "$(portal_domain)" --argjson g "${PORTAL_GROUPS}" --argjson a "${PORTAL_ADMIN_GROUPS}" \
         --argjson lim "${PORTAL_SITE_LIMIT}" --argjson mb "${PORTAL_MAX_UPLOAD_MB}" \
-        '{listen: "0.0.0.0:8080", firewall: $fw, base_domain: $base, groups: $g, admin_groups: $a,
+        '{listen: "0.0.0.0:8080", firewall: $fw, base_domain: $base, address: ("https://" + $addr), groups: $g, admin_groups: $a,
           site_limit: $lim, max_upload_mb: $mb, templates: .}'
 }
 
