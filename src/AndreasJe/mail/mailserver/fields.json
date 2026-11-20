@@ -1,0 +1,70 @@
+{
+  "scope": "module",
+  "description": "Fields of the mailserver module itself (SPEC section 8.2).",
+  "fields": {
+    "mailDomain": {
+      "description": "The mail domain. Never the site domain: internal DNS answers every name under it with Caddy's address. Unset, the server runs as mail.invalid.example with a self-signed certificate.",
+      "type": "string",
+      "default": null,
+      "example": "example.org"
+    },
+    "authBackend": {
+      "description": "Where logins are checked.",
+      "type": "string",
+      "values": {
+        "local": "Two generated test accounts (test1@, test2@). Bring-up only; the exposure gate refuses it",
+        "ldap": "The Authentik LDAP outpost on the VM; logins with app passwords"
+      },
+      "default": "local",
+      "example": "ldap"
+    },
+    "postmasterTarget": {
+      "description": "Mailbox that receives postmaster@ and abuse@.",
+      "type": "string",
+      "default": "test1@<mailDomain>",
+      "example": "admin@example.org"
+    },
+    "mailQuota": {
+      "description": "Per-mailbox quota.",
+      "type": "string",
+      "default": "5G",
+      "example": "10G"
+    },
+    "virusScanning": {
+      "description": "ClamAV scanning through Rspamd. On needs about 2 GB more memory (cluster:vm memory 4096).",
+      "type": "boolean",
+      "default": false,
+      "example": true
+    },
+    "acmeDnsProvider": {
+      "description": "lego DNS provider for the certificate's DNS-01 challenge. Its credential goes in /etc/secrets/acme-dns-credentials.env on the VM, limited to the mail domain's zone.",
+      "type": "string",
+      "default": "desec",
+      "example": "cloudflare"
+    },
+    "edgeAddress": {
+      "description": "Public IPv4 of the edge VPS (from B3).",
+      "type": "string",
+      "default": null,
+      "example": "203.0.113.25"
+    },
+    "edgePublicKey": {
+      "description": "WireGuard public key of the edge (from B3).",
+      "type": "string",
+      "default": null,
+      "example": "base64 key"
+    },
+    "tunnelNetwork": {
+      "description": "The /30 used inside the tunnel (from B3).",
+      "type": "string",
+      "default": "10.255.25.0/30",
+      "example": "10.255.25.0/30"
+    },
+    "edgeClientPorts": {
+      "description": "Whether the edge forwards 465, 587 and 993. False leaves port 25 only.",
+      "type": "boolean",
+      "default": true,
+      "example": false
+    }
+  }
+}

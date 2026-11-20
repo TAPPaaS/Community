@@ -1,76 +1,59 @@
 {
-  "description": "Full mail stack (Postfix + Dovecot + Rspamd + ClamAV + OpenDKIM via nixos-mailserver)",
-  "version": "0.1.0",
-  "releaseDate": "2026-07-05",
-  "maintainer": "@larsrossen",
+  "description": "Mail server for a separate mail domain: Postfix, Dovecot and Rspamd (simple-nixos-mailserver), login with Authentik app passwords, public ports through a WireGuard edge VPS",
+  "displayName": "Mail server",
+  "kind": "vm",
+  "version": "0.2.0",
+  "stack": "collaboration",
+  "releaseDate": "2026-11-20",
+  "maintainer": "@AndreasJe",
   "status": "Development",
-  "tier": "foundation",
   "vmname": "mailserver",
   "vmid": 160,
-  "vmtag": "TAPPaaS,Foundation",
+  "vmtag": "TAPPaaS,Community,Mail",
   "zone0": "dmz",
-  "ip": "10.6.0.10",
   "dependsOn": [
     "cluster:vm",
     "cluster:ha",
     "templates:nixos",
     "backup:vm",
-    "network:nat",
-    "network:dns",
     "network:rules"
   ],
-  "provides": [
-    "smtp",
-    "mailbox"
+  "integratesWith": [
+    "logging:logs"
   ],
-  "egress": [
-    {
-      "to": "identity",
-      "ports": [
-        9000
-      ],
-      "protocol": "TCP",
-      "description": "LDAP outpost -> Authentik core API"
-    }
-  ],
+  "provides": [],
   "config": {
     "cluster:vm": {
       "cores": 2,
-      "memory": 4608,
+      "memory": 2048,
       "diskSize": "32G",
       "storage": "tanka1",
       "imageType": "clone",
       "image": "8080",
-      "bridge0": "lan"
-    },
-    "network:nat": {
-      "natRules": [
-        {
-          "externalPort": 25,
-          "protocol": "TCP",
-          "description": "SMTP (inbound MX)"
-        },
-        {
-          "externalPort": 465,
-          "protocol": "TCP",
-          "description": "SMTPS (implicit-TLS submission)"
-        },
-        {
-          "externalPort": 587,
-          "protocol": "TCP",
-          "description": "Submission (STARTTLS)"
-        },
-        {
-          "externalPort": 993,
-          "protocol": "TCP",
-          "description": "IMAPS"
-        },
-        {
-          "externalPort": 995,
-          "protocol": "TCP",
-          "description": "POP3S"
-        }
-      ]
+      "bridge0": "lan",
+      "cputype": "x86-64-v3"
     }
-  }
+  },
+  "ports": [
+    {
+      "port": 25,
+      "protocol": "TCP",
+      "description": "SMTP, inbound mail (through the edge from B3)"
+    },
+    {
+      "port": 465,
+      "protocol": "TCP",
+      "description": "Submission, implicit TLS"
+    },
+    {
+      "port": 587,
+      "protocol": "TCP",
+      "description": "Submission, STARTTLS"
+    },
+    {
+      "port": 993,
+      "protocol": "TCP",
+      "description": "IMAPS"
+    }
+  ]
 }

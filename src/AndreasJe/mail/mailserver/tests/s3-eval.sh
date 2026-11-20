@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# S3 (SPEC section 15): evaluate mailserver.nix the way update-os.sh builds it
+# (non-flake <nixpkgs/nixos>), against stub baseline files and sample fields.
+# Usage: tests/s3-eval.sh [nixpkgs-path]   (default: the mothership's <nixpkgs>)
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+NIXPKGS="${1:-$(nix-instantiate --find-file nixpkgs)}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "${WORK}"' EXIT
+
+cat > "${WORK}/stub.nix" <<'EOF'
+{ ... }: {
+  boot.loader.grub.device = "nodev";
+  fileSystems."/" = { device = "/dev/sda1"; fsType = "ext4"; };
+  system.stateVersion = "26.05";
+}
+EOF
+
+eval_case() {
+    local name="$1" json="$2"
+    mkdir -p "${WORK}/${name}"
+    sed -e "s|/etc/nixos/hardware-configuration.nix|${WORK}/stub.nix|" \
+        -e "s|/etc/nixos/tappaas-common.nix|${WORK}/stub.nix|" \
+        -e "s|/etc/nixos/tappaas-backup.nix|${WORK}/stub.nix|" \
+        "${HERE}/mailserver.nix" > "${WORK}/${name}/mailserver.nix"
+    printf '%s\n' "${json}" > "${WORK}/${name}/mailserver.json"
+    if out="$(nix-instantiate --eval --strict -I "nixpkgs=${NIXPKGS}" \
+            -I "nixos-config=${WORK}/${name}/mailserver.nix" '<nixpkgs/nixos>' \
+            -A config.system.build.toplevel.drvPath 2>&1)"; then
+        echo "  ✓ ${name}"
+        grep -i "warning" <<<"${out}" | sed 's/^/    /' || true
+    else
+        echo "  ✗ ${name}"; sed 's/^/    /' <<<"${out}" | tail -15; return 1
+    fi
+}
+
+rc=0
+eval_case placeholder-local '{"vmname":"mailserver"}' || rc=1
+eval_case domain-local-clamav '{"vmname":"mailserver","mailDomain":"example.org","authBackend":"local","virusScanning":true}' || rc=1
+exit ${rc}

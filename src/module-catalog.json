@@ -198,19 +198,18 @@
             "stack": "misc",
             "category": "games",
             "status": "beta"
-        }
-    ],
-    "foundationModules": [
+        },
         {
             "moduleName": "mailserver",
             "repo": "community",
             "moduleJson": "src/AndreasJe/mail/mailserver/mailserver.json",
-            "vmid": null,
-            "stack": "communication",
+            "vmid": 160,
+            "stack": "collaboration",
             "category": "email",
             "status": "Development"
         }
     ],
+    "foundationModules": [],
     "proxmoxTemplates": [],
     "testModules": []
 }
