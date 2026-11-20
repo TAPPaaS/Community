@@ -9,6 +9,8 @@
 # Usage: ./delete.sh [vmname]
 
 set -euo pipefail
+# systemctl --user needs this when run from a system service (the nightly update)
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
 . /home/tappaas/bin/common-install-routines.sh
 

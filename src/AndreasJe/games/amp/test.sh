@@ -9,6 +9,8 @@
 # Usage: ./test.sh [vmname]
 
 set -euo pipefail
+# systemctl --user needs this when run from a system service (the nightly update)
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
 . /home/tappaas/bin/common-install-routines.sh "${1:-amp}" 2>/dev/null || true
 . "$(dirname "${BASH_SOURCE[0]}")/amp-lib.sh"
