@@ -30,4 +30,42 @@ if [[ "${AUTH_BACKEND}" == local ]]; then
     info "  authBackend local: test1@ and test2@ exist; passwords in /etc/secrets/mail-test{1,2}.pw on ${MAIL_HOST}"
 fi
 
+if [[ "${AUTH_BACKEND}" == ldap ]]; then
+    # shellcheck source=lib/authentik-ldap.sh
+    . "$(dirname "${BASH_SOURCE[0]}")/lib/authentik-ldap.sh"
+    SITE_DOMAIN="$(jq -r '.domain // empty' <<<"$(get_variant_config "" 2>/dev/null || echo '{}')")"
+    [[ -n "${SITE_DOMAIN}" ]] || SITE_DOMAIN="$(jq -r '.tappaas.domain // empty' "${CONFIG_FILE:-/home/tappaas/config/configuration.json}" 2>/dev/null)"
+    [[ -n "${SITE_DOMAIN}" ]] || die "cannot tell the site domain (identity's public name)"
+
+    SECRETS="$(mktemp -d)"; chmod 700 "${SECRETS}"
+    trap 'rm -rf "${SECRETS}"' EXIT
+    ak_ldap_ensure "https://identity.${SITE_DOMAIN}" "${SECRETS}" >/dev/null \
+        || die "could not ensure the Authentik LDAP objects"
+    if [[ ! -s "${SECRETS}/mailserver-ldap-bind.pw" ]] && ! on_vm "sudo test -s /etc/secrets/mailserver-ldap-bind.pw"; then
+        info "  the VM has no service-account password: issuing a new one"
+        ak_ldap_reissue_bind "${SECRETS}" || die "could not issue the service account's password"
+    fi
+
+    changed=no
+    for f in mailserver-ldap.env mailserver-ldap-bind.pw; do
+        [[ -s "${SECRETS}/${f}" ]] || continue
+        if ! on_vm "sudo cmp -s /dev/stdin /etc/secrets/${f}" < "${SECRETS}/${f}"; then
+            on_vm "sudo install -d -m 0700 /etc/secrets && sudo install -m 0600 /dev/stdin /etc/secrets/${f}" < "${SECRETS}/${f}" \
+                || die "could not write /etc/secrets/${f} on ${MAIL_HOST}"
+            changed=yes
+        fi
+    done
+    if [[ "${changed}" == yes ]] || [[ "$(on_vm 'systemctl is-active podman-authentik-ldap' 2>/dev/null)" != active ]]; then
+        info "  restarting the LDAP outpost, Dovecot and Postfix"
+        on_vm "sudo systemctl restart podman-authentik-ldap.service && sudo systemctl restart dovecot.service postfix-setup.service postfix.service" \
+            || die "could not restart the mail services on ${MAIL_HOST}"
+    fi
+    for _i in $(seq 1 36); do
+        on_vm "timeout 3 bash -c '</dev/tcp/127.0.0.1/3389'" 2>/dev/null && break
+        [[ ${_i} -eq 36 ]] && die "the LDAP outpost does not answer on 127.0.0.1:3389 (journalctl -u podman-authentik-ldap)"
+        sleep 5
+    done
+    info "  authBackend ldap: outpost answers; members of ${AK_LDAP_GROUP} log in with Authentik app passwords"
+fi
+
 info "${GN}✓${CL} mailserver converged"

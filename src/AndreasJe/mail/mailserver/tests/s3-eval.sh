@@ -38,4 +38,5 @@ eval_case() {
 rc=0
 eval_case placeholder-local '{"vmname":"mailserver"}' || rc=1
 eval_case domain-local-clamav '{"vmname":"mailserver","mailDomain":"example.org","authBackend":"local","virusScanning":true}' || rc=1
+eval_case placeholder-ldap '{"vmname":"mailserver","authBackend":"ldap","virusScanning":true}' || rc=1
 exit ${rc}

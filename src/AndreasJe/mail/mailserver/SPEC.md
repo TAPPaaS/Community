@@ -394,7 +394,7 @@ Written as the case against the design. "Phase" is where the control lands.
 
 | # | Hole | Control | Residual | Phase |
 |---|------|---------|----------|-------|
-| R1 | The VPS or its provider obtains a certificate for `mail.<domain>` and intercepts IMAP and submission | CAA limited to DNS-01 and the ACME account; certificate transparency watch | Low | B4 |
+| R1 | The VPS or its provider obtains a certificate for `mail.<domain>` and intercepts IMAP and submission | CAA limited to DNS-01 and the ACME account; certificate transparency watch (F17). The pilot domain's free DNS host offers no CAA, so there the watch alone covers R1 | Low | B4 |
 | R2 | The VPS strips STARTTLS on port 25 and reads inbound mail | MTA-STS enforce, TLS-RPT; DANE where the zone is signed | Senders that honour neither | B5, B6 |
 | R3 | The VPS forges an internal source address to pass an address-based trust rule | Anti-spoof drop on the tunnel; no trust rule keyed on address | Low | B3 |
 | R4 | The VPS reaches other ports or routes into the dmz | Tunnel firewall with four ports; forward chain drop | Low | B3 |
@@ -590,6 +590,7 @@ Port 25 leaves the home blocked, so the mothership cannot probe inbound SMTP fro
 | F14 | Blocklists | `edgeAddress` not listed | |
 | F15 | Edge drift | Ruleset on the VPS equals the rendered one | |
 | F16 | Alert path | A test alert reaches the outside mailbox (first run, then monthly) | |
+| F17 | Certificate transparency | Every certificate for `mail.<mailDomain>` in the CT logs (crt.sh) was issued to the site's ACME account | |
 
 **Deep**
 
@@ -661,9 +662,9 @@ Port 25 leaves the home blocked, so the mothership cannot probe inbound SMTP fro
 |---|---|---|
 | G1 | B2 | S and the local part of F green; D6 to D12 green with the local test account |
 | G2 | B3 | D1 to D5 green; `authBackend` is `ldap` |
-| G3, exposure | Publishing MX | All F and D green; D14 green from the edge; no local account; R1 and R2 done |
+| G3, exposure | Publishing MX | All F and D green; D14 green from the edge; no local account; R1 and R2 done (for the pilot domain, R1 by the watch F17 alone) |
 | G4, pilot users | B6 | E green; alerts proven by F16 and D15; R5 done; user notice sent |
-| G5, real domain | N2 | R14 and R16 closed; C1 to C7 on file; DMARC at `reject` |
+| G5, real domain | N2 | R14 and R16 closed; CAA published (R1 in full); C1 to C7 on file; DMARC at `reject` |
 
 ## 16. Build-out phases
 
@@ -718,7 +719,7 @@ D5 of version 0.2 (stack) is settled: `collaboration`. A foundation-stack module
 1. ~~That Caddy's access list for identity admits a dmz client (proof P2).~~ Verified 2026-11-20 from a dmz VM: `identity.<site domain>` resolves to the dmz gateway, the certificate verifies, and the API answers (200 public, 403 without a token). The outpost websocket with a real token is still part of P3.
 2. ~~That a password stage with only the app-password backend refuses account passwords (proof P3).~~ Verified 2026-11-20 (`proofs/p3/`): with Authentik 2026.8.5 and a direct-bind outpost, the app password binds and searches; the account password and a wrong password get `Invalid credentials (49)`. The outpost does not answer the whoami extended operation, which mail servers do not use. Run from the mothership with a nixpkgs outpost build (2026.5.6); the dmz path with the pinned image is checked in B2.
 3. ~~Authentik's default lifetime for user-created app passwords.~~ Checked 2026-11-20: the system setting `default_token_duration` is `minutes=30` and is also the maximum; a token with a later expiry is refused. App passwords that last 180 days need that setting raised, which applies to every token on the site. Decision D10.
-4. The exact `ldap.attributes` and filter values that let users log in by mail address against Authentik. Partly seen in P3: a user entry carries `mail` and a hashed `uid`; login by mail address is not yet tested.
+4. ~~The exact `ldap.attributes` and filter values that let users log in by mail address.~~ Verified in B2 (2026-11-21): `attributes = { uuid = "uid"; username = "mail"; mail = "mail"; }`, filters `(&(mail=…)(memberOf=cn=mail-users,ou=groups,<base>))`. A new member is seen within the outpost's search refresh, about five minutes.
 5. That NixOS's strict reverse-path check accepts tunnel traffic under the policy rule.
 6. That NixOS issues its placeholder certificate when the DNS credential is still absent, so the first activation succeeds.
 7. That the dmz default egress passes the WireGuard UDP port.

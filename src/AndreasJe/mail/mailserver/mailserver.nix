@@ -33,7 +33,16 @@ let
   fqdn = "mail.${mailDomain}";
   authBackend = cfg.authBackend or "local";
   virusScanning = cfg.virusScanning or false;
-  postmasterTarget = cfg.postmasterTarget or "test1@${mailDomain}";
+  postmasterTarget = cfg.postmasterTarget or (if authBackend == "local" then "test1@${mailDomain}" else null);
+
+  # Authentik LDAP outpost (SPEC section 6.1). Base DN and group match lib/authentik-ldap.sh.
+  isLdap = authBackend == "ldap";
+  ldapBase = "dc=mail,dc=tappaas";
+  mailUsers = "(memberOf=cn=mail-users,ou=groups,${ldapBase})";
+  # Same version as the site's Authentik; test F12 compares them.
+  outpostImage = cfg.outpostImage or "ghcr.io/goauthentik/ldap:2026.8.5";
+  ldapEnv = "/etc/secrets/mailserver-ldap.env";
+  ldapBindPw = "/etc/secrets/mailserver-ldap-bind.pw";
 
   # simple-nixos-mailserver, branch nixos-26.05; re-pin at each NixOS release (SPEC section 5).
   nixosMailserver = builtins.fetchTarball {
@@ -92,9 +101,24 @@ in
     dkim.enable = true;
     quota.defaults.perUser = cfg.mailQuota or "5G";
 
-    aliases = {
+    aliases = lib.mkIf (postmasterTarget != null) {
       "postmaster@${mailDomain}" = postmasterTarget;
       "abuse@${mailDomain}" = postmasterTarget;
+    };
+
+    # Login name is the mail address; only members of mail-users have a mailbox.
+    # The mailbox directory follows Authentik's stable uid, so a rename keeps it.
+    ldap = lib.mkIf isLdap {
+      enable = true;
+      uris = [ "ldap://127.0.0.1:3389" ];
+      bind.dn = "cn=mailserver-bind,ou=users,${ldapBase}";
+      bind.passwordFile = ldapBindPw;
+      base = "ou=users,${ldapBase}";
+      scope = "sub";
+      attributes = { uuid = "uid"; username = "mail"; mail = "mail"; };
+      dovecot.userFilter = "(&(mail=%{user})${mailUsers})";
+      dovecot.passFilter = "(&(mail=%{user})${mailUsers})";
+      postfix.filter = "(&(mail=%s)${mailUsers})";
     };
 
     x509 = if isPlaceholder
@@ -153,6 +177,41 @@ in
       fi
     '') testAccounts;
   };
+
+  # Authentik LDAP outpost, on loopback only (SPEC 4.3). update.sh writes its token
+  # and the service account's password; until then the placeholders below let
+  # Dovecot and Postfix start, and logins fail.
+  virtualisation.podman.enable = lib.mkIf isLdap true;
+  virtualisation.oci-containers = lib.mkIf isLdap {
+    backend = "podman";
+    containers.authentik-ldap = {
+      image = outpostImage;
+      environmentFiles = [ ldapEnv ];
+      environment = {
+        AUTHENTIK_LISTEN__LDAP = "127.0.0.1:3389";
+        AUTHENTIK_LISTEN__LDAPS = "127.0.0.1:6636";
+        AUTHENTIK_LISTEN__METRICS = "127.0.0.1:9300";
+      };
+      extraOptions = [ "--network=host" ];
+    };
+  };
+  systemd.services.podman-authentik-ldap = lib.mkIf isLdap {
+    unitConfig.ConditionPathExists = ldapEnv;
+    after = [ "mail-ldap-placeholders.service" ];
+  };
+  systemd.services.mail-ldap-placeholders = lib.mkIf isLdap {
+    description = "Placeholder LDAP secrets until update.sh writes the real ones";
+    wantedBy = [ "multi-user.target" ];
+    before = [ "dovecot.service" "postfix.service" "postfix-setup.service" ];
+    requiredBy = [ "dovecot.service" "postfix.service" ];
+    serviceConfig = { Type = "oneshot"; RemainAfterExit = true; UMask = "0077"; };
+    script = ''
+      install -d -m 0700 /etc/secrets
+      [ -e ${ldapBindPw} ] || : > ${ldapBindPw}
+    '';
+  };
+  # The host network namespace needs no forwarding; drop anything routed through the VM.
+  boot.kernel.sysctl."net.ipv4.ip_forward" = lib.mkForce 0;
 
   # SPEC 4.3. Until the tunnel exists (B3) the mail ports are open on the zone NIC,
   # which only mgmt can reach. From B3 they move to the tunnel interface.

@@ -10,10 +10,18 @@ The design, risks, compliance mapping and test plan are in [SPEC.md](SPEC.md).
 
 ## Status
 
-Build-out phase **B1**: the mail stack runs at home with two generated local
-test accounts and the placeholder domain `mail.invalid.example`. Not reachable
-from the internet. Phases B2 (Authentik login) to B6 (pilot users) follow
+Build-out phase **B2**: the mail stack runs at home on the placeholder domain
+`mail.invalid.example`, with logins through Authentik (`authBackend: ldap`).
+Not reachable from the internet. Phases B3 (edge) to B6 (pilot users) follow
 SPEC section 16.
+
+## Mail users
+
+Members of the Authentik group `mail-users` have a mailbox at their Authentik
+e-mail address and log in with an Authentik app password, never their account
+password. A new member can log in within about five minutes (the outpost's
+search cache). `./revoke-sessions.sh <address>` ends a removed user's open
+sessions.
 
 ## Module
 
@@ -29,7 +37,7 @@ Module fields are described in [fields.json](fields.json). Unset, `mailDomain`
 leaves the server on the placeholder domain; it never falls back to the site
 domain.
 
-## Test accounts (B1)
+## Test accounts (`authBackend: local`)
 
 With `authBackend: local` the VM generates `test1@<mailDomain>` and
 `test2@<mailDomain>` on first boot. The passwords stay on the VM:

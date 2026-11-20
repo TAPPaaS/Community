@@ -36,8 +36,9 @@ IP="$(getent hosts "${MAIL_HOST}" | awk '{print $1; exit}')"
 # tool <name> <nixpkgs attr>: the binary from PATH, else from nixpkgs (the mothership has neither by default)
 tool() {
     command -v "$1" 2>/dev/null && return
-    local out; out="$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths "nixpkgs#$2" 2>/dev/null | tail -1)"
-    [[ -x "${out}/bin/$1" ]] && echo "${out}/bin/$1"
+    local out="${WORK}/tool-$1"   # an out-link keeps it from the store GC for the run
+    nix --extra-experimental-features 'nix-command flakes' build --out-link "${out}" "nixpkgs#$2" >/dev/null 2>&1 || return 1
+    local d; for d in "${out}" "${out}-bin"; do [[ -x "${d}/bin/$1" ]] && { echo "${d}/bin/$1"; return 0; }; done; return 1
 }
 SWAKS="$(tool swaks swaks)" || true; OPENSSL="$(tool openssl openssl.bin)" || true
 [[ -n "${SWAKS}" && -n "${OPENSSL}" ]] || { error "swaks or openssl is not available"; exit 2; }
@@ -71,15 +72,77 @@ old="$(on_vm "sudo find /var/lib/postfix/queue/deferred -type f -mmin +240 2>/de
 use="$(on_vm "df --output=pcent /var/vmail | tail -1 | tr -dc 0-9")"
 [[ "${use:-100}" -lt 80 ]] && pass "F11 mail volume at ${use} %" || fail "F11 mail volume at ${use} %"
 
-# ── D6 to D12 with the local test accounts ───────────────────────────────────
-if [[ "${AUTH_BACKEND}" != local ]]; then
-    skip "D6-D12 here need authBackend local (ldap runs D1-D5 from B2)"
-else
-    info "  D: relay, submission, delivery, filters (local test accounts)"
+# ── Test accounts ────────────────────────────────────────────────────────────
+# local: the VM's generated test1@/test2@. ldap: two temporary Authentik users in
+# mail-users and one outside it, each with a 25-minute app password; every object
+# is recorded by pk and deleted on exit (never by name: see lib/authentik-ldap.sh).
+T1=""; T2=""; P1=""
+if [[ "${AUTH_BACKEND}" == local ]]; then
     T1="test1@${DOMAIN}"; T2="test2@${DOMAIN}"
-    on_vm "sudo cat /etc/secrets/mail-test1.pw" > "${WORK}/t1"; on_vm "sudo cat /etc/secrets/mail-test2.pw" > "${WORK}/t2"
-    [[ -s "${WORK}/t1" && -s "${WORK}/t2" ]] || { fail "cannot read the test passwords"; }
-    P1="$(<"${WORK}/t1")"
+    on_vm "sudo cat /etc/secrets/mail-test1.pw" > "${WORK}/t1"
+    [[ -s "${WORK}/t1" ]] && P1="$(<"${WORK}/t1")" || fail "cannot read the test passwords"
+elif [[ "${AUTH_BACKEND}" == ldap ]]; then
+    # shellcheck source=lib/authentik-ldap.sh
+    . "$(dirname "${BASH_SOURCE[0]}")/lib/authentik-ldap.sh"
+    _ak_init || exit 2
+    AK_CREATED=()
+    ak_cleanup() { local p; for p in "${AK_CREATED[@]}"; do _ak DELETE "${p}" >/dev/null 2>&1 || true; done; }
+    trap 'ak_cleanup; rm -rf "${WORK}"' EXIT
+    GROUP_PK="$(_ak_find '/core/groups/?page_size=500' name "${AK_LDAP_GROUP}")"
+    [[ -n "${GROUP_PK}" ]] || { error "no ${AK_LDAP_GROUP} group in Authentik — run update.sh"; exit 2; }
+    tag="mailtest$$$(date +%s | tail -c 5)"
+    # ak_user <suffix> <in-group yes|no>: creates the user and an app password; sets AU_PK AU_MAIL AU_PW AU_ACCT (no subshell, so AK_CREATED keeps the pks)
+    ak_user() {
+        local name="${tag}$1" pk acct exp pw
+        pk="$(_ak POST /core/users/ -d "{\"username\":\"${name}\",\"name\":\"${name}\",\"email\":\"${name}@${DOMAIN}\"}" | jq -r .pk)"
+        [[ "${pk}" =~ ^[0-9]+$ ]] || return 1
+        AK_CREATED+=("/core/users/${pk}/")
+        acct="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
+        _ak POST "/core/users/${pk}/set_password/" -d "{\"password\":\"${acct}\"}" >/dev/null
+        [[ "$2" == yes ]] && _ak POST "/core/groups/${GROUP_PK}/add_user/" -d "{\"pk\":${pk}}" >/dev/null
+        exp="$(date -u -d '+25 min' +%Y-%m-%dT%H:%M:%SZ)"
+        _ak POST /core/tokens/ -d "{\"identifier\":\"${name}-app\",\"intent\":\"app_password\",\"user\":${pk},\"expiring\":true,\"expires\":\"${exp}\"}" >/dev/null
+        AK_CREATED=("/core/tokens/${name}-app/" "${AK_CREATED[@]}")
+        pw="$(_ak GET "/core/tokens/${name}-app/view_key/" | jq -r .key)"
+        AU_PK="${pk}"; AU_MAIL="${name}@${DOMAIN}"; AU_PW="${pw}"; AU_ACCT="${acct}"
+    }
+    ak_user a yes && { U1_PK="${AU_PK}"; T1="${AU_MAIL}"; P1="${AU_PW}"; A1="${AU_ACCT}"; }
+    ak_user b yes && T2="${AU_MAIL}"
+    ak_user c no && { T3="${AU_MAIL}"; P3="${AU_PW}"; }
+    [[ -n "${P1}" && -n "${T2}" && -n "${P3}" ]] || { fail "could not create the temporary Authentik test users"; }
+    info "  waiting for the outpost's cached search to see the new users (up to 6 minutes)"
+    for _i in $(seq 1 36); do
+        [[ -n "${P1}" ]] && curl -s --max-time 15 -k --user "${T1}:${P1}" "imaps://${IP}/" -o /dev/null 2>/dev/null && [[ "$(on_vm "sudo doveadm user -u ${T2} >/dev/null 2>&1 && echo ok")" == ok ]] && break
+        sleep 10
+    done
+fi
+
+# ── D1 to D5: login through Authentik (ldap) ─────────────────────────────────
+if [[ "${AUTH_BACKEND}" == ldap && -n "${P1}" ]]; then
+    info "  D: login with app passwords (Authentik)"
+    imap_login() { curl -s --max-time 20 -k --user "$1:$2" "imaps://${IP}/" -o /dev/null -w '%{http_code}' 2>/dev/null; echo " rc=$?"; }
+    smtp_auth() { swaks --port 587 -tls --auth LOGIN --auth-user "$1" --auth-password "$2" --from "$1" --to "$1" --quit-after AUTH; }
+
+    [[ "$(imap_login "${T1}" "${P1}")" == *"rc=0"* ]] && pass "D1 app password logs in on 993" || fail "D1 app password refused on 993"
+    out="$(smtp_auth "${T1}" "${P1}")"
+    grep -qE "^<[-~] +235" <<<"${out}" && pass "D1 app password logs in on 587" || fail "D1 app password refused on 587: $(grep -E "^<(\*\*|~\*)" <<<"${out}" | tail -1)"
+    [[ "$(imap_login "${T1}" "${A1}")" != *"rc=0"* ]] && pass "D2 account password refused on 993" || fail "D2 account password accepted on 993"
+    out="$(smtp_auth "${T1}" "wrong-${P1:0:8}")"
+    if grep -qE "^<(\*\*|~\*) 535" <<<"${out}"; then pass "D3 wrong password is an authentication failure (535)"
+    else fail "D3 wrong password answered: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"; fi
+    [[ "$(imap_login "${T3}" "${P3}")" != *"rc=0"* ]] && pass "D4 user outside mail-users refused on 993" || fail "D4 user outside mail-users logged in"
+    out="$(swaks --port 25 --from "outside@example.com" --to "${T3}" --quit-after RCPT)"
+    grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D4 mail to a user outside mail-users refused" || fail "D4 mail to a user outside mail-users accepted"
+    _ak POST "/core/groups/${GROUP_PK}/remove_user/" -d "{\"pk\":${U1_PK}}" >/dev/null
+    [[ "$(imap_login "${T1}" "${P1}")" != *"rc=0"* ]] && pass "D5 login stops once removed from mail-users" || fail "D5 login still works after removal from mail-users"
+    _ak POST "/core/groups/${GROUP_PK}/add_user/" -d "{\"pk\":${U1_PK}}" >/dev/null
+fi
+
+# ── D6 to D12 ────────────────────────────────────────────────────────────────
+if [[ -z "${P1}" ]]; then
+    skip "D6-D12 need test accounts"
+else
+    info "  D: relay, submission, delivery, filters (${AUTH_BACKEND} test accounts)"
     auth1=(--auth LOGIN --auth-user "${T1}" --auth-password "${P1}")
 
     out="$(swaks --port 25 --from "${T1}" --to "someone@example.com" --quit-after RCPT)"
@@ -99,7 +162,7 @@ else
     if grep -qE "^<[-~] +250 .*queued" <<<"${out}"; then
         got=""
         for _i in $(seq 1 12); do
-            got="$(on_vm "sudo find /var/vmail/${DOMAIN}/test2/ -type f \\( -path '*/cur/*' -o -path '*/new/*' \\) -exec grep -ls 'Subject: ${subj}' {} + 2>/dev/null | head -1")"
+            got="$(on_vm "sudo find /var/vmail/ -type f \\( -path '*/cur/*' -o -path '*/new/*' \\) -exec grep -ls 'Subject: ${subj}' {} + 2>/dev/null | head -1")"
             [[ -n "${got}" ]] && break; sleep 5
         done
         if [[ -z "${got}" ]]; then fail "D10 message to ${T2} not delivered within a minute"
