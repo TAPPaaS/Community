@@ -142,6 +142,12 @@ in
     };
   };
 
+  # update.sh installs the DNS credential after the switch; without it the order is
+  # skipped instead of failing the activation, and update.sh starts it.
+  systemd.services."acme-order-renew-${fqdn}" = lib.mkIf (!isPlaceholder) {
+    unitConfig.ConditionPathExists = "/etc/secrets/acme-dns-credentials.env";
+  };
+
   # Self-signed certificate while the domain is the placeholder.
   systemd.services.mail-selfsigned-cert = lib.mkIf isPlaceholder {
     description = "Self-signed certificate for ${fqdn}";

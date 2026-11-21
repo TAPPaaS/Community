@@ -68,4 +68,21 @@ if [[ "${AUTH_BACKEND}" == ldap ]]; then
     info "  authBackend ldap: outpost answers; members of ${AK_LDAP_GROUP} log in with Authentik app passwords"
 fi
 
+# Certificate for a real mail domain: DNS-01 with a credential the operator keeps
+# on the mothership (lego's env format, limited to the mail domain's zone where
+# the DNS host allows it). Never the site's own DNS credential.
+MAIL_DOMAIN="$(get_config_value 'mailDomain' '')"
+ACME_ENV="${MAILSERVER_ACME_ENV:-/home/tappaas/secrets/mailserver-acme-dns.env}"
+if [[ -n "${MAIL_DOMAIN}" ]]; then
+    if [[ ! -s "${ACME_ENV}" ]]; then
+        warn "  no ${ACME_ENV}: mail.${MAIL_DOMAIN} keeps NixOS's placeholder certificate until it exists"
+    elif ! on_vm "sudo cmp -s /dev/stdin /etc/secrets/acme-dns-credentials.env" < "${ACME_ENV}"; then
+        on_vm "sudo install -d -m 0700 /etc/secrets && sudo install -m 0600 /dev/stdin /etc/secrets/acme-dns-credentials.env" < "${ACME_ENV}" \
+            || die "could not write the DNS credential on ${MAIL_HOST}"
+        info "  DNS credential installed; ordering the certificate for mail.${MAIL_DOMAIN}"
+        on_vm "sudo systemctl start 'acme-order-renew-mail.${MAIL_DOMAIN}.service' 2>/dev/null || sudo systemctl start 'acme-mail.${MAIL_DOMAIN}.service'" \
+            || warn "  the certificate order failed — journalctl -u 'acme-*mail.${MAIL_DOMAIN}*' on ${MAIL_HOST}"
+    fi
+fi
+
 info "${GN}✓${CL} mailserver converged"

@@ -59,8 +59,10 @@ for p in 110 143 995 4190; do
     else pass "F3 ${p} closed"; fi
 done
 
-cert="$(timeout 10 "${OPENSSL}" s_client -connect "${IP}:993" -servername "mail.${DOMAIN}" </dev/null 2>/dev/null | "${OPENSSL}" x509 -noout -subject -enddate 2>/dev/null)"
-if [[ "${cert}" == *"mail.${DOMAIN}"* ]]; then
+cert="$(timeout 10 "${OPENSSL}" s_client -connect "${IP}:993" -servername "mail.${DOMAIN}" </dev/null 2>/dev/null | "${OPENSSL}" x509 -noout -subject -issuer -enddate 2>/dev/null)"
+if [[ "${DOMAIN}" != invalid.example && "${cert}" != *"Let's Encrypt"* ]]; then
+    fail "F4 mail.${DOMAIN} is not served a Let's Encrypt certificate ($(sed -n 's/^issuer=//p' <<<"${cert}"))"
+elif [[ "${cert}" == *"mail.${DOMAIN}"* ]]; then
     left=$(( ($(date -d "$(sed -n 's/^notAfter=//p' <<<"${cert}")" +%s) - $(date +%s)) / 86400 ))
     [[ ${left} -gt 14 ]] && pass "F4 certificate for mail.${DOMAIN}, ${left} days left" || fail "F4 certificate expires in ${left} days"
 else
