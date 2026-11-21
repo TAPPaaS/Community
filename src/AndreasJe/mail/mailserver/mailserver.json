@@ -12,11 +12,12 @@
   "vmtag": "TAPPaaS,Community,Mail",
   "zone0": "dmz",
   "dependsOn": [
-    "cluster:vm",
-    "cluster:ha",
-    "templates:nixos",
     "backup:vm",
-    "network:rules"
+    "cluster:ha",
+    "cluster:vm",
+    "network:nat",
+    "network:rules",
+    "templates:nixos"
   ],
   "integratesWith": [
     "logging:logs"
@@ -32,6 +33,30 @@
       "image": "8080",
       "bridge0": "lan",
       "cputype": "x86-64-v3"
+    },
+    "network:nat": {
+      "natRules": [
+        {
+          "externalPort": 25,
+          "protocol": "TCP",
+          "description": "SMTP, inbound mail"
+        },
+        {
+          "externalPort": 465,
+          "protocol": "TCP",
+          "description": "Submission, implicit TLS"
+        },
+        {
+          "externalPort": 587,
+          "protocol": "TCP",
+          "description": "Submission, STARTTLS"
+        },
+        {
+          "externalPort": 993,
+          "protocol": "TCP",
+          "description": "IMAPS"
+        }
+      ]
     }
   },
   "ports": [
@@ -54,6 +79,16 @@
       "port": 993,
       "protocol": "TCP",
       "description": "IMAPS"
+    }
+  ],
+  "egress": [
+    {
+      "to": "internet",
+      "ports": [
+        25
+      ],
+      "protocol": "TCP",
+      "description": "Outbound SMTP (through the mail-relay satellite where there is one)"
     }
   ]
 }

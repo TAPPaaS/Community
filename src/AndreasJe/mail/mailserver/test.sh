@@ -31,7 +31,8 @@ trap 'rm -rf "${WORK}"' EXIT
 
 info "${BOLD}mailserver tests on ${MAIL_HOST} (mail domain ${DOMAIN})${CL}"
 on_vm true 2>/dev/null || { error "cannot reach ${MAIL_HOST} over SSH"; exit 2; }
-IP="$(getent hosts "${MAIL_HOST}" | awk '{print $1; exit}')"
+# MAILSERVER_TEST_ADDR points the mail checks at another address, e.g. the public one.
+IP="${MAILSERVER_TEST_ADDR:-$(getent hosts "${MAIL_HOST}" | awk '{print $1; exit}')}"
 
 # tool <name> <nixpkgs attr>: the binary from PATH, else from nixpkgs (the mothership has neither by default)
 tool() {
