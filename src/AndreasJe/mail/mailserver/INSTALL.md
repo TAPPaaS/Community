@@ -1,7 +1,32 @@
 # Installing mailserver
 
-Build-out phase B1: the mail stack at home, with local test accounts and no
-internet exposure.
+## Before you start
+
+Mail only works from a domain and an address that other mail servers accept.
+Check both before you buy or rent anything you cannot change:
+
+```bash
+lib/preflight.sh <mail-domain> <public-ipv4> [--via root@<satellite-address>]
+```
+
+It changes nothing and ends with one of three answers: ready, fixable (it says
+how), or pick another domain or address. What it looks for:
+
+- **A domain you registered yourself.** A free name under a shared suffix
+  (dynamic DNS, a hosting subdomain) shares its reputation with every other
+  customer of that suffix; when the suffix is blocklisted, so is your name.
+  The mail domain must also not be the site's own domain.
+- **An address that is not blocklisted.** A new server's address may carry an
+  earlier tenant's reputation. Check it the day you get it: most providers give
+  a new one while the server is new.
+- **Reverse DNS you can set**, to `mail.<mail-domain>`, at the address's provider.
+- **Outbound port 25.** Many providers block it on new accounts and open it on
+  request; a home connection usually blocks it for good, and mail then leaves
+  through a `mail-relay` satellite.
+
+Installing does not need any of this: the server can be built and tested at
+home first. Publishing its DNS records (`lib/dns-records.sh publish`) is the
+step that makes it public, and it refuses a blocklisted domain or address.
 
 ## Install
 

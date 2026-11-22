@@ -39,11 +39,11 @@ if [[ "${AUTH_BACKEND}" == ldap ]]; then
 
     SECRETS="$(mktemp -d)"; chmod 700 "${SECRETS}"
     trap 'rm -rf "${SECRETS}"' EXIT
-    ak_ldap_ensure "https://identity.${SITE_DOMAIN}" "${SECRETS}" >/dev/null \
+    ak_ldap_ensure "${VMNAME}" "https://identity.${SITE_DOMAIN}" "${SECRETS}" >/dev/null \
         || die "could not ensure the Authentik LDAP objects"
     if [[ ! -s "${SECRETS}/mailserver-ldap-bind.pw" ]] && ! on_vm "sudo test -s /etc/secrets/mailserver-ldap-bind.pw"; then
         info "  the VM has no service-account password: issuing a new one"
-        ak_ldap_reissue_bind "${SECRETS}" || die "could not issue the service account's password"
+        ak_ldap_reissue_bind "${VMNAME}" "${SECRETS}" || die "could not issue the service account's password"
     fi
 
     changed=no
@@ -83,6 +83,20 @@ if [[ -n "${MAIL_DOMAIN}" ]]; then
         on_vm "sudo systemctl start 'acme-order-renew-mail.${MAIL_DOMAIN}.service' 2>/dev/null || sudo systemctl start 'acme-mail.${MAIL_DOMAIN}.service'" \
             || warn "  the certificate order failed — journalctl -u 'acme-*mail.${MAIL_DOMAIN}*' on ${MAIL_HOST}"
     fi
+fi
+
+# Heads-up, never a failure: a blocklisted domain or address is why mail "works"
+# here and still lands in spam elsewhere.
+if [[ -n "${MAIL_DOMAIN}" ]]; then
+    # shellcheck source=lib/blocklists.sh
+    . "$(dirname "${BASH_SOURCE[0]}")/lib/blocklists.sh"
+    PUBLIC_IP="$(mail_public_ip "${VMNAME}")"
+    while IFS=$'\t' read -r _level _text; do
+        case "${_level}" in
+            bad)  warn "  blocklist: ${_text}" ;;
+            warn) info "  blocklist: ${_text}" ;;
+        esac
+    done < <(bl_domain "${MAIL_DOMAIN}"; [[ -n "${PUBLIC_IP}" ]] && bl_ip "${PUBLIC_IP}")
 fi
 
 info "${GN}✓${CL} mailserver converged"

@@ -2,7 +2,10 @@
 # TAPPaaS Module: mailserver — DNS records of the mail domain (SPEC section 9)
 #
 #   dns-records.sh print   [vmname]   the records, one per line: <name> <type> <value>
-#   dns-records.sh publish [vmname]   create or correct them at the DNS host
+#   dns-records.sh publish [vmname] [--force]
+#                                     create or correct them at the DNS host. Refused
+#                                     when the domain or the address is blocklisted
+#                                     for abuse (lib/blocklists.sh); --force publishes anyway
 #   dns-records.sh check   [vmname]   compare them with what public DNS answers
 #
 # The public address is the mail-relay satellite's when one carries this module,
@@ -13,7 +16,13 @@
 
 set -euo pipefail
 
+FORCE=no; ARGS=()
+for _a in "$@"; do [[ "${_a}" == --force ]] && FORCE=yes || ARGS+=("${_a}"); done
+set -- "${ARGS[@]}"
+
 . "${TAPPAAS_BIN:-/home/tappaas/bin}/common-install-routines.sh" "${2:-mailserver}" >/dev/null
+# shellcheck source=blocklists.sh
+. "$(dirname "${BASH_SOURCE[0]}")/blocklists.sh"
 
 CMD="${1:-print}"
 VMNAME="$(get_config_value 'vmname' "${2:-mailserver}")"
@@ -21,17 +30,11 @@ MAIL_HOST="${VMNAME}.$(get_config_value 'zone0' 'dmz').internal"
 DOMAIN="$(get_config_value 'mailDomain' '')"
 PROVIDER="$(get_config_value 'acmeDnsProvider' 'desec')"
 ACME_ENV="${MAILSERVER_ACME_ENV:-/home/tappaas/secrets/mailserver-acme-dns.env}"
-CONFIG_DIR="${CONFIG_DIR:-/home/tappaas/config}"
 [[ -n "${DOMAIN}" ]] || die "mailDomain is not set — there is nothing to publish for the placeholder domain"
 
 public_ip() {
-    local f ip=""
-    for f in "${CONFIG_DIR}"/*.json; do
-        ip="$(jq -r --arg m "${VMNAME}" 'select((.roles // []) | index("mail-relay")) | select((.mailRelay.modules // []) | index($m)) | .address // empty' "${f}" 2>/dev/null)"
-        [[ -n "${ip}" ]] && break
-    done
-    ip="${ip:-${MAILSERVER_PUBLIC_IP:-}}"
-    [[ "${ip}" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || die "no public address: no mail-relay satellite carries ${VMNAME}, and MAILSERVER_PUBLIC_IP is not set"
+    local ip; ip="$(mail_public_ip "${VMNAME}")"
+    [[ -n "${ip}" ]] || die "no public address: no mail-relay satellite carries ${VMNAME}, and MAILSERVER_PUBLIC_IP is not set"
     echo "${ip}"
 }
 
@@ -109,6 +112,24 @@ publish_dynu() {
     return ${rc}
 }
 
+# Publishing is what makes the server send and receive real mail: not from a
+# domain or an address that receivers already refuse.
+publish_gate() {
+    local findings level text worst
+    findings="$(bl_domain "${DOMAIN}"; bl_ip "$(public_ip)")"
+    worst="$(bl_worst <<<"${findings}")"
+    while IFS=$'\t' read -r level text; do
+        case "${level}" in
+            bad)     error "  ✗ ${text}" ;;
+            warn)    warn "  ${text}" ;;
+            unknown) warn "  ? ${text}" ;;
+        esac
+    done <<<"${findings}"
+    [[ "${worst}" != bad ]] && return 0
+    if [[ "${FORCE}" == yes ]]; then warn "  --force: publishing although mail from here will be refused or junked by many receivers"; return 0; fi
+    die "not publishing: the ✗ lines mean mail from here is refused or junked. Use another domain or address (lib/preflight.sh checks one before you switch), or --force for a test"
+}
+
 check() {
     local dig name type value fq got rc=0
     dig="$(command -v dig || true)"
@@ -131,7 +152,7 @@ check() {
 case "${CMD}" in
     print)   records | awk -F'\t' '{printf "%-18s %-4s %s\n", $1, $2, $3}' ;;
     publish) [[ "${PROVIDER}" == dynu ]] || die "publish knows Dynu only (acmeDnsProvider is '${PROVIDER}') — publish what 'print' shows by hand"
-             info "${BOLD}mailserver: DNS records of ${DOMAIN} at Dynu${CL}"; publish_dynu ;;
+             info "${BOLD}mailserver: DNS records of ${DOMAIN} at Dynu${CL}"; publish_gate; publish_dynu ;;
     check)   info "${BOLD}mailserver: DNS records of ${DOMAIN} in public DNS${CL}"; check ;;
-    *)       die "usage: $0 print|publish|check [vmname]" ;;
+    *)       die "usage: $0 print|publish|check [vmname] [--force]" ;;
 esac

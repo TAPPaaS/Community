@@ -17,25 +17,20 @@ SPEC section 16.
 
 ## Mail users
 
-Members of the Authentik group `mail-users` have a mailbox at their Authentik
-e-mail address and log in with an Authentik app password, never their account
-password. A new member can log in within about five minutes (the outpost's
-search cache). `./revoke-sessions.sh <address>` ends a removed user's open
-sessions.
+Members of the Authentik group `mail-users` have the mailbox
+`<their Authentik username>@<mailDomain>` and log in with an Authentik app
+password, never their account password:
 
-## Module
+```bash
+identity-manager user modify jane --add-groups mail-users
+authentik-controller app-password-issue jane --label mail-phone
+```
 
-| | |
-|---|---|
-| Zone | `dmz` |
-| Depends on | `cluster:vm`, `cluster:ha`, `templates:nixos`, `backup:vm`, `network:rules` |
-| Integrates with | `logging:logs` |
-| Ports | 25, 465, 587, 993 (no 110, 143, 995, 4190) |
-| Backups | Daily, kept five weeks |
-
-Module fields are described in [fields.json](fields.json). Unset, `mailDomain`
-leaves the server on the placeholder domain; it never falls back to the site
-domain.
+The address comes from this instance's `mailDomain`, not from the user's
+Authentik e-mail. A mail server in another environment (`mailserver-<environment>`)
+has its own domain and its own group, `mail-users-<environment>`. A new member
+can log in within about five minutes (the outpost's search cache).
+`./revoke-sessions.sh <address>` ends a removed user's open sessions.
 
 ## Test accounts (`authBackend: local`)
 

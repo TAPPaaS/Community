@@ -35,10 +35,18 @@ let
   virusScanning = cfg.virusScanning or false;
   postmasterTarget = cfg.postmasterTarget or (if authBackend == "local" then "test1@${mailDomain}" else null);
 
-  # Authentik LDAP outpost (SPEC section 6.1). Base DN and group match lib/authentik-ldap.sh.
+  roleAddresses = {
+    "postmaster@${mailDomain}" = postmasterTarget;
+    "abuse@${mailDomain}" = postmasterTarget;
+  };
+
+  # Authentik LDAP outpost (SPEC section 6.1). Names follow the instance, as in
+  # lib/authentik-ldap.sh: one mail server per environment, each with its own group.
   isLdap = authBackend == "ldap";
+  vmname = cfg.vmname or "mailserver";
+  instSuffix = if lib.hasPrefix "mailserver" vmname then lib.removePrefix "mailserver" vmname else "-${vmname}";
   ldapBase = "dc=mail,dc=tappaas";
-  mailUsers = "(memberOf=cn=mail-users,ou=groups,${ldapBase})";
+  mailUsers = "(memberOf=cn=mail-users${instSuffix},ou=groups,${ldapBase})";
   # Same version as the site's Authentik; test F12 compares them.
   outpostImage = cfg.outpostImage or "ghcr.io/goauthentik/ldap:2026.8.5";
   ldapEnv = "/etc/secrets/mailserver-ldap.env";
@@ -101,24 +109,29 @@ in
     dkim.enable = true;
     quota.defaults.perUser = cfg.mailQuota or "5G";
 
-    aliases = lib.mkIf (postmasterTarget != null) {
-      "postmaster@${mailDomain}" = postmasterTarget;
-      "abuse@${mailDomain}" = postmasterTarget;
-    };
+    # postmaster@ and abuse@: an alias to a local account, a forward to an
+    # Authentik user's mailbox (aliases take declared accounts only).
+    aliases = lib.mkIf (postmasterTarget != null && !isLdap) roleAddresses;
+    forwards = lib.mkIf (postmasterTarget != null && isLdap) roleAddresses;
 
-    # Login name is the mail address; only members of mail-users have a mailbox.
-    # The mailbox directory follows Authentik's stable uid, so a rename keeps it.
+    # A member's mailbox is <Authentik username>@<mailDomain>: the address comes from
+    # this instance's domain, never from the user's Authentik e-mail, so the same user
+    # has a mailbox in every environment whose group they are in. The mailbox
+    # directory follows Authentik's stable uid, so a rename keeps it.
     ldap = lib.mkIf isLdap {
       enable = true;
       uris = [ "ldap://127.0.0.1:3389" ];
-      bind.dn = "cn=mailserver-bind,ou=users,${ldapBase}";
+      bind.dn = "cn=${vmname}-bind,ou=users,${ldapBase}";
       bind.passwordFile = ldapBindPw;
       base = "ou=users,${ldapBase}";
       scope = "sub";
-      attributes = { uuid = "uid"; username = "mail"; mail = "mail"; };
-      dovecot.userFilter = "(&(mail=%{user})${mailUsers})";
-      dovecot.passFilter = "(&(mail=%{user})${mailUsers})";
-      postfix.filter = "(&(mail=%s)${mailUsers})";
+      attributes = { uuid = "uid"; username = "cn"; mail = "mail"; };
+      dovecot.userFilter = "(&(cn=%{user | username})${mailUsers})";
+      dovecot.passFilter = "(&(cn=%{user | username})${mailUsers})";
+      # The filter string ends both of Postfix's LDAP map files, so the two extra
+      # lines land in them: lookups only for this domain, and the owner of an
+      # address is its login name <username>@<mailDomain>.
+      postfix.filter = "(&(cn=%u)${mailUsers})\ndomain = ${mailDomain}\nresult_format = %s@${mailDomain}";
     };
 
     x509 = if isPlaceholder
@@ -129,6 +142,12 @@ in
       name = "${u}@${mailDomain}";
       value.hashedPasswordFile = "/etc/secrets/mail-${u}.hash";
     }) testAccounts));
+  };
+
+  # Every login name becomes <local part>@<mailDomain>: "jane" and "jane@<mailDomain>"
+  # are the same account, and no other domain can be logged in as.
+  services.dovecot2.settings = lib.mkIf isLdap {
+    auth_username_format = "%{user | username | lower}@${mailDomain}";
   };
 
   # Real domain: DNS-01 only (CAA allows nothing else). The credential is limited to the

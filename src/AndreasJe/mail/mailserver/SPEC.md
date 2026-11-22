@@ -184,15 +184,15 @@ Fallback: if the generated configuration cannot carry a requirement of this docu
 | Bind mode | Direct. Every login asks Authentik, so a disabled user stops at once |
 | Search mode | Cached, refreshed every five minutes |
 | Dovecot auth cache | Off |
-| Who has a mailbox | Members of the Authentik group `mail-users`, managed with `identity-manager`. The LDAP application is bound to that group |
-| Login name | The mail address |
-| Service account | `mailserver-bind`, used by Postfix and Dovecot for lookups. Its secret is an app password as well |
+| Who has a mailbox | Members of the instance's Authentik group, managed with `identity-manager`: `mail-users` for `mailserver`, `mail-users-<environment>` for `mailserver-<environment>`. The LDAP application is bound to that group |
+| Mailbox address and login name | `<Authentik username>@<mailDomain>` of that instance. The address is never taken from the user's Authentik e-mail, so one user has a mailbox in every environment whose group they are in. Dovecot rewrites every login name to `<local part>@<mailDomain>`: the bare username works, another domain does not exist |
+| Service account | `<instance>-bind`, used by Postfix and Dovecot for lookups. Its secret is a non-expiring app password |
 | Role addresses | `postmaster@` and `abuse@` always exist and forward to `postmasterTarget` |
 | Bring-up only | `authBackend: "local"` gives one declared test account in B1. The exposure gate (section 15.3) refuses it |
 
 ### 6.2 Provisioning
 
-`lib/authentik-ldap.sh` on the mothership creates, idempotently: the group, the bind flow, the LDAP provider and application, the group binding, the outpost and the service account. It uses the Authentik API with the credential helper main already ships. It writes the outpost token and the bind secret to `/etc/secrets/` on the VM.
+`lib/authentik-ldap.sh` on the mothership creates, idempotently and named after the instance (so each environment's mail server has its own set): the group, the bind flow, the LDAP provider and application, the group binding, the outpost and the service account. It uses the Authentik API with the credential helper main already ships. It writes the outpost token and the bind secret to `/etc/secrets/` on the VM.
 
 Moving these verbs into `authentik-controller` is a later foundation proposal (D1), not a precondition.
 

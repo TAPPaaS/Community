@@ -1,23 +1,32 @@
 #!/usr/bin/env bash
 # TAPPaaS Module: mailserver — Authentik objects for mail login (SPEC section 6.2)
 #
-# Ensures, idempotently, on the site's Authentik:
-#   group mail-users; bind flow mailserver-bind whose password stage accepts app
-#   passwords only; LDAP provider + application "mailserver" (direct bind, cached
-#   search) usable by mail-users and the service account; service account
-#   mailserver-bind with a non-expiring app password and a role that may search
-#   the directory; LDAP outpost "mailserver".
+# Ensures, idempotently, on the site's Authentik, named after the instance <inst>
+# (mailserver, or mailserver-<environment>) so every environment has its own:
+#   group mail-users[-<environment>]; bind flow <inst>-bind whose password stage
+#   accepts app passwords only; LDAP provider + application <inst> (direct bind,
+#   cached search) usable by the group and the service account; service account
+#   <inst>-bind with a non-expiring app password and a role that may search the
+#   directory; LDAP outpost <inst>.
 # Never deletes. Objects are found by exact name, filtered in jq: Authentik
 # ignores unknown list filters, and caches the application list per user.
 #
-# Sourced by update.sh. ak_ldap_ensure <identity-url> <secrets-dir> writes
+# Sourced by update.sh and test.sh. ak_ldap_names <inst> sets the names;
+# ak_ldap_ensure <inst> <identity-url> <secrets-dir> writes
 #   <secrets-dir>/mailserver-ldap.env      AUTHENTIK_HOST, AUTHENTIK_TOKEN (outpost)
 #   <secrets-dir>/mailserver-ldap-bind.pw  the service account's app password
 # for update.sh to install on the VM. Prints the LDAP base DN.
 
 AK_LDAP_BASE_DN="dc=mail,dc=tappaas"
-AK_LDAP_GROUP="mail-users"
-AK_LDAP_SVC="mailserver-bind"
+
+# ak_ldap_names <inst>: AK_LDAP_INST, AK_LDAP_GROUP, AK_LDAP_SVC (as mailserver.nix derives them)
+ak_ldap_names() {
+    AK_LDAP_INST="${1:?usage: ak_ldap_names <instance>}"
+    local suffix="-${AK_LDAP_INST}"
+    [[ "${AK_LDAP_INST}" == mailserver* ]] && suffix="${AK_LDAP_INST#mailserver}"
+    AK_LDAP_GROUP="mail-users${suffix}"
+    AK_LDAP_SVC="${AK_LDAP_INST}-bind"
+}
 
 _ak_init() {
     local c="${HOME}/.authentik-credentials.txt"
@@ -37,19 +46,20 @@ _ak_ensure() {
 }
 
 ak_ldap_ensure() {
-    local identity_url="$1" out="$2"
+    local identity_url="$2" out="$3" i
+    ak_ldap_names "$1"; i="${AK_LDAP_INST}"
     _ak_init || return 1
 
     local group ident pass login flow inval prov app svc role outpost
     group="$(_ak_ensure /core/groups/ name "${AK_LDAP_GROUP}" "{\"name\":\"${AK_LDAP_GROUP}\"}")" || return 1
 
-    ident="$(_ak_ensure /stages/identification/ name mailserver-identification \
-        '{"name":"mailserver-identification","user_fields":["username","email"]}')" || return 1
-    pass="$(_ak_ensure /stages/password/ name mailserver-password \
-        '{"name":"mailserver-password","backends":["authentik.core.auth.TokenBackend"],"failed_attempts_before_cancel":5}')" || return 1
-    login="$(_ak_ensure /stages/user_login/ name mailserver-login '{"name":"mailserver-login"}')" || return 1
-    flow="$(_ak_ensure /flows/instances/ slug mailserver-bind \
-        '{"name":"mailserver-bind","slug":"mailserver-bind","title":"Mail login","designation":"authentication"}')" || return 1
+    ident="$(_ak_ensure /stages/identification/ name "${i}-identification" \
+        "{\"name\":\"${i}-identification\",\"user_fields\":[\"username\",\"email\"]}")" || return 1
+    pass="$(_ak_ensure /stages/password/ name "${i}-password" \
+        "{\"name\":\"${i}-password\",\"backends\":[\"authentik.core.auth.TokenBackend\"],\"failed_attempts_before_cancel\":5}")" || return 1
+    login="$(_ak_ensure /stages/user_login/ name "${i}-login" "{\"name\":\"${i}-login\"}")" || return 1
+    flow="$(_ak_ensure /flows/instances/ slug "${i}-bind" \
+        "{\"name\":\"${i}-bind\",\"slug\":\"${i}-bind\",\"title\":\"Mail login\",\"designation\":\"authentication\"}")" || return 1
     local bound; bound="$(_ak GET "/flows/bindings/?target=${flow}&page_size=100" | jq -c --arg t "${flow}" '[.results[] | select(.target == $t) | .stage]')"
     local o=10 s
     for s in "${ident}" "${pass}" "${login}"; do
@@ -59,10 +69,10 @@ ak_ldap_ensure() {
     done
 
     inval="$(_ak GET /flows/instances/default-provider-invalidation-flow/ | jq -r .pk)"
-    prov="$(_ak_ensure /providers/ldap/ name mailserver \
-        "{\"name\":\"mailserver\",\"authorization_flow\":\"${flow}\",\"invalidation_flow\":\"${inval}\",\"base_dn\":\"${AK_LDAP_BASE_DN}\",\"bind_mode\":\"direct\",\"search_mode\":\"cached\"}")" || return 1
-    app="$(_ak GET '/core/applications/?superuser_full_list=true&page_size=500' | jq -r '[.results[] | select(.slug == "mailserver")][0].pk // empty')"
-    [[ -n "${app}" ]] || app="$(_ak POST /core/applications/ -d "{\"name\":\"Mail\",\"slug\":\"mailserver\",\"provider\":${prov},\"meta_launch_url\":\"blank://blank\"}" | jq -r .pk)"
+    prov="$(_ak_ensure /providers/ldap/ name "${i}" \
+        "{\"name\":\"${i}\",\"authorization_flow\":\"${flow}\",\"invalidation_flow\":\"${inval}\",\"base_dn\":\"${AK_LDAP_BASE_DN}\",\"bind_mode\":\"direct\",\"search_mode\":\"cached\"}")" || return 1
+    app="$(_ak GET '/core/applications/?superuser_full_list=true&page_size=500' | jq -r --arg s "${i}" '[.results[] | select(.slug == $s)][0].pk // empty')"
+    [[ -n "${app}" ]] || app="$(_ak POST /core/applications/ -d "{\"name\":\"Mail (${i})\",\"slug\":\"${i}\",\"provider\":${prov},\"meta_launch_url\":\"blank://blank\"}" | jq -r .pk)"
 
     # Service account: its app password is shown only when created, so it is
     # (re)issued when the VM has none — update.sh passes the current one back in.
@@ -80,13 +90,13 @@ ak_ldap_ensure() {
     jq -e --argjson u "${svc}" 'any(.[]; .user == $u)' <<<"${bindings}" >/dev/null \
         || _ak POST /policies/bindings/ -d "{\"target\":\"${app}\",\"user\":${svc},\"order\":1}" >/dev/null
 
-    role="$(_ak_ensure /rbac/roles/ name mailserver-ldap-search '{"name":"mailserver-ldap-search"}')" || return 1
+    role="$(_ak_ensure /rbac/roles/ name "${i}-ldap-search" "{\"name\":\"${i}-ldap-search\"}")" || return 1
     _ak POST "/rbac/permissions/assigned_by_roles/${role}/assign/" \
         -d "{\"permissions\":[\"authentik_providers_ldap.search_full_directory\"],\"model\":\"authentik_providers_ldap.ldapprovider\",\"object_pk\":\"${prov}\"}" >/dev/null 2>&1 || true
     _ak POST "/rbac/roles/${role}/add_user/" -d "{\"pk\":${svc}}" >/dev/null 2>&1 || true
 
-    outpost="$(_ak_ensure /outposts/instances/ name mailserver \
-        "{\"name\":\"mailserver\",\"type\":\"ldap\",\"providers\":[${prov}],\"config\":{\"authentik_host\":\"${identity_url}\"}}")" || return 1
+    outpost="$(_ak_ensure /outposts/instances/ name "${i}" \
+        "{\"name\":\"${i}\",\"type\":\"ldap\",\"providers\":[${prov}],\"config\":{\"authentik_host\":\"${identity_url}\"}}")" || return 1
 
     umask 077
     printf 'AUTHENTIK_HOST=%s\nAUTHENTIK_INSECURE=false\nAUTHENTIK_TOKEN=%s\n' "${identity_url}" \
@@ -95,10 +105,11 @@ ak_ldap_ensure() {
     echo "${AK_LDAP_BASE_DN}"
 }
 
-# ak_ldap_reissue_bind <secrets-dir>: a new app password for the service account
+# ak_ldap_reissue_bind <inst> <secrets-dir>: a new app password for the service account
 # (the old token is replaced). For a VM that lost its copy.
 ak_ldap_reissue_bind() {
-    local out="$1" svc ident="service-account-${AK_LDAP_SVC}-password"
+    ak_ldap_names "$1"
+    local out="$2" svc ident="service-account-${AK_LDAP_SVC}-password"
     _ak_init || return 1
     svc="$(_ak_find '/core/users/?page_size=500' username "${AK_LDAP_SVC}")"
     [[ -n "${svc}" ]] || { error "no service account ${AK_LDAP_SVC}"; return 1; }

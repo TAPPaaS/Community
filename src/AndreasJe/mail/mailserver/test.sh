@@ -75,6 +75,23 @@ old="$(on_vm "sudo find /var/lib/postfix/queue/deferred -type f -mmin +240 2>/de
 use="$(on_vm "df --output=pcent /var/vmail | tail -1 | tr -dc 0-9")"
 [[ "${use:-100}" -lt 80 ]] && pass "F11 mail volume at ${use} %" || fail "F11 mail volume at ${use} %"
 
+# F14: blocklists. Told, never failed — a listing is not a fault of this module,
+# and must not roll an update back.
+if [[ "${DOMAIN}" != invalid.example ]]; then
+    # shellcheck source=lib/blocklists.sh
+    . "$(dirname "${BASH_SOURCE[0]}")/lib/blocklists.sh"
+    PUBLIC_IP="$(mail_public_ip "${VMNAME}")"
+    listed=0
+    while IFS=$'\t' read -r _level _text; do
+        case "${_level}" in
+            bad)     warn "    ! F14 ${_text}"; listed=1 ;;
+            warn)    info "    ! F14 ${_text}"; listed=1 ;;
+            unknown) info "    ? F14 ${_text}" ;;
+        esac
+    done < <(bl_domain "${DOMAIN}"; [[ -n "${PUBLIC_IP}" ]] && bl_ip "${PUBLIC_IP}")
+    [[ ${listed} -eq 0 ]] && pass "F14 ${DOMAIN}${PUBLIC_IP:+ and ${PUBLIC_IP}} are on no blocklist"
+fi
+
 # ── Test accounts ────────────────────────────────────────────────────────────
 # local: the VM's generated test1@/test2@. ldap: two temporary Authentik users in
 # mail-users and one outside it, each with a 25-minute app password; every object
@@ -87,7 +104,7 @@ if [[ "${AUTH_BACKEND}" == local ]]; then
 elif [[ "${AUTH_BACKEND}" == ldap ]]; then
     # shellcheck source=lib/authentik-ldap.sh
     . "$(dirname "${BASH_SOURCE[0]}")/lib/authentik-ldap.sh"
-    _ak_init || exit 2
+    ak_ldap_names "${VMNAME}"; _ak_init || exit 2
     AK_CREATED=()
     ak_cleanup() { local p; for p in "${AK_CREATED[@]}"; do _ak DELETE "${p}" >/dev/null 2>&1 || true; done; }
     trap 'ak_cleanup; rm -rf "${WORK}"' EXIT
@@ -97,7 +114,8 @@ elif [[ "${AUTH_BACKEND}" == ldap ]]; then
     # ak_user <suffix> <in-group yes|no>: creates the user and an app password; sets AU_PK AU_MAIL AU_PW AU_ACCT (no subshell, so AK_CREATED keeps the pks)
     ak_user() {
         local name="${tag}$1" pk acct exp pw
-        pk="$(_ak POST /core/users/ -d "{\"username\":\"${name}\",\"name\":\"${name}\",\"email\":\"${name}@${DOMAIN}\"}" | jq -r .pk)"
+        # The Authentik e-mail is deliberately in another domain: the mailbox address is <username>@<mailDomain>.
+        pk="$(_ak POST /core/users/ -d "{\"username\":\"${name}\",\"name\":\"${name}\",\"email\":\"${name}@elsewhere.example\"}" | jq -r .pk)"
         [[ "${pk}" =~ ^[0-9]+$ ]] || return 1
         AK_CREATED+=("/core/users/${pk}/")
         acct="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
@@ -127,6 +145,7 @@ if [[ "${AUTH_BACKEND}" == ldap && -n "${P1}" ]]; then
     smtp_auth() { swaks --port 587 -tls --auth LOGIN --auth-user "$1" --auth-password "$2" --from "$1" --to "$1" --quit-after AUTH; }
 
     [[ "$(imap_login "${T1}" "${P1}")" == *"rc=0"* ]] && pass "D1 app password logs in on 993" || fail "D1 app password refused on 993"
+    [[ "$(imap_login "${T1%@*}" "${P1}")" == *"rc=0"* ]] && pass "D1 the bare username logs in to the same account" || fail "D1 bare username refused on 993"
     out="$(smtp_auth "${T1}" "${P1}")"
     grep -qE "^<[-~] +235" <<<"${out}" && pass "D1 app password logs in on 587" || fail "D1 app password refused on 587: $(grep -E "^<(\*\*|~\*)" <<<"${out}" | tail -1)"
     [[ "$(imap_login "${T1}" "${A1}")" != *"rc=0"* ]] && pass "D2 account password refused on 993" || fail "D2 account password accepted on 993"
@@ -156,6 +175,10 @@ else
 
     out="$(swaks --port 587 -tls "${auth1[@]}" --from "${T2}" --to "${T2}" --quit-after RCPT)"
     grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D8 sending as another user's address refused" || fail "D8 sending as ${T2} while logged in as ${T1} accepted"
+    if [[ "${AUTH_BACKEND}" == ldap ]]; then
+        out="$(swaks --port 587 -tls "${auth1[@]}" --from "${T1%@*}@elsewhere.example" --to "${T2}" --quit-after RCPT)"
+        grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D8 sending as the own name at another domain refused" || fail "D8 sending as ${T1%@*}@elsewhere.example accepted"
+    fi
 
     out="$(swaks --port 25 --from "outside@example.com" --to "nobody-$$@${DOMAIN}" --quit-after RCPT)"
     grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D9 unknown recipient refused during SMTP" || fail "D9 unknown recipient not refused"
