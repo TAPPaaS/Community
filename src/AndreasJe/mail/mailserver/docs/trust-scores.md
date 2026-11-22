@@ -16,7 +16,7 @@ the `mailserver` module at home, public through a `mail-relay` satellite (netcup
 | internet.nl mail test | Modern standards: IPv6, DNSSEC, DMARC/DKIM/SPF, STARTTLS/DANE, RPKI | **47 %** |
 | Gmail → us | A real mail in | Delivered to the inbox, encrypted; sender's SPF, DKIM, DMARC pass |
 | Microsoft 365 → us | A real mail in | Delivered to the inbox, encrypted; sender's SPF, DKIM, DMARC pass |
-| Us → Microsoft 365 | A real mail out | **Accepted** once the address was off the Spamhaus PBL (refused with 550 5.7.1 before) |
+| Us → Microsoft 365 | A real mail out | **Delivered** and readable in Outlook once the address was off the Spamhaus PBL (refused with 550 5.7.1 before) |
 | Us → Gmail | A real mail out | **Still refused** hours after the removal: "the IP you're using is not authorized to send email directly" |
 | Abuse probe from outside | Relay tricks, address harvesting, login on port 25 | **All refused** (8 relay variants, VRFY, EXPN, AUTH) |
 | Load: mail intake | 300 messages, 10 parallel sessions | **30 messages per second**, none lost |
@@ -117,8 +117,8 @@ DMARC and DKIM would pass, leaving IPv6 and the provider's RPKI as the only gaps
 
 ## Not measured yet
 
-- Inbox or spam folder at Gmail and Microsoft for mail we send (Gmail still refuses; the
-  Microsoft reply was accepted, its placement is to be read in the mailbox).
+- Gmail for mail we send: still refused. Microsoft 365 delivers it; whether to the inbox or
+  the junk folder is to be confirmed.
 - Sender reputation over time: Google Postmaster Tools and Microsoft SNDS need a domain of
   our own and real volume.
 - Large messages and many mailboxes at once (the intake run used one mailbox and 10 KB mails).
