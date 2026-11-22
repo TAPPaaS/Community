@@ -92,6 +92,58 @@ if [[ "${DOMAIN}" != invalid.example ]]; then
     [[ ${listed} -eq 0 ]] && pass "F14 ${DOMAIN}${PUBLIC_IP:+ and ${PUBLIC_IP}} are on no blocklist"
 fi
 
+# F12: the outpost is the site's Authentik version (ldap only).
+if [[ "${AUTH_BACKEND}" == ldap ]]; then
+    ak_ver="$(curl -fsS --max-time 15 -H "Authorization: Bearer $(grep '^token=' "${HOME}/.authentik-credentials.txt" | cut -d= -f2-)" \
+        "$(grep '^url=' "${HOME}/.authentik-credentials.txt" | cut -d= -f2-)/api/v3/admin/version/" 2>/dev/null | jq -r '.version_current // empty')"
+    op_ver="$(on_vm "sudo podman ps --format '{{.Image}}' | grep -m1 goauthentik/ldap" 2>/dev/null | sed 's/.*://')"
+    if [[ -z "${ak_ver}" || -z "${op_ver}" ]]; then fail "F12 cannot read the versions (Authentik '${ak_ver}', outpost '${op_ver}')"
+    elif [[ "${ak_ver}" == "${op_ver}" ]]; then pass "F12 outpost ${op_ver} matches Authentik"
+    else fail "F12 outpost is ${op_ver}, Authentik is ${ak_ver} — set outpostImage to the same version"; fi
+fi
+
+# F13: the last backup is younger than 26 hours.
+NODE="$(get_config_value 'node' '')"; VMID="$(get_config_value 'vmid' '')"
+last="$(ssh "${SSH_OPTS[@]}" "root@${NODE}.mgmt.internal" "pvesm list tappaas_backup --vmid ${VMID} 2>/dev/null" 2>/dev/null | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z' | sort | tail -1)"
+if [[ -z "${last}" ]]; then fail "F13 no backup of VM ${VMID} found"
+else
+    age=$(( ($(date +%s) - $(date -d "${last}" +%s)) / 3600 ))
+    [[ ${age} -lt 26 ]] && pass "F13 last backup ${age} h ago" || fail "F13 last backup is ${age} h old (${last})"
+fi
+
+# F5 to F9: the public path (a real mail domain with a known public address).
+if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
+    info "  F: the public path through ${PUBLIC_IP}"
+    open_port() { timeout 8 bash -c "</dev/tcp/$1/$2" 2>/dev/null; }
+    for p in 465 587 993; do open_port "${PUBLIC_IP}" "${p}" && pass "F5 ${p} answers on the public address" || fail "F5 ${p} does not answer on ${PUBLIC_IP}"; done
+    if open_port "${PUBLIC_IP}" 25; then pass "F5 25 answers on the public address"
+    elif open_port gmail-smtp-in.l.google.com 25; then fail "F5 25 does not answer on ${PUBLIC_IP}"
+    else skip "F5 port 25: this site's provider blocks outbound 25, so it cannot be tested from here"; fi
+    for p in 110 143 995 4190 80 443; do open_port "${PUBLIC_IP}" "${p}" && fail "F8 ${p} is reachable on ${PUBLIC_IP}" || pass "F8 ${p} closed on the public address"; done
+
+    me="$(curl -fsS --max-time 8 https://api.ipify.org 2>/dev/null || true)"
+    if [[ "${me}" =~ ^[0-9.]+$ ]]; then
+        open_port "${PUBLIC_IP}" 587; sleep 2
+        on_vm "sudo journalctl -u postfix --since '-1 min' --no-pager | grep -q 'connect from .*\\[${me}\\]'" \
+            && pass "F6 the server logs the real client address" || fail "F6 no connection from ${me} in the server's log — the client address is being rewritten"
+    else skip "F6 cannot tell this site's public address"; fi
+
+    seen="$(on_vm 'timeout 20 bash -c "exec 3<>/dev/tcp/gmail-smtp-in.l.google.com/25; head -1 <&3 >/dev/null; printf \"EHLO probe.invalid\r\n\" >&3; head -1 <&3; printf \"QUIT\r\n\" >&3"' 2>/dev/null | grep -oE '\[[0-9.]+\]' | tr -d '[]')"
+    if [[ -z "${seen}" ]]; then skip "F7 the outside server did not tell which address it sees"
+    elif [[ "${seen}" == "${PUBLIC_IP}" ]]; then pass "F7 outbound mail leaves as ${PUBLIC_IP}"
+    else fail "F7 outbound mail leaves as ${seen}, not ${PUBLIC_IP} (SPF and reverse DNS will fail)"; fi
+
+    _f9=${FAIL}
+    while IFS= read -r line; do
+        case "${line}" in
+            *"✓"*) : ;;
+            *"✗ _dmarc"*|*"✗ _smtp._tls"*|*"✗ _imaps"*|*"✗ _submission"*) info "    ! F9 not published: $(sed -E 's/.*✗ ([^:]+):.*/\1/' <<<"${line}")" ;;
+            *"✗"*) fail "F9 $(sed -E 's/.*✗ //' <<<"${line}")" ;;
+        esac
+    done < <("$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh" check "${VMNAME}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
+    [[ ${FAIL} -eq ${_f9} ]] && pass "F9 address, MX, SPF, DKIM and reverse DNS are public and match"
+fi
+
 # ── Test accounts ────────────────────────────────────────────────────────────
 # local: the VM's generated test1@/test2@. ldap: two temporary Authentik users in
 # mail-users and one outside it, each with a 25-minute app password; every object
@@ -214,6 +266,16 @@ else
     q="$(on_vm "sudo doveadm quota get -u ${T2} 2>/dev/null | awk '/STORAGE/{print \$(NF-1); exit}'")"
     [[ "${q}" =~ ^[0-9]+$ && "${q}" -gt 0 ]] && pass "D12 quota enforced for ${T2} (limit ${q} KiB)" || fail "D12 no storage quota on ${T2}"
 fi
+
+# D13: TLS 1.0 and 1.1 are refused; 1.2 is accepted.
+for p in 465 993; do
+    for v in tls1 tls1_1; do
+        if timeout 10 "${OPENSSL}" s_client "-${v}" -cipher 'DEFAULT@SECLEVEL=0' -connect "${IP}:${p}" </dev/null 2>/dev/null | grep -q "Cipher is [A-Z]"; then
+            fail "D13 ${p} accepts ${v/tls1_1/TLS 1.1}"; else pass "D13 ${p} refuses $([[ ${v} == tls1 ]] && echo 'TLS 1.0' || echo 'TLS 1.1')"; fi
+    done
+    timeout 10 "${OPENSSL}" s_client -tls1_2 -connect "${IP}:${p}" </dev/null 2>/dev/null | grep -q "Cipher is [A-Z]" \
+        && pass "D13 ${p} accepts TLS 1.2" || fail "D13 ${p} refuses TLS 1.2"
+done
 
 echo ""
 info "mailserver: ${PASS} passed, ${FAIL} failed, ${SKIP} skipped"
