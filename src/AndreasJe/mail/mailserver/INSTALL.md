@@ -37,6 +37,24 @@ module-manager add mailserver
 `--node` and `--memory` place and size the VM. 2048 MB is enough without
 ClamAV; with it, use 4096.
 
+## Public ports: direct or through a satellite
+
+The module declares its mail ports (25, 465, 587, 993) and outbound SMTP. Where
+they are opened is the site's choice:
+
+- **Direct**, on a site whose own address can do mail: nothing to do, the ports
+  are forwarded on the WAN.
+- **Through a `mail-relay` satellite**, on a home connection: mark the module
+  *before* it is installed or updated, so its ports never open on the home line,
+
+  ```bash
+  module-manager module modify mailserver --set natVia=satellite
+  ```
+
+  then add the satellite naming it (TAPPaaS satellite INSTALL.md, "Mail through
+  the satellite"). Until a satellite carries it the module is held: installed
+  and testable at home, with no public ports.
+
 ## Backup retention
 
 Daily backups kept five weeks (7 daily, 4 weekly). Set after the install:
