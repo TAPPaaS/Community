@@ -23,7 +23,7 @@ bl_ip() {
     for a in ${codes}; do
         case "${a}" in
             127.255.255.*) printf 'unknown\tSpamhaus did not answer through this resolver (%s)\n' "${a}"; found=1 ;;
-            127.0.0.10|127.0.0.11) [[ "${found}" == *pbl* ]] || printf 'warn\tSpamhaus PBL: %s is in a range not meant to send mail directly. Not a spam listing; the owner removes it at check.spamhaus.org ("I am running my own mail server"), valid one year\n' "${ip}"; found+="pbl" ;;
+            127.0.0.10|127.0.0.11) [[ "${found}" == *pbl* ]] || printf 'warn\tSpamhaus PBL: %s is in a range not meant to send mail directly. Not a spam listing, but Gmail and Microsoft refuse all mail from it until it is removed: the owner does that at check.spamhaus.org ("I am running my own mail server"), valid one year\n' "${ip}"; found+="pbl" ;;
             127.0.0.2|127.0.0.3|127.0.0.9) printf 'bad\tSpamhaus SBL: %s is listed as a spam source. Only the provider can have it removed: ask for another address\n' "${ip}"; found+="x" ;;
             127.0.0.4|127.0.0.5|127.0.0.6|127.0.0.7) printf 'bad\tSpamhaus XBL: %s was seen sending from an infected or abused machine. Ask the provider for another address\n' "${ip}"; found+="x" ;;
         esac
