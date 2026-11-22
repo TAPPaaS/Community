@@ -137,7 +137,7 @@ if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
     while IFS= read -r line; do
         case "${line}" in
             *"✓"*) : ;;
-            *"✗ _dmarc"*|*"✗ _smtp._tls"*|*"✗ _imaps"*|*"✗ _submission"*) info "    ! F9 not published: $(sed -E 's/.*✗ ([^:]+):.*/\1/' <<<"${line}")" ;;
+            *"✗ _dmarc"*|*"✗ _smtp._tls"*|*"✗ _imaps"*|*"✗ _submission"*|*"✗ @ CAA"*) info "    ! F9 not published: $(sed -E 's/.*✗ ([^:]+):.*/\1/' <<<"${line}")" ;;
             *"✗"*) fail "F9 $(sed -E 's/.*✗ //' <<<"${line}")" ;;
         esac
     done < <("$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh" check "${VMNAME}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')

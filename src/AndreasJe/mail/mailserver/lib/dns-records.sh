@@ -9,15 +9,22 @@
 #   dns-records.sh check   [vmname]   compare them with what public DNS answers
 #
 # The public address is the mail-relay satellite's when one carries this module,
-# else MAILSERVER_PUBLIC_IP. The DKIM key is read from the VM. `publish` speaks
-# Dynu's API (acmeDnsProvider "dynu", key in the module's ACME env file); with
-# another DNS host, publish what `print` shows by hand.
+# else MAILSERVER_PUBLIC_IP. The DKIM key is read from the VM.
+#
+# `publish` speaks the API of the DNS host named by the field dnsHost (default:
+# acmeDnsProvider): "dynu" (key in the module's ACME env file) or "cloudflare"
+# (CF_DNS_API_TOKEN in ~/secrets/mailserver-dns.env, a token for that zone that
+# stays on the mothership). With another DNS host, publish what `print` shows by hand.
+# A domain must have one MX set, one SPF and one DMARC record: others found at the
+# DNS host are listed, and removed only with --replace.
 # Not here: reverse DNS (set at the address's provider) and MTA-STS (phase B5).
 
 set -euo pipefail
 
-FORCE=no; ARGS=()
-for _a in "$@"; do [[ "${_a}" == --force ]] && FORCE=yes || ARGS+=("${_a}"); done
+FORCE=no; REPLACE=no; ARGS=()
+for _a in "$@"; do
+    case "${_a}" in --force) FORCE=yes ;; --replace) REPLACE=yes ;; *) ARGS+=("${_a}") ;; esac
+done
 set -- "${ARGS[@]}"
 
 . "${TAPPAAS_BIN:-/home/tappaas/bin}/common-install-routines.sh" "${2:-mailserver}" >/dev/null
@@ -28,7 +35,8 @@ CMD="${1:-print}"
 VMNAME="$(get_config_value 'vmname' "${2:-mailserver}")"
 MAIL_HOST="${VMNAME}.$(get_config_value 'zone0' 'dmz').internal"
 DOMAIN="$(get_config_value 'mailDomain' '')"
-PROVIDER="$(get_config_value 'acmeDnsProvider' 'desec')"
+PROVIDER="$(get_config_value 'dnsHost' "$(get_config_value 'acmeDnsProvider' 'desec')")"
+DNS_ENV="${MAILSERVER_DNS_ENV:-/home/tappaas/secrets/mailserver-dns.env}"
 ACME_ENV="${MAILSERVER_ACME_ENV:-/home/tappaas/secrets/mailserver-acme-dns.env}"
 [[ -n "${DOMAIN}" ]] || die "mailDomain is not set — there is nothing to publish for the placeholder domain"
 
@@ -56,7 +64,8 @@ records() {
         _smtp._tls        TXT "v=TLSRPTv1; rua=mailto:postmaster@${DOMAIN}" \
         _imaps._tcp       SRV "0 1 993 mail.${DOMAIN}" \
         _submissions._tcp SRV "0 1 465 mail.${DOMAIN}" \
-        _submission._tcp  SRV "0 1 587 mail.${DOMAIN}"
+        _submission._tcp  SRV "0 1 587 mail.${DOMAIN}" \
+        @                 CAA "0 issue \"letsencrypt.org; validationmethods=dns-01\""
 }
 
 # Dynu answers 503 or 429 when calls come too fast: pace them and retry those.
@@ -94,6 +103,7 @@ publish_dynu() {
             MX)  body="$(jq -n --arg v "${value}" '($v | split(" ")) as $p | {priority: ($p[0] | tonumber), host: $p[1]}')" ;;
             TXT) body="$(jq -n --arg v "${value}" '{textData: $v}')" ;;
             SRV) body="$(jq -n --arg v "${value}" '($v | split(" ")) as $p | {priority: ($p[0]|tonumber), weight: ($p[1]|tonumber), port: ($p[2]|tonumber), host: $p[3]}')" ;;
+            *)   error "  ✗ not published: ${name} ${type} (not offered through Dynu's API here)"; rc=1; continue ;;
         esac
         body="$(jq -c --arg n "${node}" --arg t "${type}" '. + {nodeName: $n, recordType: $t, ttl: 300, state: true, group: ""}' <<<"${body}")"
         # One record per name and type; the domain's own TXT is matched as the SPF record.
@@ -113,6 +123,71 @@ publish_dynu() {
         else
             if dynu POST "/dns/${id}/record/$(jq -r .id <<<"${rec}")" -d "${body}" >/dev/null; then info "  updated  ${name} ${type}"
             else error "  ✗ could not update ${name} ${type}"; rc=1; fi
+        fi
+    done < <(records)
+    return ${rc}
+}
+
+# ── Cloudflare ───────────────────────────────────────────────────────────────
+cf() {
+    local m="$1" p="$2" out; shift 2
+    out="$(curl -sS -X "${m}" -H "Authorization: Bearer ${CF_DNS_API_TOKEN}" -H 'Content-Type: application/json' \
+            "https://api.cloudflare.com/client/v4${p}" "$@" 2>/dev/null)" || return 1
+    if [[ "$(jq -r '.success' <<<"${out}" 2>/dev/null)" != true ]]; then
+        error "    Cloudflare: $(jq -r '[.errors[]?.message] | join("; ")' <<<"${out}" 2>/dev/null | cut -c1-200)" >&2
+        return 1
+    fi
+    printf '%s' "${out}"
+}
+
+publish_cloudflare() {
+    [[ -s "${DNS_ENV}" ]] || die "no ${DNS_ENV} with CF_DNS_API_TOKEN (a token for the zone, DNS edit; it stays on the mothership)"
+    # shellcheck disable=SC1090
+    CF_DNS_API_TOKEN="$(. "${DNS_ENV}"; echo "${CF_DNS_API_TOKEN:-}")"
+    [[ -n "${CF_DNS_API_TOKEN}" ]] || die "CF_DNS_API_TOKEN is not in ${DNS_ENV}"
+    local zone="" zname="${DOMAIN}" have name type value fq body rec id rc=0 stale
+    while [[ "${zname}" == *.* ]]; do
+        zone="$(cf GET "/zones?name=${zname}" | jq -r '.result[0].id // empty')" || true
+        [[ -n "${zone}" ]] && break
+        zname="${zname#*.}"
+    done
+    [[ -n "${zone}" ]] || die "no Cloudflare zone for ${DOMAIN} that this token can see"
+    have="$(cf GET "/zones/${zone}/dns_records?per_page=1000")" || die "cannot list the zone's records"
+
+    # Records that would contradict ours: any other MX of the domain, a second SPF, a second DMARC.
+    stale="$(jq -c --arg d "${DOMAIN}" --arg mx "mail.${DOMAIN}" '
+        [.result[] | select(
+            (.type == "MX" and .name == $d and .content != $mx)
+            or (.type == "TXT" and .name == $d and (.content | gsub("\""; "") | startswith("v=spf1")) and ((.content | gsub("\""; "")) != "v=spf1 mx ~all"))
+            or (.type == "TXT" and .name == ("_dmarc." + $d) and ((.content | gsub("\""; "")) | startswith("v=DMARC1; p=none; rua=mailto:postmaster@" + $d) | not))
+        ) | {id, type, name, content}]' <<<"${have}")"
+    if [[ "$(jq 'length' <<<"${stale}")" -gt 0 ]]; then
+        jq -r '.[] | "  \(.type) \(.name)  \(.content | .[0:90])"' <<<"${stale}" | while IFS= read -r l; do warn "  contradicts ours:${l}"; done
+        if [[ "${REPLACE}" != yes ]]; then
+            die "the records above would break SPF, DMARC or delivery next to ours — run again with --replace to remove them"
+        fi
+        for id in $(jq -r '.[].id' <<<"${stale}"); do
+            cf DELETE "/zones/${zone}/dns_records/${id}" >/dev/null && info "  removed  $(jq -r --arg i "${id}" '.[] | select(.id == $i) | "\(.type) \(.name)"' <<<"${stale}")" || rc=1
+        done
+    fi
+
+    while IFS=$'\t' read -r name type value; do
+        fq="${name}.${DOMAIN}"; [[ "${name}" == "@" ]] && fq="${DOMAIN}"
+        case "${type}" in
+            A)   body="$(jq -n --arg v "${value}" '{content: $v, proxied: false}')" ;;
+            MX)  body="$(jq -n --arg v "${value}" '($v | split(" ")) as $p | {priority: ($p[0] | tonumber), content: $p[1]}')" ;;
+            TXT) body="$(jq -n --arg v "${value}" '{content: ("\"" + $v + "\"")}')" ;;
+            SRV) body="$(jq -n --arg v "${value}" '($v | split(" ")) as $p | {data: {priority: ($p[0]|tonumber), weight: ($p[1]|tonumber), port: ($p[2]|tonumber), target: $p[3]}}')" ;;
+            CAA) body="$(jq -n --arg v "${value}" '($v | capture("^(?<f>[0-9]+) (?<t>[a-z]+) \"(?<val>.*)\"$")) as $c | {data: {flags: ($c.f | tonumber), tag: $c.t, value: $c.val}}')" ;;
+        esac
+        body="$(jq -c --arg n "${fq}" --arg t "${type}" '. + {name: $n, type: $t, ttl: 300}' <<<"${body}")"
+        # Ours is the record of that name and type; for the domain's own TXT, the SPF one.
+        rec="$(jq -c --arg n "${fq}" --arg t "${type}" --arg d "${DOMAIN}" '[.result[] | select(.name == $n and .type == $t)
+                | select($t != "TXT" or $n != $d or (.content | gsub("\""; "") | startswith("v=spf1")))][0] // empty' <<<"${have}")"
+        if [[ -z "${rec}" ]]; then
+            cf POST "/zones/${zone}/dns_records" -d "${body}" >/dev/null && info "  created  ${name} ${type}" || { error "  ✗ could not create ${name} ${type}"; rc=1; }
+        else
+            cf PUT "/zones/${zone}/dns_records/$(jq -r .id <<<"${rec}")" -d "${body}" >/dev/null && info "  in place ${name} ${type}" || { error "  ✗ could not update ${name} ${type}"; rc=1; }
         fi
     done < <(records)
     return ${rc}
@@ -146,8 +221,8 @@ check() {
     fi
     while IFS=$'\t' read -r name type value; do
         fq="${name}.${DOMAIN}"; [[ "${name}" == "@" ]] && fq="${DOMAIN}"
-        got="$("${dig}" +short "${type}" "${fq}" @1.1.1.1 | sed -e 's/" "//g' -e 's/^"//' -e 's/"$//' -e 's/\.$//')"
-        if grep -qxF -- "${value}" <<<"${got}"; then info "  ${GN}✓${CL} ${name} ${type}"
+        got="$("${dig}" +short "${type}" "${fq}" @1.1.1.1 | sed -e 's/" "//g' -e 's/"//g' -e 's/\.$//')"
+        if grep -qxF -- "${value//\"/}" <<<"${got}"; then info "  ${GN}✓${CL} ${name} ${type}"
         else error "  ✗ ${name} ${type}: public DNS has '$(head -1 <<<"${got}" | cut -c1-60)'"; rc=1; fi
     done < <(records)
     got="$("${dig}" +short -x "$(public_ip)" @1.1.1.1 | sed 's/\.$//')"
@@ -157,8 +232,12 @@ check() {
 
 case "${CMD}" in
     print)   records | awk -F'\t' '{printf "%-18s %-4s %s\n", $1, $2, $3}' ;;
-    publish) [[ "${PROVIDER}" == dynu ]] || die "publish knows Dynu only (acmeDnsProvider is '${PROVIDER}') — publish what 'print' shows by hand"
-             info "${BOLD}mailserver: DNS records of ${DOMAIN} at Dynu${CL}"; publish_gate; publish_dynu ;;
+    publish) info "${BOLD}mailserver: DNS records of ${DOMAIN} at ${PROVIDER}${CL}"
+             case "${PROVIDER}" in
+                 dynu)       publish_gate; publish_dynu ;;
+                 cloudflare) publish_gate; publish_cloudflare ;;
+                 *) die "publish knows dynu and cloudflare (dnsHost is '${PROVIDER}') — publish what 'print' shows by hand" ;;
+             esac ;;
     check)   info "${BOLD}mailserver: DNS records of ${DOMAIN} in public DNS${CL}"; check ;;
-    *)       die "usage: $0 print|publish|check [vmname] [--force]" ;;
+    *)       die "usage: $0 print|publish|check [vmname] [--force] [--replace]" ;;
 esac
