@@ -298,7 +298,7 @@ Published for `mailDomain` by `lib/dns-records.sh`:
 |---|---|
 | A `mail` | The public address of the scenario: the satellite's IPv4, or the site's WAN address. No AAAA. Never proxied |
 | MX | `mail.<mailDomain>` |
-| SPF | `v=spf1 mx -all` once outbound is proven; `~all` before |
+| SPF | `v=spf1 mx -all` on the domain, and `v=spf1 a -all` on `mail` for receivers that check the HELO name |
 | DKIM | Rspamd's public key, 2048-bit |
 | DMARC | `p=none` with reports to `postmaster@`, tightened in B6 |
 | CAA | On `mail`, not on the domain: `issue "letsencrypt.org; validationmethods=dns-01"`, and the ACME account URI. It binds the mail certificate and nothing else of a domain that also carries a site |

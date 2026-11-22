@@ -70,6 +70,7 @@ records() {
         mail              A   "${ip}" \
         @                 MX  "10 mail.${DOMAIN}" \
         @                 TXT "${SPF}" \
+        mail              TXT "v=spf1 a -all" \
         mail._domainkey   TXT "${dkim}" \
         _dmarc            TXT "${DMARC}" \
         _smtp._tls        TXT "v=TLSRPTv1; rua=mailto:postmaster@${DOMAIN}" \
@@ -201,7 +202,7 @@ publish_cloudflare() {
                 | select($t != "TXT" or $n != $d or (.content | gsub("\""; "") | startswith("v=spf1")))][0] // empty' <<<"${have}")"
         if [[ -z "${rec}" ]]; then
             cf POST "/zones/${zone}/dns_records" -d "${body}" >/dev/null && info "  created  ${name} ${type}" || { error "  ✗ could not create ${name} ${type}"; rc=1; }
-        elif jq -e --argjson b "${body}" '($b.content // "" | gsub("\""; "")) as $c | $c != "" and (.content | gsub("\""; "")) == $c
+        elif jq -e --argjson b "${body}" '($b.content // "" | gsub("\""; "")) as $c | $c != "" and (.content | gsub("\" \""; "") | gsub("\""; "")) == $c
                 and (($b.priority // .priority) == .priority) and (($b.proxied // .proxied) == .proxied)' <<<"${rec}" >/dev/null; then
             info "  in place ${name} ${type}"
         else
