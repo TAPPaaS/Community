@@ -83,7 +83,7 @@ publish_dynu() {
     # shellcheck disable=SC1090
     DYNU_API_KEY="$(. "${ACME_ENV}"; echo "${DYNU_API_KEY:-}")"
     [[ -n "${DYNU_API_KEY}" ]] || die "DYNU_API_KEY is not in ${ACME_ENV}"
-    local id have name type value node body rec rc=0
+    local id have name type value node body rec rc=0 full=""
     id="$(dynu GET /dns | jq -r --arg d "${DOMAIN}" '.domains[] | select(.name == $d) | .id')"
     [[ -n "${id}" ]] || die "${DOMAIN} is not a domain of this Dynu account"
     have="$(dynu GET "/dns/${id}/record")"
@@ -100,8 +100,14 @@ publish_dynu() {
         rec="$(jq -c --arg n "${node}" --arg t "${type}" '[.dnsRecords[] | select(.nodeName == $n and .recordType == $t)
                 | select($t != "TXT" or $n != "" or ((.textData // "") | startswith("v=spf1")))][0] // empty' <<<"${have}")"
         if [[ -z "${rec}" ]]; then
-            if dynu POST "/dns/${id}/record" -d "${body}" >/dev/null; then info "  created  ${name} ${type}"
-            else error "  ✗ could not create ${name} ${type}"; rc=1; fi
+            if [[ -n "${full}" ]]; then error "  ✗ not published: ${name} ${type}"
+            elif dynu POST "/dns/${id}/record" -d "${body}" >/dev/null 2>&1; then info "  created  ${name} ${type}"
+            else
+                # Dynu's free plan answers 503 to every record beyond its limit (four of
+                # ours, seen 2026-11): say it once and do not retry the rest.
+                error "  ✗ Dynu refuses more records for ${DOMAIN} (its free plan stops at four): not published: ${name} ${type}"
+                full=1; rc=1
+            fi
         elif jq -e --argjson b "${body}" '. as $r | $b | to_entries | all(.key == "ttl" or .key == "group" or ($r[.key] == .value))' <<<"${rec}" >/dev/null; then
             info "  in place ${name} ${type}"
         else
