@@ -63,6 +63,18 @@ let
     sha256 = "0xp7ip4vafi6wx38ghwa191v4d84h2l9pczw2jzxysh5qdcv4akb";
   };
 
+  # The resolver DHCP named: resolv.conf itself points at the local kresd.
+  siteResolver = pkgs.writeShellScript "mail-site-resolver" ''
+    for _ in $(${pkgs.coreutils}/bin/seq 45); do
+      addr="$(${config.networking.resolvconf.package}/bin/resolvconf -l 2>/dev/null \
+        | ${pkgs.gawk}/bin/awk '$1 == "nameserver" && $2 !~ /^127\./ && $2 !~ /:/ { print $2; exit }')"
+      [ -n "$addr" ] && break
+      ${pkgs.coreutils}/bin/sleep 1
+    done
+    if [ -n "$addr" ]; then echo "$addr" > /run/knot-resolver/site-resolver
+    else ${pkgs.coreutils}/bin/rm -f /run/knot-resolver/site-resolver; fi
+  '';
+
   tlsDir = "/var/lib/mail-tls";
   testAccounts = [ "test1" "test2" ];
 
@@ -128,10 +140,9 @@ in
     enableManageSieve = false;
     openFirewall = false;
 
-    # The zone resolver, not a local kresd: kresd recurses from the root and cannot see the
-    # site's *.internal names (logging, identity). OPNsense's Unbound recurses itself, so
-    # DNS blocklists still get answers.
-    localDnsResolver = false;
+    # A local resolver that hands everything to the site's, except this domain's own
+    # records (services.kresd below).
+    localDnsResolver = true;
 
     inherit virusScanning;
     dkim.enable = true;
@@ -171,6 +182,25 @@ in
       value.hashedPasswordFile = "/etc/secrets/mail-${u}.hash";
     }) testAccounts));
   };
+
+  # The site's resolver answers as before (it knows *.internal and recurses for the
+  # blocklists). The mail domain's own records are asked in public DNS: a site whose
+  # wildcard covers the domain hides SPF, DKIM, DMARC and the certificate challenge.
+  services.kresd.extraConfig = ''
+    net.ipv6 = false
+    local f = io.open('/run/knot-resolver/site-resolver')
+    if f then
+      local site = f:read('*l'); f:close()
+      local host = policy.suffix(policy.PASS, policy.todnames({'${fqdn}.'}))
+      local domain = policy.suffix(policy.PASS, policy.todnames({'${mailDomain}.'}))
+      policy.add(function (req, query)
+        if query.stype == kres.type.A or query.stype == kres.type.AAAA then return host(req, query) end
+        return domain(req, query)
+      end)
+      policy.add(policy.all(policy.STUB(site)))
+    end
+  '';
+  systemd.services."kresd@".serviceConfig.ExecStartPre = "+${siteResolver}";
 
   # Every login name becomes <local part>@<mailDomain>: "jane" and "jane@<mailDomain>"
   # are the same account, and no other domain can be logged in as.

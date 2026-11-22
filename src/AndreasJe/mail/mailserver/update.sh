@@ -76,12 +76,19 @@ ACME_ENV="${MAILSERVER_ACME_ENV:-/home/tappaas/secrets/mailserver-acme-dns.env}"
 if [[ -n "${MAIL_DOMAIN}" ]]; then
     if [[ ! -s "${ACME_ENV}" ]]; then
         warn "  no ${ACME_ENV}: mail.${MAIL_DOMAIN} keeps NixOS's placeholder certificate until it exists"
-    elif ! on_vm "sudo cmp -s /dev/stdin /etc/secrets/acme-dns-credentials.env" < "${ACME_ENV}"; then
-        on_vm "sudo install -d -m 0700 /etc/secrets && sudo install -m 0600 /dev/stdin /etc/secrets/acme-dns-credentials.env" < "${ACME_ENV}" \
-            || die "could not write the DNS credential on ${MAIL_HOST}"
-        info "  DNS credential installed; ordering the certificate for mail.${MAIL_DOMAIN}"
-        on_vm "sudo systemctl start 'acme-order-renew-mail.${MAIL_DOMAIN}.service' 2>/dev/null || sudo systemctl start 'acme-mail.${MAIL_DOMAIN}.service'" \
-            || warn "  the certificate order failed — journalctl -u 'acme-*mail.${MAIL_DOMAIN}*' on ${MAIL_HOST}"
+    else
+        if ! on_vm "sudo cmp -s /dev/stdin /etc/secrets/acme-dns-credentials.env" < "${ACME_ENV}"; then
+            on_vm "sudo install -d -m 0700 /etc/secrets && sudo install -m 0600 /dev/stdin /etc/secrets/acme-dns-credentials.env" < "${ACME_ENV}" \
+                || die "could not write the DNS credential on ${MAIL_HOST}"
+            info "  DNS credential installed"
+        fi
+        # Not issued yet: a first order, or one that failed before the DNS records
+        # (the challenge alias among them) were published. Renewals are the timer's.
+        if ! on_vm "sudo test -e '/var/lib/acme/mail.${MAIL_DOMAIN}/acme-success'"; then
+            info "  ordering the certificate for mail.${MAIL_DOMAIN}"
+            on_vm "sudo systemctl start 'acme-order-renew-mail.${MAIL_DOMAIN}.service' 2>/dev/null || sudo systemctl start 'acme-mail.${MAIL_DOMAIN}.service'" \
+                || warn "  the certificate order failed — publish the DNS records (lib/dns-records.sh publish) and update again; journalctl -u 'acme-*mail.${MAIL_DOMAIN}*' on ${MAIL_HOST}"
+        fi
     fi
 fi
 

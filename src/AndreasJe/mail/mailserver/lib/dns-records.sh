@@ -17,6 +17,9 @@
 # stays on the mothership). With another DNS host, publish what `print` shows by hand.
 # A domain must have one MX set, one SPF and one DMARC record: others found at the
 # DNS host are listed, and removed only with --replace.
+# CAA sits on mail.<domain>, so it binds the mail certificate and nothing else of a
+# domain that also carries a site. With acmeChallengeAlias the certificate challenge
+# is delegated by CNAME, and the VM needs no credential for this zone.
 # Not here: reverse DNS (set at the address's provider) and MTA-STS (phase B5).
 
 set -euo pipefail
@@ -45,6 +48,7 @@ DMARC_POLICY="$(get_config_value 'dmarcPolicy' 'quarantine')"
 SPF="v=spf1 mx -all"
 DMARC="v=DMARC1; p=${DMARC_POLICY}; rua=mailto:postmaster@${DOMAIN}"
 ACME_ENV="${MAILSERVER_ACME_ENV:-/home/tappaas/secrets/mailserver-acme-dns.env}"
+CHALLENGE_ALIAS="$(get_config_value 'acmeChallengeAlias' '')"
 [[ -n "${DOMAIN}" ]] || die "mailDomain is not set — there is nothing to publish for the placeholder domain"
 
 public_ip() {
@@ -72,7 +76,10 @@ records() {
         _imaps._tcp       SRV "0 1 993 mail.${DOMAIN}" \
         _submissions._tcp SRV "0 1 465 mail.${DOMAIN}" \
         _submission._tcp  SRV "0 1 587 mail.${DOMAIN}" \
-        @                 CAA "0 issue \"letsencrypt.org; validationmethods=dns-01\""
+        mail              CAA "0 issue \"letsencrypt.org; validationmethods=dns-01\""
+    if [[ -n "${CHALLENGE_ALIAS}" ]]; then
+        printf '%s\t%s\t%s\n' _acme-challenge.mail CNAME "${CHALLENGE_ALIAS}"
+    fi
 }
 
 # Dynu answers 503 or 429 when calls come too fast: pace them and retry those.
@@ -176,12 +183,13 @@ publish_cloudflare() {
         for id in $(jq -r '.[].id' <<<"${stale}"); do
             cf DELETE "/zones/${zone}/dns_records/${id}" >/dev/null && info "  removed  $(jq -r --arg i "${id}" '.[] | select(.id == $i) | "\(.type) \(.name)"' <<<"${stale}")" || rc=1
         done
+        have="$(jq -c --argjson s "${stale}" '.result |= map(select(.id as $i | $s | all(.id != $i)))' <<<"${have}")"
     fi
 
     while IFS=$'\t' read -r name type value; do
         fq="${name}.${DOMAIN}"; [[ "${name}" == "@" ]] && fq="${DOMAIN}"
         case "${type}" in
-            A)   body="$(jq -n --arg v "${value}" '{content: $v, proxied: false}')" ;;
+            A|CNAME) body="$(jq -n --arg v "${value}" '{content: $v, proxied: false}')" ;;
             MX)  body="$(jq -n --arg v "${value}" '($v | split(" ")) as $p | {priority: ($p[0] | tonumber), content: $p[1]}')" ;;
             TXT) body="$(jq -n --arg v "${value}" '{content: ("\"" + $v + "\"")}')" ;;
             SRV) body="$(jq -n --arg v "${value}" '($v | split(" ")) as $p | {data: {priority: ($p[0]|tonumber), weight: ($p[1]|tonumber), port: ($p[2]|tonumber), target: $p[3]}}')" ;;
@@ -193,8 +201,11 @@ publish_cloudflare() {
                 | select($t != "TXT" or $n != $d or (.content | gsub("\""; "") | startswith("v=spf1")))][0] // empty' <<<"${have}")"
         if [[ -z "${rec}" ]]; then
             cf POST "/zones/${zone}/dns_records" -d "${body}" >/dev/null && info "  created  ${name} ${type}" || { error "  ✗ could not create ${name} ${type}"; rc=1; }
+        elif jq -e --argjson b "${body}" '($b.content // "" | gsub("\""; "")) as $c | $c != "" and (.content | gsub("\""; "")) == $c
+                and (($b.priority // .priority) == .priority) and (($b.proxied // .proxied) == .proxied)' <<<"${rec}" >/dev/null; then
+            info "  in place ${name} ${type}"
         else
-            cf PUT "/zones/${zone}/dns_records/$(jq -r .id <<<"${rec}")" -d "${body}" >/dev/null && info "  in place ${name} ${type}" || { error "  ✗ could not update ${name} ${type}"; rc=1; }
+            cf PUT "/zones/${zone}/dns_records/$(jq -r .id <<<"${rec}")" -d "${body}" >/dev/null && info "  set      ${name} ${type}" || { error "  ✗ could not update ${name} ${type}"; rc=1; }
         fi
     done < <(records)
     return ${rc}
@@ -235,8 +246,14 @@ check() {
         if grep -qxF -- "${value//\"/}" <<<"${got}"; then info "  ${GN}✓${CL} ${name} ${type}"
         else error "  ✗ ${name} ${type}: public DNS has '$(head -1 <<<"${got}" | cut -c1-60)'"; rc=1; fi
     done < <(records)
+    # Reverse DNS is cached for a day: after a change one public resolver may lag another.
+    local other
     got="$("${dig}" +short -x "$(public_ip)" @1.1.1.1 | sed 's/\.$//')"
-    [[ "${got}" == "mail.${DOMAIN}" ]] && info "  ${GN}✓${CL} reverse DNS" || { error "  ✗ reverse DNS of $(public_ip) is '${got}', not mail.${DOMAIN}"; rc=1; }
+    other="$("${dig}" +short -x "$(public_ip)" @8.8.8.8 | sed 's/\.$//')"
+    if [[ "${got}" == "mail.${DOMAIN}" && "${other}" == "${got}" ]]; then info "  ${GN}✓${CL} reverse DNS"
+    elif [[ "${got}" == "mail.${DOMAIN}" || "${other}" == "mail.${DOMAIN}" ]]; then
+        info "  ${GN}✓${CL} reverse DNS (changed recently: one public resolver still answers '$([[ "${got}" == "mail.${DOMAIN}" ]] && echo "${other}" || echo "${got}")')"
+    else error "  ✗ reverse DNS of $(public_ip) is '${got}', not mail.${DOMAIN}"; rc=1; fi
     return ${rc}
 }
 

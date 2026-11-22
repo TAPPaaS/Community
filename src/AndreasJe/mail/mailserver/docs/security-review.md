@@ -34,7 +34,7 @@ regulated mail yet, for five reasons that lie outside the mail software:
 | 1 | High | **The mail VM can read the whole Authentik directory.** Through the outpost its lookup account sees all 12 accounts and 27 groups of the site, with addresses, group membership and the superuser flag, not only the mail group as the specification said. The outpost's own token reaches the same. Passwords are not exposed | Open. Inherent in running the outpost on the mail VM. Proposal 4 to the foundation |
 | 2 | High | **No encryption at rest.** Mailboxes, the DKIM key and the TLS key are on an unencrypted disk; a stolen or seized server gives them up | Open. Waits on foundation (ADR-051). Proposal 1 |
 | 3 | High | **No off-site backup at this site.** A fire loses all mail | Open. Operator: the satellite's backup role or another off-site copy |
-| 4 | Medium | **A DNS credential on an internet-facing VM.** The key that renews the certificate can change every record of the DNS account. On the pilot (Dynu) it covers the whole account | Open. Proposal 2; until then a redirect of the challenge name to a throwaway domain |
+| 4 | Medium | **A DNS credential on an internet-facing VM.** The key that renews the certificate can change every record of the DNS account. On the pilot (Dynu) it covers the whole account | **Reduced.** With `acmeChallengeAlias` the challenge name is delegated to a zone kept for it, and the VM's credential can change that zone only; in use on the pilot. A foundation service (proposal 2) would remove the credential from the VM |
 | 5 | Medium | The default login backend was the bring-up mode with generated test accounts, and their plaintext passwords stayed on the VM after the switch to Authentik | **Fixed.** Default is `ldap`; the test passwords are removed; publishing refuses `local` |
 | 6 | Medium | No limits on connections, logins or sending: nothing slowed password guessing, a flood, or a stolen account sending spam | **Fixed.** Per-client limits in Postfix; 200 messages per hour per user in Rspamd |
 | 7 | Medium | The outpost container ran under the management account's uid, with default capabilities and a writable root | **Fixed.** Its own uid, no capabilities, read-only root, no new privileges |
@@ -47,7 +47,7 @@ regulated mail yet, for five reasons that lie outside the mail software:
 | 14 | Medium | **Logins depend on Authentik's capacity.** 1.4 logins per second on the pilot; an Authentik outage stops all logins and defers incoming mail | Open by design. More memory for the identity VM; the optional login cache trades revocation speed for it |
 | 15 | Low | Idle data: DKIM keys of earlier domains stay on the VM, and several pre-update snapshots of the VM, each with every mailbox, sit on the node | Open. Snapshot age is a storage-limitation question; proposal 5 asks what the rule is |
 | 16 | Medium | **Alerts may not reach anyone.** The site's alert mail leaves from a node, and this site's provider blocks it. Fixed upstream in principle (#946); not yet proven here by a test alert to an outside mailbox | Open. Test F16 |
-| 17 | Medium | **The pilot's DNS host cannot publish DMARC, CAA, TLS-RPT or sign the zone**, so R1 and R2 stay open there and internet.nl scores 47 % | Pilot only. Closed by a registered domain on a capable DNS host |
+| 17 | Medium | **The pilot's DNS host cannot publish DMARC, CAA, TLS-RPT or sign the zone**, so R1 and R2 stay open there and internet.nl scores 47 % | **Closed** on 22 November: the pilot moved to a registered domain at Cloudflare; DMARC, CAA, TLS-RPT and SRV are public and internet.nl scores 72 %. The zone is not signed yet |
 | 18 | Medium | The documents and drills of an operated service are missing: incident and breach runbook, restore drill, mailbox deletion procedure, user notice, rule on administrator access to mailboxes | Open. Phase B5; partly Owner |
 | 19 | Low | Administrators can read every mailbox | Inherent without end-to-end encryption. A written rule is Owner |
 | 20 | Low | Lookups tell third parties who mails us: Spamhaus and other blocklists see sender addresses and domains, Let's Encrypt and the registry see the server | Accepted; listed under suppliers |
@@ -79,12 +79,12 @@ and numbers are in `performance.md`.
 
 | # | Risk | As built |
 |---|---|---|
-| R1 | Whoever controls the public address gets a certificate | **Open on the pilot.** The CAA record is in the publish script; the pilot's DNS host cannot hold it. The transparency watch (F17) is not built |
+| R1 | Whoever controls the public address gets a certificate | **Reduced.** CAA is published on `mail.<domain>`: Let's Encrypt, DNS-01 only. Not yet bound to the ACME account, and the transparency watch (F17) is not built |
 | R2 | STARTTLS stripped on the way in | **Open.** Outbound, the server honours DANE and MTA-STS of others. Inbound, our own MTA-STS policy and DANE are not published (B5, and DNSSEC) |
 | R3 | The satellite forges an internal source address | Met. Nothing on the VM trusts an address: Postfix trusts only itself |
 | R4 | The satellite reaches other ports | Met and tested from outside: four ports answer, nothing else; the VM does not forward |
 | R5 | A compromised satellite sends mail that passes SPF | Partly. DKIM keys stay at home; DMARC `quarantine` is the default but unpublished on the pilot |
-| R6 | DNS credential on the VM | **Open**, finding 4 |
+| R6 | DNS credential on the VM | **Reduced**, finding 4: the credential on the VM is for a delegated challenge zone, not the mail domain's |
 | R7 | The account password in mail clients | Met and tested: refused |
 | R8 | A stolen app password | Mitigated as finding 13 says; one factor remains |
 | R9 | Password guessing | Met: 2 s delay per failure, 20 attempts per minute per client, five per flow in Authentik, an alert at ten failures. Bans on the firewall: not verified for the tunnel (finding 22) |
@@ -201,7 +201,7 @@ State as built. "Owner" is the organisation running the service.
 **Operator (Owner)**
 
 - Off-site backup (finding 3).
-- A registered domain on a DNS host with DNSSEC, CAA and DMARC (finding 17).
+- Sign the mail domain's zone (DNSSEC at the DNS host, DS record at the registrar): needed for DANE (R2).
 - Policies, risk acceptance, supplier agreements, record of processing, training.
 - Second factor and registrar lock on the domain and provider accounts.
 - A written rule on administrator access to mailboxes.

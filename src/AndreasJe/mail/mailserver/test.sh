@@ -131,6 +131,13 @@ if [[ "$(get_config_value 'sendLimitPerHour' '200')" != 0 ]]; then
     [[ "$(val ratelimit)" -gt 0 ]] && pass "F18 the per-user sending limit is on" || fail "F18 no sending limit in Rspamd"
 fi
 
+# F19: the VM's resolver sees the site's internal names and the domain's own public records.
+if [[ "${DOMAIN}" != invalid.example ]]; then
+    on_vm "getent hosts ${MAIL_HOST} >/dev/null" && pass "F19 the VM resolves the site's internal names" || fail "F19 the VM cannot resolve ${MAIL_HOST}"
+    on_vm "sudo rspamadm dnstool spf -d ${DOMAIN} 2>/dev/null | grep -q '^Original: '" \
+        && pass "F19 the VM sees the SPF record of ${DOMAIN}" || fail "F19 the VM cannot see the SPF record of ${DOMAIN} (its resolver hides the domain's public records)"
+fi
+
 # F5 to F9: the public path (a real mail domain with a known public address).
 if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
     info "  F: the public path through ${PUBLIC_IP}"
@@ -157,7 +164,7 @@ if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
     while IFS= read -r line; do
         case "${line}" in
             *"✓"*) : ;;
-            *"✗ _dmarc"*|*"✗ _smtp._tls"*|*"✗ _imaps"*|*"✗ _submission"*|*"✗ @ CAA"*) info "    ! F9 not published: $(sed -E 's/.*✗ ([^:]+):.*/\1/' <<<"${line}")" ;;
+            *"✗ _dmarc"*|*"✗ _smtp._tls"*|*"✗ _imaps"*|*"✗ _submission"*|*"✗ mail CAA"*) info "    ! F9 not published: $(sed -E 's/.*✗ ([^:]+):.*/\1/' <<<"${line}")" ;;
             *"✗"*) fail "F9 $(sed -E 's/.*✗ //' <<<"${line}")" ;;
         esac
     done < <("$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh" check "${VMNAME}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')

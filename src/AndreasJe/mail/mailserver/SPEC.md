@@ -258,6 +258,7 @@ Defaults are the strict choice; each loosening is a field, and `docs/performance
 | `dmarcPolicy` | `quarantine` | Published DMARC policy: `none`, `quarantine` or `reject` |
 | `acmeDnsProvider` | `desec` | lego DNS provider for the DNS-01 challenge |
 | `dnsHost` | as `acmeDnsProvider` | DNS host that `lib/dns-records.sh publish` writes to |
+| `acmeChallengeAlias` | none | Name in another zone that takes the certificate challenge: `_acme-challenge.mail` is published as a CNAME to it, `acmeDnsProvider`'s credential belongs to that zone, and the VM holds no credential for the mail domain's DNS |
 | `outpostImage` | set by `pre-update.sh` | The outpost image at Authentik's version, pinned by digest |
 
 `mailserver.nix` reads them from `./mailserver.json`.
@@ -300,7 +301,8 @@ Published for `mailDomain` by `lib/dns-records.sh`:
 | SPF | `v=spf1 mx -all` once outbound is proven; `~all` before |
 | DKIM | Rspamd's public key, 2048-bit |
 | DMARC | `p=none` with reports to `postmaster@`, tightened in B6 |
-| CAA | `issue "letsencrypt.org; validationmethods=dns-01"`, and the ACME account URI on `mail` |
+| CAA | On `mail`, not on the domain: `issue "letsencrypt.org; validationmethods=dns-01"`, and the ACME account URI. It binds the mail certificate and nothing else of a domain that also carries a site |
+| Challenge alias | With `acmeChallengeAlias`: `_acme-challenge.mail` CNAME to that name |
 | SRV | `_imaps._tcp`, `_submissions._tcp`, `_submission._tcp` pointing at `mail` |
 | MTA-STS | `_mta-sts` TXT and the policy file, mode `testing` first |
 | TLS-RPT | `_smtp._tls` with a report address |
@@ -352,7 +354,7 @@ Alerts go to the site owner through main's notifier, which mails from a Proxmox 
 ### 10.3 Known limitations
 
 - **Home down, or the satellite tunnel down.** Mail cannot be read. Senders retry for days. There is no backup MX.
-- **Site domain as mail domain.** Internal DNS answers every name under the site domain with Caddy's address, so `mail.<site domain>` cannot reach the mail server from inside. Use a separate pilot domain (D3). Do not edit the Unbound zone; two site-wide DNS outages came from attempts (`docs/internal-dns-split-horizon-issue.md`).
+- **Site domain as mail domain.** Works from outside. Inside the site, internal DNS answers every name under the site domain with Caddy's address and nothing for its TXT and MX records. Two consequences: `mail.<site domain>` does not reach the mail server from the site's own networks until the foundation forwards the mail ports there (TAPPaaS issue #964), and the VM's resolver asks public DNS for the mail domain's own records (test F19). Do not edit the Unbound zone; two site-wide DNS outages came from attempts (`docs/internal-dns-split-horizon-issue.md`).
 - **Console.** The module gets the standard page. A tailored section needs a manager verb in foundation, so it is a later proposal.
 
 ## 11. Security: risk register
@@ -541,7 +543,7 @@ Port 25 leaves the home blocked, so the mothership cannot probe inbound SMTP fro
 
 | # | Test | Pass when | 0.2 |
 |---|---|---|---|
-| F1 | Services | Postfix, Dovecot, Rspamd, outpost active. No local kresd: the zone resolver answers the site's internal names | |
+| F1 | Services | Postfix, Dovecot, Rspamd, outpost active | |
 | F2 | Listeners | Exactly 25, 465, 587, 993 and 22 on the zone NIC; 3389 on loopback | T21 |
 | F3 | Closed ports | 110, 143, 995, 4190 closed | T21 |
 | F4 | Certificate | Name correct, more than 14 days left | T3 |
@@ -558,6 +560,8 @@ Port 25 leaves the home blocked, so the mothership cannot probe inbound SMTP fro
 | F15 | Satellite | Covered by the satellite module's own test | |
 | F16 | Alert path | A test alert reaches the outside mailbox (first run, then monthly) | |
 | F17 | Certificate transparency | Every certificate for `mail.<mailDomain>` in the CT logs (crt.sh) was issued to the site's ACME account | |
+| F18 | Hardening | No packet forwarding; secrets readable by root only; no bring-up passwords left; the outpost container unprivileged, read-only and pinned by digest; the per-client and per-user limits on | |
+| F19 | Resolver | The VM resolves the site's internal names and sees the mail domain's own SPF record. Its local resolver forwards to the zone resolver and asks public DNS only for the mail domain's own records | |
 
 **Deep**
 
@@ -671,7 +675,7 @@ B2 comes before the exposure on purpose: nothing with a static test password is 
 |---|---|---|---|
 | D1 | Move the LDAP provisioning verbs into `authentik-controller` later | Foundation maintainer | After B6 |
 | D2 | **Decided (2026-11-21).** Option B: the tunnel does not end in the mail VM. Two scenarios, Direct and Satellite (section 4.2). Satellite mail forwarding is built by the foundation maintainer | Foundation maintainer | Done; extension needed by B3 |
-| D3 | Pilot domain, different from the site domain, in its own DNS zone. Options: a low-cost real domain with free DNS hosting (preferred), or a free `dedyn.io` name from deSEC for the build-out. A subdomain of the site domain is ruled out: the internal wildcard answers every name under it with Caddy's address (checked 2026-11-19) **In use:** `sutmin.opik.net` (Dynu, free). Found 2026-11-22: `opik.net` itself is on the Spamhaus domain blocklist (DBL: phish and botnet C&C), which covers every name under it — the server's own Rspamd scores mail from the domain 12.5 points on that alone. Good for functional tests only; outside deliverability (tier E) and the pilot (B6) need a domain of our own. Dynu's free plan also stopped at four records of ours (A, MX, SPF, DKIM): no DMARC, TLS-RPT or SRV there | Module author | B0 |
+| D3 | A registered domain on a DNS host that takes every record (DMARC, CAA, SRV, TLS-RPT). **In use from 2026-11-22:** the site's own domain at Cloudflare, with the certificate challenge delegated to a name in a throwaway zone (`acmeChallengeAlias`). Free names do not work for mail: `opik.net` is on the Spamhaus domain blocklist with every name under it, Dynu's free plan holds four records, and Gmail refused every mail sent under the free name and accepted the first one sent under the registered one | Module author | B0 |
 | D4 | VPS: **decided.** A mail-only VPS, separate from any web satellite (proposed by the foundation maintainer), on netcup, now hosting the satellite module (EU, port 25 opened by the customer, reverse DNS in the control panel). Plan and address still to pick | Module author | B0 |
 | D6 | Client ports: natRules include 465, 587, 993 (default) or port 25 only | Module author | B3 |
 | D7 | Encryption at rest: wait for ADR-051, or an in-guest encrypted volume. Gate for N2 | Module author with the maintainer | N2 |

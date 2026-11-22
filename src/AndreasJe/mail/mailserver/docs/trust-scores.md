@@ -2,28 +2,31 @@
 
 How outside testers rate the mail server. Measured on the pilot setup, 22 November 2026:
 the `mailserver` module at home, public through a `mail-relay` satellite (netcup VPS,
-`62.83.135.77`), mail domain `okayokayokay.gleeze.com` (a free Dynu name).
+`62.83.135.77`). Measured twice that day: first with a free name as mail domain
+(`okayokayokay.gleeze.com` at Dynu), then with a registered domain at Cloudflare. Where
+the two differ, both are given; the server was the same.
 
 ## Summary
 
 | Tester | What it rates | Result |
 |---|---|---|
-| mail-tester.com | A mail we send: authentication, content, blocklists | **10 / 10** |
+| mail-tester.com | A mail we send: authentication, content, blocklists | **10 / 10** (free name; not repeated on the registered domain yet) |
 | Port25 verifier | SPF, DKIM and reverse DNS of a mail we send | **All pass** |
-| MXToolbox deliverability | SPF, DKIM, DMARC of a mail we send | **All pass** |
+| MXToolbox deliverability | SPF, DKIM, DMARC of a mail we send, blocklists | **All pass**, on no blocklist |
 | testssl.sh, port 993 | TLS of the IMAP service | **A+** (96 / 100) |
 | testssl.sh, port 587 | TLS of submission | Same protocols and ciphers as 993; the tool caps every STARTTLS service at "T" |
-| internet.nl mail test | Modern standards: IPv6, DNSSEC, DMARC/DKIM/SPF, STARTTLS/DANE, RPKI | **47 %** |
+| internet.nl mail test | Modern standards: IPv6, DNSSEC, DMARC/DKIM/SPF, STARTTLS/DANE, RPKI | **72 %** on the registered domain (47 % on the free name) |
 | Gmail → us | A real mail in | Delivered to the inbox, encrypted; sender's SPF, DKIM, DMARC pass |
 | Microsoft 365 → us | A real mail in | Delivered to the inbox, encrypted; sender's SPF, DKIM, DMARC pass |
 | Us → Microsoft 365 | A real mail out | **Inbox**, once the address was off the Spamhaus PBL (refused with 550 5.7.1 before) |
-| Us → Gmail | A real mail out | **Still refused** hours after the removal: "the IP you're using is not authorized to send email directly" |
+| Us → Gmail | A real mail out | **Accepted** from the registered domain. Under the free name every mail was refused: "the IP you're using is not authorized to send email directly" |
 | Abuse probe from outside | Relay tricks, address harvesting, login on port 25 | **All refused** (8 relay variants, VRFY, EXPN, AUTH) |
 | Load: mail intake | 300 messages, 10 parallel sessions | **30 messages per second**, none lost |
 | Load: IMAP logins | 8 clients logging in continuously | **1.4 logins per second**; a login takes 1.3 s alone, 5.5 s under that load |
 
-The server itself scores at the top. Every point lost is in what surrounds it: the
-free domain's DNS host and the rented address.
+The server itself scores at the top. Every point lost is in what surrounds it. The same
+server went from 47 % to 72 % at internet.nl, and from refused to accepted at Gmail, by
+changing nothing but the domain and its DNS host.
 
 ## What each tester found
 
@@ -50,21 +53,20 @@ MXToolbox: SPF, DKIM and DMARC shown as passing.
 - Forward secrecy with AEAD ciphers; ECDSA certificate from Let's Encrypt, chain of trust OK,
   in Certificate Transparency.
 - No known vulnerability found (Heartbleed, ROBOT, POODLE, BEAST, LOGJAM and the rest).
-- Not offered: OCSP stapling, and no CAA record in DNS.
+- Not offered: OCSP stapling. No CAA record on the free name; the registered domain has one.
 
-### internet.nl: 47 %
+### internet.nl: 72 % on the registered domain, 47 % on the free name
 
-| Category | Result | Why |
-|---|---|---|
-| STARTTLS quality | 14 of 14 checks pass | TLS version, ciphers, key exchange, certificate. Tested on port 25 from the internet |
-| DANE | Fails | Needs a DNSSEC-signed zone; the DNS host does not sign |
-| DNSSEC | Fails | Same |
-| DMARC | Fails | The DNS host's free plan refuses the record (four records at most) |
-| DKIM | Fails its existence check | The DNS host answers "no such name" for `_domainkey`; the key itself is published and every other tester validates it |
-| SPF | Passes | |
-| IPv6 for the mail server | Fails | By design: mail runs over IPv4 only |
-| CAA | Recommended | The DNS host offers CAA on paid plans only |
-| RPKI | Partly fails | Route announcements of the address's and the DNS host's networks; not ours to set |
+| Category | Registered domain | Free name | Why |
+|---|---|---|---|
+| STARTTLS quality | All 16 checks pass | 14 of 14 pass | TLS version, ciphers, key exchange, certificate, and CAA on the registered domain. Tested on port 25 from the internet |
+| DMARC | Passes: record and policy | Fails | The free DNS plan refuses the record (four records at most) |
+| DKIM | Passes | Fails its existence check | The free DNS host answers "no such name" for `_domainkey` |
+| SPF | Passes: record and policy | Passes | |
+| RPKI | Passes | Partly fails | Route announcements of the address's and the DNS host's networks; not ours to set |
+| DNSSEC | Fails | Fails | The zone is not signed. On the registered domain it is a switch at the DNS host plus a DS record at the registrar |
+| DANE | Fails | Fails | Needs the signed zone, then a TLSA record |
+| IPv6 for the mail server | Fails | Fails | By design: mail runs over IPv4 only |
 
 ### Abuse probe from outside
 
@@ -103,21 +105,18 @@ keeps its connection (IMAP IDLE) logs in rarely.
 
 | Gap | Whose | Fixed by |
 |---|---|---|
-| DMARC, TLS-RPT, SRV, CAA records | DNS host (Dynu free plan) | A domain of our own on a DNS host without the limit |
-| DNSSEC and DANE | DNS host | The same, with a host that signs the zone |
-| `_domainkey` existence check | DNS host | The same |
-| Shared-suffix reputation | Domain | A domain of our own |
-| Outbound mail refused by Gmail | Address: Gmail's own view of the range, which followed the Spamhaus PBL | PBL entry removed 22 November; Microsoft accepted within hours, Gmail not yet |
+| DNSSEC and DANE | Site owner, then module | Sign the zone at the DNS host and registrar; the TLSA record is build-out phase B5 |
 | Login speed under load (1.4 logins/s) | Design: every login asks Authentik | A short Dovecot login cache (minutes), or more memory and cores for the identity VM |
 | IPv6 | Design | Not planned: the satellite carries mail over IPv4 |
 | OCSP stapling | Module | Could be added; low value since Let's Encrypt is ending OCSP |
 
-With a registered domain on a DNSSEC-signing host, the internet.nl categories DNSSEC, DANE,
-DMARC and DKIM would pass, leaving IPv6 and the provider's RPKI as the only gaps.
+Solved by the registered domain: DMARC, TLS-RPT, SRV and CAA records, the `_domainkey`
+check, the shared suffix's reputation, and Gmail's refusal. With the zone signed and a
+TLSA record, IPv6 is the only internet.nl gap left.
 
 ## Not measured yet
 
-- Gmail for mail we send: still refused, so its inbox placement is unknown.
+- Inbox or junk at Gmail and Microsoft 365 for mail from the registered domain: accepted by both, placement not confirmed yet.
 - Sender reputation over time: Google Postmaster Tools and Microsoft SNDS need a domain of
   our own and real volume.
 - Large messages and many mailboxes at once (the intake run used one mailbox and 10 KB mails).
@@ -125,7 +124,7 @@ DMARC and DKIM would pass, leaving IPv6 and the provider's RPKI as the only gaps
 ## Run them again
 
 ```bash
-./test.sh mailserver                                   # the module's own 54 checks
+./test.sh mailserver                                   # the module's own checks
 tests/load.py smtp --host <vm> --to <mailbox>          # intake: messages per second
 tests/load.py imap --host <vm> --user <u> --password-file <f>   # logins per second
 lib/preflight.sh <mail-domain> <public-ipv4>           # blocklists, reverse DNS, port 25

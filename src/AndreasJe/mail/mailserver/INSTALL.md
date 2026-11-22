@@ -15,7 +15,9 @@ how), or pick another domain or address. What it looks for:
 - **A domain you registered yourself.** A free name under a shared suffix
   (dynamic DNS, a hosting subdomain) shares its reputation with every other
   customer of that suffix; when the suffix is blocklisted, so is your name.
-  The mail domain must also not be the site's own domain.
+  The mail domain may be the site's own domain; clients on the site's own
+  network then cannot use `mail.<domain>` until the foundation forwards the
+  mail ports there (TAPPaaS issue #964).
 - **An address that is not blocklisted.** A new server's address may carry an
   earlier tenant's reputation. Check it the day you get it: most providers give
   a new one while the server is new.
@@ -54,6 +56,50 @@ they are opened is the site's choice:
   then add the satellite naming it (TAPPaaS satellite INSTALL.md, "Mail through
   the satellite"). Until a satellite carries it the module is held: installed
   and testable at home, with no public ports.
+
+## The mail domain: certificate and DNS records
+
+1. Set the fields in `/home/tappaas/config/mailserver.json`:
+
+   | Field | Value |
+   |---|---|
+   | `mailDomain` | The domain, e.g. `example.org`; the server is `mail.example.org` |
+   | `acmeDnsProvider` | The [lego](https://go-acme.github.io/lego/dns/) name of the DNS host that takes the certificate challenge |
+   | `dnsHost` | `cloudflare` or `dynu`, for publishing the records. With another host, publish what `lib/dns-records.sh print` shows by hand |
+   | `acmeChallengeAlias` | Optional, see below |
+
+2. Put the credentials on the mothership, mode 0600:
+
+   - `~/secrets/mailserver-acme-dns.env`: lego's variables for `acmeDnsProvider`.
+     This one is copied to the mail VM.
+   - `~/secrets/mailserver-dns.env`: `CF_DNS_API_TOKEN=...` for `dnsHost`
+     `cloudflare` (a token for that zone, DNS edit). It stays on the mothership.
+
+3. Apply, publish, apply:
+
+   ```bash
+   module-manager update mailserver       # the server takes the domain and makes its DKIM key
+   lib/dns-records.sh publish mailserver  # A, MX, SPF, DKIM, DMARC, TLS-RPT, SRV, CAA
+   module-manager update mailserver       # orders the certificate if the first run could not
+   ```
+
+   `publish` refuses a blocklisted domain or address, and lists records that
+   contradict its own (another MX, a second SPF or DMARC); `--replace` removes
+   those. The checks for certificate and DNS records fail until the last step.
+
+4. Set the reverse DNS of the public address to `mail.<mailDomain>` at the
+   address's provider, then compare with public DNS:
+
+   ```bash
+   lib/dns-records.sh check mailserver
+   ```
+
+**Keeping the DNS credential off the mail VM.** Most DNS hosts only issue
+credentials that can change the whole zone. With `acmeChallengeAlias` set to a
+name in another zone kept for this purpose (e.g.
+`_acme-challenge.mail.challenge.example.net`), the challenge is delegated to
+that name by CNAME: `acmeDnsProvider` and its credential are that other zone's,
+and the mail VM holds nothing that can change the mail domain's records.
 
 ## Backup retention
 

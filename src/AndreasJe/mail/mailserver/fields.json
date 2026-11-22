@@ -42,6 +42,12 @@
       "default": "desec",
       "example": "cloudflare"
     },
+    "acmeChallengeAlias": {
+      "description": "Name in another zone that takes the certificate challenge, e.g. _acme-challenge.mail.<a domain kept for this>. lib/dns-records.sh publishes _acme-challenge.mail as a CNAME to it, and acmeDnsProvider's credential then belongs to that zone: the VM holds no credential for the mail domain's own DNS. Unset, the challenge is written in the mail domain's zone.",
+      "type": "string",
+      "default": null,
+      "example": "_acme-challenge.mail.challenge.example.org"
+    },
     "outpostImage": {
       "description": "Authentik LDAP outpost image. Keep its version equal to the site's Authentik (test F12).",
       "type": "string",
