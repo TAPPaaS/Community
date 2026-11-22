@@ -37,6 +37,13 @@ MAIL_HOST="${VMNAME}.$(get_config_value 'zone0' 'dmz').internal"
 DOMAIN="$(get_config_value 'mailDomain' '')"
 PROVIDER="$(get_config_value 'dnsHost' "$(get_config_value 'acmeDnsProvider' 'desec')")"
 DNS_ENV="${MAILSERVER_DNS_ENV:-/home/tappaas/secrets/mailserver-dns.env}"
+# Strict by default: only this server sends for the domain, and receivers are told to
+# quarantine what fails. dmarcPolicy none (while moving a domain with other senders)
+# or reject loosens or tightens it.
+DMARC_POLICY="$(get_config_value 'dmarcPolicy' 'quarantine')"
+[[ "${DMARC_POLICY}" =~ ^(none|quarantine|reject)$ ]] || die "dmarcPolicy '${DMARC_POLICY}' is not none, quarantine or reject"
+SPF="v=spf1 mx -all"
+DMARC="v=DMARC1; p=${DMARC_POLICY}; rua=mailto:postmaster@${DOMAIN}"
 ACME_ENV="${MAILSERVER_ACME_ENV:-/home/tappaas/secrets/mailserver-acme-dns.env}"
 [[ -n "${DOMAIN}" ]] || die "mailDomain is not set — there is nothing to publish for the placeholder domain"
 
@@ -58,9 +65,9 @@ records() {
     printf '%s\t%s\t%s\n' \
         mail              A   "${ip}" \
         @                 MX  "10 mail.${DOMAIN}" \
-        @                 TXT "v=spf1 mx ~all" \
+        @                 TXT "${SPF}" \
         mail._domainkey   TXT "${dkim}" \
-        _dmarc            TXT "v=DMARC1; p=none; rua=mailto:postmaster@${DOMAIN}" \
+        _dmarc            TXT "${DMARC}" \
         _smtp._tls        TXT "v=TLSRPTv1; rua=mailto:postmaster@${DOMAIN}" \
         _imaps._tcp       SRV "0 1 993 mail.${DOMAIN}" \
         _submissions._tcp SRV "0 1 465 mail.${DOMAIN}" \
@@ -155,11 +162,11 @@ publish_cloudflare() {
     have="$(cf GET "/zones/${zone}/dns_records?per_page=1000")" || die "cannot list the zone's records"
 
     # Records that would contradict ours: any other MX of the domain, a second SPF, a second DMARC.
-    stale="$(jq -c --arg d "${DOMAIN}" --arg mx "mail.${DOMAIN}" '
+    stale="$(jq -c --arg d "${DOMAIN}" --arg mx "mail.${DOMAIN}" --arg spf "${SPF}" --arg dmarc "${DMARC}" '
         [.result[] | select(
             (.type == "MX" and .name == $d and .content != $mx)
-            or (.type == "TXT" and .name == $d and (.content | gsub("\""; "") | startswith("v=spf1")) and ((.content | gsub("\""; "")) != "v=spf1 mx ~all"))
-            or (.type == "TXT" and .name == ("_dmarc." + $d) and ((.content | gsub("\""; "")) | startswith("v=DMARC1; p=none; rua=mailto:postmaster@" + $d) | not))
+            or (.type == "TXT" and .name == $d and (.content | gsub("\""; "") | startswith("v=spf1")) and ((.content | gsub("\""; "")) != $spf))
+            or (.type == "TXT" and .name == ("_dmarc." + $d) and ((.content | gsub("\""; "")) != $dmarc))
         ) | {id, type, name, content}]' <<<"${have}")"
     if [[ "$(jq 'length' <<<"${stale}")" -gt 0 ]]; then
         jq -r '.[] | "  \(.type) \(.name)  \(.content | .[0:90])"' <<<"${stale}" | while IFS= read -r l; do warn "  contradicts ours:${l}"; done
@@ -197,6 +204,9 @@ publish_cloudflare() {
 # domain or an address that receivers already refuse.
 publish_gate() {
     local findings level text worst
+    # Gate G3: nothing with a generated test password goes public.
+    [[ "$(get_config_value 'authBackend' 'ldap')" != local ]] \
+        || die "not publishing: authBackend is local (test accounts). Switch to ldap first"
     findings="$(bl_domain "${DOMAIN}"; bl_ip "$(public_ip)")"
     worst="$(bl_worst <<<"${findings}")"
     while IFS=$'\t' read -r level text; do

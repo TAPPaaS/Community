@@ -9,19 +9,19 @@
       "example": "example.org"
     },
     "authBackend": {
-      "description": "Where logins are checked.",
+      "description": "Where logins are checked. Leave it at ldap; local loosens it for a bring-up.",
       "type": "string",
       "values": {
-        "local": "Two generated test accounts (test1@, test2@). Bring-up only; the exposure gate refuses it",
-        "ldap": "The Authentik LDAP outpost on the VM; logins with app passwords"
+        "ldap": "The Authentik LDAP outpost on the VM; logins with app passwords",
+        "local": "Two generated test accounts (test1@, test2@), for bring-up without Authentik. Publishing the DNS records is refused in this mode"
       },
-      "default": "local",
+      "default": "ldap",
       "example": "ldap"
     },
     "postmasterTarget": {
-      "description": "Mailbox that receives postmaster@ and abuse@.",
+      "description": "Mailbox that receives postmaster@ and abuse@. Set it: without it those two addresses do not exist (in local mode it defaults to test1@).",
       "type": "string",
-      "default": "test1@<mailDomain>",
+      "default": null,
       "example": "admin@example.org"
     },
     "mailQuota": {
@@ -31,40 +31,16 @@
       "example": "10G"
     },
     "virusScanning": {
-      "description": "ClamAV scanning through Rspamd. On needs about 2 GB more memory (cluster:vm memory 4096).",
+      "description": "ClamAV scanning through Rspamd. On by default; false saves about 1 GB of memory (cluster:vm memory 2048 is then enough) and leaves attachment-type blocking and Rspamd's own checks.",
       "type": "boolean",
-      "default": false,
-      "example": true
+      "default": true,
+      "example": false
     },
     "acmeDnsProvider": {
       "description": "lego DNS provider for the certificate's DNS-01 challenge. Its credential goes in /etc/secrets/acme-dns-credentials.env on the VM, limited to the mail domain's zone.",
       "type": "string",
       "default": "desec",
       "example": "cloudflare"
-    },
-    "edgeAddress": {
-      "description": "Public IPv4 of the edge VPS (from B3).",
-      "type": "string",
-      "default": null,
-      "example": "203.0.113.25"
-    },
-    "edgePublicKey": {
-      "description": "WireGuard public key of the edge (from B3).",
-      "type": "string",
-      "default": null,
-      "example": "base64 key"
-    },
-    "tunnelNetwork": {
-      "description": "The /30 used inside the tunnel (from B3).",
-      "type": "string",
-      "default": "10.255.25.0/30",
-      "example": "10.255.25.0/30"
-    },
-    "edgeClientPorts": {
-      "description": "Whether the edge forwards 465, 587 and 993. False leaves port 25 only.",
-      "type": "boolean",
-      "default": true,
-      "example": false
     },
     "outpostImage": {
       "description": "Authentik LDAP outpost image. Keep its version equal to the site's Authentik (test F12).",
@@ -81,6 +57,35 @@
       },
       "default": null,
       "example": "cloudflare"
+    },
+    "loginCacheSeconds": {
+      "description": "How long Dovecot remembers a successful login before asking Authentik again. 0 (default) asks every time: a revoked app password or a removed user stops at once. A value such as 120 makes repeat logins instant and takes load off Authentik, and a revoked app password then keeps working for up to that long. See docs/performance.md.",
+      "type": "integer",
+      "default": 0,
+      "example": 120
+    },
+    "dmarcPolicy": {
+      "description": "What the published DMARC record asks receivers to do with mail that fails SPF and DKIM. quarantine by default; reject is stricter; none only reports and is for a domain that still has other senders.",
+      "type": "string",
+      "values": {
+        "quarantine": "Failing mail goes to spam",
+        "reject": "Failing mail is refused",
+        "none": "Reports only: no protection against forged mail"
+      },
+      "default": "quarantine",
+      "example": "reject"
+    },
+    "smtpLimits": {
+      "description": "Per-client limits on connections (60), messages (120) and login attempts (20) per minute. On by default; false lifts them, for a site that takes bulk mail from one address.",
+      "type": "boolean",
+      "default": true,
+      "example": false
+    },
+    "sendLimitPerHour": {
+      "description": "How many messages one logged-in user may send per hour before the rest is deferred. 200 by default; 0 lifts the limit. It caps what a stolen app password can send.",
+      "type": "integer",
+      "default": 200,
+      "example": 1000
     }
   }
 }

@@ -31,8 +31,12 @@ let
   mailDomain  = cfg.mailDomain or placeholder;
   isPlaceholder = mailDomain == placeholder;
   fqdn = "mail.${mailDomain}";
-  authBackend = cfg.authBackend or "local";
-  virusScanning = cfg.virusScanning or false;
+  # Secure by default: logins through Authentik, virus scanning on. "local" (two
+  # generated test accounts) is for bring-up only and has to be asked for.
+  authBackend = cfg.authBackend or "ldap";
+  virusScanning = if cfg ? virusScanning then cfg.virusScanning else true;
+  smtpLimits = if cfg ? smtpLimits then cfg.smtpLimits else true;
+  sendLimit = if cfg ? sendLimitPerHour then cfg.sendLimitPerHour else 200;
   postmasterTarget = cfg.postmasterTarget or (if authBackend == "local" then "test1@${mailDomain}" else null);
 
   roleAddresses = {
@@ -47,6 +51,7 @@ let
   instSuffix = if lib.hasPrefix "mailserver" vmname then lib.removePrefix "mailserver" vmname else "-${vmname}";
   ldapBase = "dc=mail,dc=tappaas";
   mailUsers = "(memberOf=cn=mail-users${instSuffix},ou=groups,${ldapBase})";
+  loginCache = cfg.loginCacheSeconds or 0;
   # Same version as the site's Authentik; test F12 compares them.
   outpostImage = cfg.outpostImage or "ghcr.io/goauthentik/ldap:2026.8.5";
   ldapEnv = "/etc/secrets/mailserver-ldap.env";
@@ -84,6 +89,29 @@ in
     maximal_queue_lifetime = "2d";
     bounce_queue_lifetime = "2d";
     mime_header_checks = "pcre:${blockedAttachments}";
+    smtpd_helo_required = true;
+  } // lib.optionalAttrs smtpLimits {
+    # Per client address and minute (R9, R26): slows guessing and floods without
+    # touching a normal sender. smtpLimits = false lifts them.
+    anvil_rate_time_unit = "60s";
+    smtpd_client_connection_rate_limit = 60;
+    smtpd_client_message_rate_limit = 120;
+    smtpd_client_auth_rate_limit = 20;
+  };
+
+  # A logged-in user's sending is capped (R17): a stolen app password sends one
+  # burst, not a campaign. sendLimitPerHour = 0 lifts it.
+  services.rspamd.locals."ratelimit.conf" = lib.mkIf (sendLimit > 0) {
+    text = ''
+      rates {
+        user = {
+          bucket = {
+            burst = ${toString sendLimit};
+            rate = "${toString sendLimit} / 1h";
+          }
+        }
+      }
+    '';
   };
 
   mailserver = {
@@ -146,9 +174,16 @@ in
 
   # Every login name becomes <local part>@<mailDomain>: "jane" and "jane@<mailDomain>"
   # are the same account, and no other domain can be logged in as.
-  services.dovecot2.settings = lib.mkIf isLdap {
+  services.dovecot2.settings = lib.mkIf isLdap ({
     auth_username_format = "%{user | username | lower}@${mailDomain}";
-  };
+  } // lib.optionalAttrs (loginCache > 0) {
+    # Optional (docs/performance.md): a login that succeeded is not asked of Authentik
+    # again for this long. A revoked app password keeps working until it runs out.
+    # Failed logins are never cached.
+    auth_cache_size = "10M";
+    auth_cache_ttl = "${toString loginCache}s";
+    auth_cache_negative_ttl = "0";
+  });
 
   # Real domain: DNS-01 only (CAA allows nothing else). The credential is limited to the
   # mail domain's zone; until it exists NixOS serves its placeholder certificate.
@@ -217,7 +252,17 @@ in
         AUTHENTIK_LISTEN__LDAPS = "127.0.0.1:6636";
         AUTHENTIK_LISTEN__METRICS = "127.0.0.1:9300";
       };
-      extraOptions = [ "--network=host" ];
+      # Loopback listeners only, so host networking; otherwise as little as it runs
+      # with: its own uid (not the management account's), no capabilities, a
+      # read-only root.
+      extraOptions = [
+        "--network=host"
+        "--user=65532:65532"
+        "--cap-drop=ALL"
+        "--security-opt=no-new-privileges"
+        "--read-only"
+        "--tmpfs=/tmp"
+      ];
     };
   };
   systemd.services.podman-authentik-ldap = lib.mkIf isLdap {
@@ -238,8 +283,15 @@ in
   # The host network namespace needs no forwarding; drop anything routed through the VM.
   boot.kernel.sysctl."net.ipv4.ip_forward" = lib.mkForce 0;
 
-  # SPEC 4.3. Until the tunnel exists (B3) the mail ports are open on the zone NIC,
-  # which only mgmt can reach. From B3 they move to the tunnel interface.
+  systemd.services.mail-local-accounts-cleanup = lib.mkIf (authBackend != "local") {
+    description = "Remove the bring-up test accounts' passwords";
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+    script = "rm -f /etc/secrets/mail-test*.pw /etc/secrets/mail-test*.hash";
+  };
+
+  # SPEC 4.3: the mail ports and SSH on the zone NIC. What reaches them is OPNsense's
+  # decision: the forwards from the satellite or the WAN, and mgmt for SSH.
   networking.firewall = {
     enable = true;
     allowedTCPPorts = [ 22 25 465 587 993 ];

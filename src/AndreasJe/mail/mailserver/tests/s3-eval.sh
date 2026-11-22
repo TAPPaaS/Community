@@ -36,10 +36,13 @@ eval_case() {
 }
 
 rc=0
-eval_case placeholder-local '{"vmname":"mailserver"}' || rc=1
+eval_case defaults '{"vmname":"mailserver"}' || rc=1
+eval_case placeholder-local '{"vmname":"mailserver","authBackend":"local","virusScanning":false}' || rc=1
+eval_case loosened '{"vmname":"mailserver","mailDomain":"example.org","smtpLimits":false,"sendLimitPerHour":0,"virusScanning":false}' || rc=1
 eval_case domain-local-clamav '{"vmname":"mailserver","mailDomain":"example.org","authBackend":"local","virusScanning":true}' || rc=1
 eval_case placeholder-ldap '{"vmname":"mailserver","authBackend":"ldap","virusScanning":true}' || rc=1
 eval_case domain-ldap-dynu '{"vmname":"mailserver","mailDomain":"example.org","acmeDnsProvider":"dynu","authBackend":"ldap"}' || rc=1
 eval_case env-instance-ldap '{"vmname":"mailserver-acme","mailDomain":"acme.example","authBackend":"ldap"}' || rc=1
 eval_case ldap-postmaster '{"vmname":"mailserver","mailDomain":"example.org","authBackend":"ldap","postmasterTarget":"jane@example.org"}' || rc=1
+eval_case ldap-login-cache '{"vmname":"mailserver","mailDomain":"example.org","authBackend":"ldap","loginCacheSeconds":120}' || rc=1
 exit ${rc}

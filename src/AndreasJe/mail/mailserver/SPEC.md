@@ -1,6 +1,6 @@
 # TAPPaaS mail module: specification
 
-Version 0.4, 2026-11-21. Status: draft. Not yet reviewed by the module author or the foundation maintainer.
+Version 0.5, 2026-11-22. Status: draft. Not yet reviewed by the module author or the foundation maintainer.
 
 Supersedes `Next.md` (version 0.2). Checked against TAPPaaS main at `62ebaa99` (2026-11-17), the module snapshot of 2026-07-12, and upstream sources read on 2026-11-18 (section 21). Nothing in this document has been built or run.
 
@@ -183,12 +183,12 @@ Fallback: if the generated configuration cannot carry a requirement of this docu
 | Credential in mail clients | An Authentik app password. The bind flow's password stage accepts app passwords only, so the account password never works for mail |
 | Bind mode | Direct. Every login asks Authentik, so a disabled user stops at once |
 | Search mode | Cached, refreshed every five minutes |
-| Dovecot auth cache | Off |
+| Dovecot auth cache | Off by default. `loginCacheSeconds` turns it on at the cost of slower revocation (`docs/performance.md`) |
 | Who has a mailbox | Members of the instance's Authentik group, managed with `identity-manager`: `mail-users` for `mailserver`, `mail-users-<environment>` for `mailserver-<environment>`. The LDAP application is bound to that group |
 | Mailbox address and login name | `<Authentik username>@<mailDomain>` of that instance. The address is never taken from the user's Authentik e-mail, so one user has a mailbox in every environment whose group they are in. Dovecot rewrites every login name to `<local part>@<mailDomain>`: the bare username works, another domain does not exist |
 | Service account | `<instance>-bind`, used by Postfix and Dovecot for lookups. Its secret is a non-expiring app password |
 | Role addresses | `postmaster@` and `abuse@` always exist and forward to `postmasterTarget` |
-| Bring-up only | `authBackend: "local"` gives one declared test account in B1. The exposure gate (section 15.3) refuses it |
+| Bring-up only | `authBackend: "local"` gives two generated test accounts. It is never the default, and publishing the DNS records refuses it |
 
 ### 6.2 Provisioning
 
@@ -208,7 +208,7 @@ Moving these verbs into `authentik-controller` is a later foundation proposal (D
 ### 6.4 Limits
 
 - An app password is a single factor. No ordinary mail client can do Authentik's multi-factor login. Mitigations: random, per device, with an expiry, revocable alone, useless outside mail. Section 12 names this as a gap.
-- The outpost token on the VM can read the user and group directory of its provider. A compromised mail VM therefore exposes names and addresses of `mail-users` members.
+- The outpost token and the lookup account on the VM can read the whole Authentik directory: every account and group of the site, with addresses, membership and the superuser flag, not only the members of the mail group. A compromised mail VM exposes that. Passwords are not readable.
 - Authentik caps every token at 30 minutes by default (`default_token_duration`). The intended policy for app passwords is 180 days; see D10.
 
 ## 7. User-facing features
@@ -243,14 +243,22 @@ The retired `tier` field is dropped. The dmz zone reaches the internet by defaul
 
 ### 8.2 Module fields (`fields.json`, module tier)
 
-| Field | Meaning |
-|---|---|
-| `mailDomain` | Mail domain. Required. Never falls back to the site domain |
-| `authBackend` | `local` (bring-up) or `ldap` |
-| `postmasterTarget` | Mailbox that receives `postmaster@` and `abuse@` |
-| `mailQuota` | Per-mailbox quota. Default 5G |
-| `virusScanning` | ClamAV on or off. Default off |
-| `acmeDnsProvider` | lego DNS provider for the DNS-01 challenge. Default `desec` |
+Defaults are the strict choice; each loosening is a field, and `docs/performance.md` says what it costs.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `mailDomain` | none | Mail domain. Required for real use. Never falls back to the site domain |
+| `authBackend` | `ldap` | `ldap`, or `local` for a bring-up with two test accounts |
+| `postmasterTarget` | none | Mailbox that receives `postmaster@` and `abuse@` |
+| `mailQuota` | `5G` | Per-mailbox quota |
+| `virusScanning` | `true` | ClamAV through Rspamd |
+| `smtpLimits` | `true` | Per-client limits on connections, messages and login attempts |
+| `sendLimitPerHour` | `200` | Messages one logged-in user may send per hour; `0` lifts it |
+| `loginCacheSeconds` | `0` | How long a successful login is remembered before Authentik is asked again |
+| `dmarcPolicy` | `quarantine` | Published DMARC policy: `none`, `quarantine` or `reject` |
+| `acmeDnsProvider` | `desec` | lego DNS provider for the DNS-01 challenge |
+| `dnsHost` | as `acmeDnsProvider` | DNS host that `lib/dns-records.sh publish` writes to |
+| `outpostImage` | set by `pre-update.sh` | The outpost image at Authentik's version, pinned by digest |
 
 `mailserver.nix` reads them from `./mailserver.json`.
 
@@ -364,7 +372,7 @@ Written as the case against the design. "Phase" is where the control lands.
 | R9 | Password guessing on 587 and 993 | Dovecot login penalty, Postfix limits, alert rules. No ban tool on the VM: OPNsense bans apply to the mail path | App passwords are long and random, so guessing is not the realistic threat | B3, B5 |
 | R10 | A disabled user keeps access through cached sessions | Direct bind, no Dovecot auth cache, `revoke-sessions.sh` | Up to five minutes of delivery | B2 |
 | R11 | Mail VM compromise exposes all mailboxes, the DKIM and TLS keys | Minimal services, nightly patching, dmz isolation, no path into mgmt | High impact, by nature | B1 |
-| R12 | Mail VM compromise exposes the user directory through the outpost token | Provider limited to `mail-users`; token rotation in the rebuild runbook | Names and addresses of mail users | B2 |
+| R12 | Mail VM compromise exposes the user directory through the outpost | None that narrows it: the outpost's token and the lookup account read the whole Authentik directory (every account and group, with addresses and the superuser flag), not only the mail group. Verified 2026-11-22. dmz isolation, patching, confined outpost; token rotation in the rebuild runbook | **Names, addresses and group membership of every user of the site.** No passwords. Foundation proposal: a directory endpoint that is not on the module's VM | B2 |
 | R13 | The mail VM attacks Authentik over the path it needs | It uses the same published endpoint the internet already reaches; no mgmt pinhole | As for any internet client | B2 |
 | R14 | Theft or seizure of the home server | Encryption at rest. Main has none yet (ADR-051 is proposed) | **Open.** Gate for the real domain, D7 | N2 |
 | R15 | Backups hold every mailbox for seven years by default | Explicit retention; PBS client-side encryption; key escrow on the mothership | Per D9 | B1 |

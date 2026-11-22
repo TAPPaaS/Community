@@ -2,9 +2,9 @@
   "description": "Mail server for a separate mail domain: Postfix, Dovecot and Rspamd (simple-nixos-mailserver), login with Authentik app passwords, public ports through a WireGuard edge VPS",
   "displayName": "Mail server",
   "kind": "vm",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "stack": "collaboration",
-  "releaseDate": "2026-11-20",
+  "releaseDate": "2026-11-22",
   "maintainer": "@AndreasJe",
   "status": "Development",
   "vmname": "mailserver",
@@ -26,7 +26,7 @@
   "config": {
     "cluster:vm": {
       "cores": 2,
-      "memory": 2048,
+      "memory": 4096,
       "diskSize": "32G",
       "storage": "tanka1",
       "imageType": "clone",

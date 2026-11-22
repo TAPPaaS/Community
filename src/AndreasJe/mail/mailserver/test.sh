@@ -16,8 +16,9 @@ set -uo pipefail
 VMNAME="$(get_config_value 'vmname' "${1:-mailserver}")"
 MAIL_HOST="${VMNAME}.$(get_config_value 'zone0' 'dmz').internal"
 DOMAIN="$(get_config_value 'mailDomain' 'invalid.example')"
-AUTH_BACKEND="$(get_config_value 'authBackend' 'local')"
-VIRUS="$(get_config_value 'virusScanning' 'false')"
+AUTH_BACKEND="$(get_config_value 'authBackend' 'ldap')"
+LOGIN_CACHE="$(get_config_value 'loginCacheSeconds' '0')"
+VIRUS="$(get_config_value 'virusScanning' 'true')"
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR)
 
 PASS=0; FAIL=0; SKIP=0
@@ -96,7 +97,8 @@ fi
 if [[ "${AUTH_BACKEND}" == ldap ]]; then
     ak_ver="$(curl -fsS --max-time 15 -H "Authorization: Bearer $(grep '^token=' "${HOME}/.authentik-credentials.txt" | cut -d= -f2-)" \
         "$(grep '^url=' "${HOME}/.authentik-credentials.txt" | cut -d= -f2-)/api/v3/admin/version/" 2>/dev/null | jq -r '.version_current // empty')"
-    op_ver="$(on_vm "sudo podman ps --format '{{.Image}}' | grep -m1 goauthentik/ldap" 2>/dev/null | sed 's/.*://')"
+    # The image's own version label: a digest-pinned image carries no tag.
+    op_ver="$(on_vm "sudo podman inspect authentik-ldap --format '{{index .Config.Labels \"org.opencontainers.image.version\"}}'" 2>/dev/null | tr -d '[:space:]')"
     if [[ -z "${ak_ver}" || -z "${op_ver}" ]]; then fail "F12 cannot read the versions (Authentik '${ak_ver}', outpost '${op_ver}')"
     elif [[ "${ak_ver}" == "${op_ver}" ]]; then pass "F12 outpost ${op_ver} matches Authentik"
     else fail "F12 outpost is ${op_ver}, Authentik is ${ak_ver} — set outpostImage to the same version"; fi
@@ -109,6 +111,24 @@ if [[ -z "${last}" ]]; then fail "F13 no backup of VM ${VMID} found"
 else
     age=$(( ($(date +%s) - $(date -d "${last}" +%s)) / 3600 ))
     [[ ${age} -lt 26 ]] && pass "F13 last backup ${age} h ago" || fail "F13 last backup is ${age} h old (${last})"
+fi
+
+# F18: the hardening this module promises is what runs.
+hard="$(on_vm 'echo "fwd=$(cat /proc/sys/net/ipv4/ip_forward)"; echo "secrets=$(sudo find /etc/secrets -type f ! -perm 600 | wc -l)"; echo "testpw=$(sudo ls /etc/secrets | grep -c "^mail-test")"; echo "authrate=$(sudo postconf -h smtpd_client_auth_rate_limit)"; echo "ratelimit=$(sudo rspamadm configdump ratelimit 2>/dev/null | grep -c "rate = ")"; echo "ctr=$(sudo podman inspect authentik-ldap --format "{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.EffectiveCaps}} {{.ImageName}}" 2>/dev/null)"')"
+val() { sed -n "s/^$1=//p" <<<"${hard}"; }
+[[ "$(val fwd)" == 0 ]] && pass "F18 the VM does not forward packets" || fail "F18 IP forwarding is on"
+[[ "$(val secrets)" == 0 ]] && pass "F18 every secret file is readable by root only" || fail "F18 $(val secrets) file(s) in /etc/secrets are readable by others"
+if [[ "${AUTH_BACKEND}" != local ]]; then
+    [[ "$(val testpw)" == 0 ]] && pass "F18 no bring-up test passwords left on the VM" || fail "F18 test account passwords are still in /etc/secrets"
+    [[ "$(val ctr)" == "65532:65532 true [] "* ]] \
+        && pass "F18 the outpost runs unprivileged: own uid, read-only, no capabilities" || fail "F18 the outpost container is not confined ($(val ctr))"
+    [[ "$(val ctr)" == *"@sha256:"* ]] && pass "F18 the outpost image is pinned by digest" || fail "F18 the outpost image is not pinned by digest ($(val ctr))"
+fi
+if [[ "$(get_config_value 'smtpLimits' 'true')" == true ]]; then
+    [[ "$(val authrate)" =~ ^[1-9] ]] && pass "F18 per-client connection and login limits are on" || fail "F18 no per-client limits in Postfix"
+fi
+if [[ "$(get_config_value 'sendLimitPerHour' '200')" != 0 ]]; then
+    [[ "$(val ratelimit)" -gt 0 ]] && pass "F18 the per-user sending limit is on" || fail "F18 no sending limit in Rspamd"
 fi
 
 # F5 to F9: the public path (a real mail domain with a known public address).
@@ -208,7 +228,14 @@ if [[ "${AUTH_BACKEND}" == ldap && -n "${P1}" ]]; then
     out="$(swaks --port 25 --from "outside@example.com" --to "${T3}" --quit-after RCPT)"
     grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D4 mail to a user outside mail-users refused" || fail "D4 mail to a user outside mail-users accepted"
     _ak POST "/core/groups/${GROUP_PK}/remove_user/" -d "{\"pk\":${U1_PK}}" >/dev/null
-    [[ "$(imap_login "${T1}" "${P1}")" != *"rc=0"* ]] && pass "D5 login stops once removed from mail-users" || fail "D5 login still works after removal from mail-users"
+    if [[ "${LOGIN_CACHE}" =~ ^[0-9]+$ && "${LOGIN_CACHE}" -gt 0 ]]; then
+        # With loginCacheSeconds a removed user keeps access until the cache runs out: by design.
+        info "    ! D5 loginCacheSeconds=${LOGIN_CACHE}: a removed user can still log in for up to that long; waiting it out"
+        sleep $((LOGIN_CACHE + 5))
+        [[ "$(imap_login "${T1}" "${P1}")" != *"rc=0"* ]] && pass "D5 login stops ${LOGIN_CACHE} s after removal from mail-users (login cache)" || fail "D5 login still works ${LOGIN_CACHE} s after removal from mail-users"
+    else
+        [[ "$(imap_login "${T1}" "${P1}")" != *"rc=0"* ]] && pass "D5 login stops at once when removed from mail-users" || fail "D5 login still works after removal from mail-users"
+    fi
     _ak POST "/core/groups/${GROUP_PK}/add_user/" -d "{\"pk\":${U1_PK}}" >/dev/null
 fi
 
