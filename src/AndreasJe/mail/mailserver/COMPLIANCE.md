@@ -107,7 +107,7 @@ State as built on 23 November 2026. "Evidence" names a test id from `test.sh`, a
 | 8.13 Backup | Built; Operator | Daily PBS backup, five weeks, checked by test F13. An off-site copy is not automated by the module: it follows from how the site's TAPPaaS backup service is set up (Operator). Restore not drilled |
 | 8.14 Redundancy | Open | HA for the VM; one public address and one MX |
 | 8.15 to 8.17 Logging, monitoring, time | Built | Journal shipped to Loki, eight alert rules, time sync. Alert mail via `site-relay.sh`; it cannot announce the mail server's own outage |
-| 8.20 to 8.22 Network security | Built; Foundation | dmz zone, four forwarded ports (tests F5, F8), VM firewall, no forwarding. IDS and bans on the satellite tunnel: #967 |
+| 8.20 to 8.22 Network security | Built; Foundation | dmz zone, four forwarded ports (tests F5, F8), VM firewall, no forwarding. CrowdSec bans apply to traffic through the satellite tunnel; the intrusion detection inspects the WAN only, and failed mail logins do not feed the bans yet (#967) |
 | 8.23 Web filtering | Not applicable | |
 | 8.24 Cryptography | Built; Foundation | In transit: TLS policy, DKIM 2048, WireGuard to the satellite, DNSSEC and DANE. Rotation tools exist (`rotate-credentials.sh`, `dkimSelector`). At rest: none (#965) |
 | 8.25 to 8.31 Development, testing | Built | The F and D test tiers, static evaluation, a separate pilot domain |
@@ -181,9 +181,9 @@ NIS2 binds an organisation by sector and size. For an in-scope organisation, a m
 | No encryption at rest | #965 | Foundation encryption for guest disks (ADR-051) |
 | The outpost reads the whole directory | #968 | A foundation directory endpoint limited to the mail group |
 | The DNS credential on the VM | #966 | A foundation certificate service for non-HTTP modules. Reduced today by `acmeChallengeAlias` |
-| IDS and bans for the satellite tunnel not verified | #967 | The foundation's answer on whether its rules cover the tunnel |
-| Pre-update snapshots hold every mailbox with no stated rule | #969 | A foundation retention rule |
-| The mail name is unreachable from inside a site whose wildcard covers the domain | #964 | The foundation forwards the mail ports for that name. Until then clients on the site's own network cannot use it; everything works from outside |
+| Failed mail logins do not feed the firewall's bans; the intrusion detection does not inspect the satellite tunnel | #967 | A way for a module to supply its log sources to CrowdSec (planned). Bans decided elsewhere already apply on the tunnel |
+| Pre-update snapshots hold every mailbox: the newest five per guest, with no maximum age | #969 | A per-module value and a maximum age (planned) |
+| The mail name is unreachable from inside a site whose wildcard covers the domain | #964 | Fixed upstream, not released yet: the name gets its own inside DNS entry that leads to the mail VM (`natDomain`). Until the site has that release, clients on the site's own network cannot use the name; everything works from outside |
 | Off-site backup | | Not automated by the module. The operator sets it up in TAPPaaS's backup service: a remote peer that pulls the site's backups (`backup-manager peer add remote <name>`) or a satellite with the `backup` role. The mail VM's backups then go with the site's others |
 | One-factor mail login | | Webmail behind Authentik (phase N1) for those who use only webmail. For mail programs, planned as an option: a device certificate required at login, issued from a self-service page behind Authentik |
 | Single site and single public address | | A second site and a second MX; to be designed |

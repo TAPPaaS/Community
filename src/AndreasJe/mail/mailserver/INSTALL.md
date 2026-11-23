@@ -15,9 +15,12 @@ how), or pick another domain or address. What it looks for:
 - **A domain you registered yourself.** A name under a suffix shared with
   other customers shares their reputation; when the suffix is blocklisted, so
   is your name.
-  The mail domain may be the site's own domain; clients on the site's own
-  network then cannot use `mail.<domain>` until the foundation forwards the
-  mail ports there (TAPPaaS issue #964).
+  The mail domain may be the site's own domain. Clients on the site's own
+  network can use `mail.<domain>` once the site runs the release with
+  TAPPaaS issue #964: the module then sets `natDomain`, and mail programs in
+  the `home` zone reach the server directly. A client in another zone (a
+  Nextcloud mail app, say) needs its zone added to the dmz's
+  `pinhole-allowed-from` and to the module's `ingress`.
 - **An address that is not blocklisted.** A new server's address may carry an
   earlier tenant's reputation. Check it the day you get it: most providers give
   a new one while the server is new.

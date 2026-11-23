@@ -139,6 +139,13 @@ if [[ "${DOMAIN}" != invalid.example ]]; then
         && pass "F19 the VM sees the SPF record of ${DOMAIN}" || fail "F19 the VM cannot see the SPF record of ${DOMAIN} (its resolver hides the domain's public records)"
 fi
 
+# F22: inside the site the mail name leads to this VM (network:nat natDomain).
+if [[ -n "$(jq -r '.config["network:nat"].natDomain // empty' "${CONFIG_DIR:-/home/tappaas/config}/${VMNAME}.json" 2>/dev/null)" ]]; then
+    [[ "$(getent ahostsv4 "mail.${DOMAIN}" | awk '{print $1; exit}')" == "${IP}" ]] \
+        && pass "F22 mail.${DOMAIN} leads to the mail server from inside the site" \
+        || fail "F22 mail.${DOMAIN} does not lead to the mail server from inside the site"
+fi
+
 # F5 to F9: the public path (a real mail domain with a known public address).
 if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
     info "  F: the public path through ${PUBLIC_IP}"

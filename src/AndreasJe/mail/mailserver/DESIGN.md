@@ -245,12 +245,12 @@ Set in `/home/tappaas/config/mailserver.json`, then `module-manager update mails
 
 | Limit | Issue | What changes in the module when it lands |
 |---|---|---|
-| The mail name is unreachable from inside a site whose wildcard DNS covers the domain | #964 | Fix expected first. The foundation forwards the mail ports for that name. The module gains a check that the name works from inside, and the Proxmox nodes can then relay to that name with a verified certificate |
+| The mail name is unreachable from inside a site whose wildcard DNS covers the domain | #964 | Fixed upstream, not released yet. The foundation gives each published name its own inside DNS entry: with `natDomain` (set by `pre-update.sh`) the mail name leads to the mail VM, and the module's `ingress` opens ports 465, 587 and 993 to the `home` zone. A client in another zone needs that zone in the dmz's `pinhole-allowed-from`. Test F22 checks it |
 | No encryption at rest | #965 | Waits on the foundation (ADR-051). To be designed in the module |
 | The certificate DNS credential sits on the VM (reduced by `acmeChallengeAlias`) | #966 | A foundation certificate service would remove the credential from the VM, and the module would stop copying `acme-dns-credentials.env` |
-| Intrusion detection and bans for traffic through the satellite tunnel are not verified | #967 | A foundation answer; to be designed |
+| Failed mail logins do not feed the firewall's bans, and the intrusion detection does not inspect the satellite tunnel | #967 | Confirmed by the foundation: CrowdSec bans do apply to traffic through the tunnel, since the real client address is kept. Planned: a module supplies its own log sources for CrowdSec, and failed logins are then banned at the firewall |
 | The outpost on the VM can read the whole directory | #968 | A foundation directory endpoint limited to the mail group would replace the outpost's token and lookup account |
-| Pre-update snapshots are kept without a stated rule | #969 | The foundation sets the retention rule; to be designed |
+| Pre-update snapshots: the site keeps the newest five per guest (`snapshotRetention`), with no maximum age and no per-module value | #969 | Planned: a per-module value and a maximum age; the module then keeps one |
 | Off-site backup is not automated by the module | | It depends on how the site's TAPPaaS backup service is set up: a remote peer that pulls the site's backups (`backup-manager peer add remote <name>`) or a satellite with the `backup` role. The module changes nothing |
 | Mail login is one factor | | Webmail behind Authentik (phase N1) gives two factors to those who use only webmail. Planned as an option for mail programs: a device certificate the server requires at login, issued from a self-service page behind Authentik |
 | No webmail, filter editor or vacation replies | | Phase N1 with Nextcloud Mail; ManageSieve then opens. The sign-in method is not chosen yet |

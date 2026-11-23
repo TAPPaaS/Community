@@ -339,7 +339,7 @@ Alerts go to the site owner through main's notifier, which mails from a Proxmox 
 ### 10.3 Known limitations
 
 - **Home down, or the satellite tunnel down.** Mail cannot be read. Senders retry for days. There is no backup MX.
-- **Site domain as mail domain.** Works from outside. Inside the site, internal DNS answers every name under the site domain with Caddy's address and nothing for its TXT and MX records. Two consequences: `mail.<site domain>` does not reach the mail server from the site's own networks until the foundation forwards the mail ports there (TAPPaaS issue #964), and the VM runs its own validating resolver, which sees the domain's public records (tests F19, F20). Do not edit the Unbound zone by hand: two site-wide DNS outages came from attempts.
+- **Site domain as mail domain.** Works from outside. Inside the site, the name `mail.<site domain>` leads to the mail VM once the site runs the release with TAPPaaS issue #964: `network:nat` makes the inside DNS entry from `natDomain`, which `pre-update.sh` sets, and the module's `ingress` opens the client ports to the `home` zone (test F22). At that name the site resolver answers address records only, so the module compares its DNS records against public DNS. Before that release the name leads to the proxy from inside. Do not edit the Unbound zone by hand: two site-wide DNS outages came from attempts.
 - **Console.** The module gets the standard page. A tailored section needs a manager verb in foundation, so it is a later proposal.
 
 ## 11. Security: risk register
@@ -547,6 +547,7 @@ Port 25 leaves the home blocked, so the mothership cannot probe inbound SMTP fro
 | F19 | Resolver | The VM resolves the site's internal names and sees the mail domain's own SPF record. Its resolver resolves public names itself and validates DNSSEC; only `*.internal` and Authentik's name go to the zone resolver |
 | F20 | DANE | In a signed zone: the TLSA record matches the server's key (with F9), and the server finds it through its own resolver, which proves the DNSSEC validation that verifying other servers' DANE records depends on |
 | F21 | MTA-STS | The policy is served under the domain's name with a certificate that verifies, in the configured mode, naming `mail.<mailDomain>`; its DNS record is part of F9 |
+| F22 | Inside name | With `natDomain` set, `mail.<mailDomain>` leads to the mail VM from inside the site | |
 
 **Deep**
 

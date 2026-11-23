@@ -5,6 +5,8 @@
 # applies them:
 # - the proxy route of the MTA-STS policy file: mta-sts.<mailDomain>, open to the
 #   internet; closed while there is no mail domain or mtaStsMode is none
+# - natDomain of network:nat: mail.<mailDomain>, so the name leads to this VM
+#   from inside the site as well (TAPPaaS #964)
 # - outpostImage: the LDAP outpost must be the site's Authentik version (SPEC
 #   section 5, test F12), pinned by its digest
 #
@@ -29,6 +31,19 @@ if [[ -f "${CFG}" ]]; then
         jq --argjson r "${route}" '.config["network:proxy"] = ((.config["network:proxy"] // {}) + $r | with_entries(select(.value != null)))' "${CFG}" > "${tmp}" && cat "${tmp}" > "${CFG}"
         rm -f "${tmp}"
         info "  MTA-STS policy route: $(jq -r '.proxyDomain // "closed"' <<<"${route}")"
+    fi
+fi
+
+# Inside the site the mail name must lead to this VM, not to the proxy: network:nat
+# makes that record from natDomain, where the site's release knows the field.
+NAT_FIELDS="${TAPPAAS_SRC:-/home/tappaas/TAPPaaS}/src/foundation/network/services/nat/fields.json"
+if [[ -f "${CFG}" ]] && grep -q '"natDomain"' "${NAT_FIELDS}" 2>/dev/null; then
+    want=""; [[ -n "${domain:-}" ]] && want="mail.${domain}"
+    if [[ "$(jq -r '.config["network:nat"].natDomain // ""' "${CFG}")" != "${want}" ]]; then
+        tmp="$(mktemp "${CFG}.XXXXXX")"
+        jq --arg d "${want}" 'if $d == "" then del(.config["network:nat"].natDomain) else .config["network:nat"].natDomain = $d end' "${CFG}" > "${tmp}" && cat "${tmp}" > "${CFG}"
+        rm -f "${tmp}"
+        info "  inside name of the mail server: ${want:-none}"
     fi
 fi
 
