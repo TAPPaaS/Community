@@ -18,8 +18,8 @@ the two differ, both are given; the server was the same.
 | internet.nl mail test | Modern standards: IPv6, DNSSEC, DMARC/DKIM/SPF, STARTTLS/DANE, RPKI | **90 %** on the registered domain with the zone signed (72 % before signing, 47 % on the free name) |
 | Gmail → us | A real mail in | Delivered to the inbox, encrypted; sender's SPF, DKIM, DMARC pass |
 | Microsoft 365 → us | A real mail in | Delivered to the inbox, encrypted; sender's SPF, DKIM, DMARC pass |
-| Us → Microsoft 365 | A real mail out | Accepted once the address was off the Spamhaus PBL (refused with 550 5.7.1 before). A reply in an existing thread reached the **inbox**; the first new mails from the registered domain went to **junk** |
-| Us → Gmail | A real mail out | **Accepted** from the registered domain, **placed in spam** (first mails from a domain and address with no sending history). Under the free name every mail was refused: "the IP you're using is not authorized to send email directly" |
+| Us → Microsoft 365 | A real mail out | Accepted once the address was off the Spamhaus PBL (refused with 550 5.7.1 before). The first two new mails from the registered domain went to **junk**; after the recipient marked them "not junk" and replied, the answer in the thread reached the **inbox** |
+| Us → Gmail | A real mail out | **Accepted** from the registered domain. The first two mails were **placed in spam** (a domain and address with no sending history); after the recipient marked them "not spam" and replied, the answer in the thread reached the **inbox**. Under the free name every mail was refused: "the IP you're using is not authorized to send email directly" |
 | Abuse probe from outside | Relay tricks, address harvesting, login on port 25 | **All refused** (8 relay variants, VRFY, EXPN, AUTH) |
 | Load: mail intake | 300 messages, 10 parallel sessions | **30 messages per second**, none lost |
 | Load: IMAP logins | 8 clients logging in continuously | **1.4 logins per second**; a login takes 1.3 s alone, 5.5 s under that load |
@@ -119,7 +119,7 @@ DNSSEC and DANE. IPv6 is the only internet.nl gap left.
 
 ## Not measured yet
 
-- Inbox placement at Gmail and Microsoft 365 once the domain has a sending history: the first mails went to spam at both.
+- Inbox placement at Gmail and Microsoft 365 for a first mail to a recipient who has never written to the domain, once it has a sending history. So far a first mail goes to spam at both, and the inbox is reached once that recipient has marked it "not spam" and replied.
 - Sender reputation over time: Google Postmaster Tools and Microsoft SNDS need a domain of
   our own and real volume.
 - Large messages and many mailboxes at once (the intake run used one mailbox and 10 KB mails).
