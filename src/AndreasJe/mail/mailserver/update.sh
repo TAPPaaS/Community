@@ -2,9 +2,9 @@
 # TAPPaaS Module: mailserver — Update
 #
 # The NixOS rebuild (mailserver.nix, with mailserver.json) is done by
-# templates:nixos before this runs. Build-out phase B1 has nothing else to
-# converge: the VM generates its own test accounts and certificate. B2 adds the
-# Authentik LDAP objects, B3 the edge and B4 the DNS records (SPEC section 16).
+# templates:nixos before this runs. This converges what lives outside the VM's
+# own configuration: the Authentik LDAP objects and the outpost's credentials,
+# the certificate's DNS credential and order, and a DANE record that went stale.
 #
 # Usage: ./update.sh <vmname>
 

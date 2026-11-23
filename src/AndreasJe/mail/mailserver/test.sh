@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # TAPPaaS Module: mailserver — tests (SPEC section 15)
 #
-# Build-out phase B1: the local part of the F tier and D6 to D12 with the local
+# The F tier (function, hardening, public path) and the D tier (mail flow and login) with the
 # test accounts, which together with tests/s3-eval.sh make gate G1. Mail is sent
 # and read from the mothership against the VM's zone address, so the relay and
 # login rules are tested as an outside client meets them.
@@ -171,6 +171,16 @@ if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
     done < <("$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh" check "${VMNAME}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
     [[ ${FAIL} -eq ${_f9} ]] && pass "F9 address, MX, SPF, DKIM and reverse DNS are public and match"
 
+    # F21: the MTA-STS policy is served under the domain's name with a certificate
+    # that verifies, and names this server. Its DNS record is part of F9.
+    _mode="$(get_config_value 'mtaStsMode' 'enforce')"
+    if [[ "${_mode}" != none ]]; then
+        _pol="$(curl -fsS --max-time 15 "https://mta-sts.${DOMAIN}/.well-known/mta-sts.txt" 2>/dev/null | tr -d '\r' || true)"
+        if [[ "${_pol}" == *"version: STSv1"* && "${_pol}" == *"mode: ${_mode}"* && "${_pol}" == *"mx: mail.${DOMAIN}"* ]]; then
+            pass "F21 MTA-STS policy is published: mode ${_mode}, mx mail.${DOMAIN}"
+        else fail "F21 no valid MTA-STS policy at https://mta-sts.${DOMAIN}/.well-known/mta-sts.txt"; fi
+    fi
+
     # F20: in a signed zone the server publishes its key (DANE), and its own resolver
     # validates DNSSEC, which verifying other servers' DANE records depends on.
     if [[ -n "${_tlsa}" ]]; then
@@ -193,8 +203,12 @@ elif [[ "${AUTH_BACKEND}" == ldap ]]; then
     # shellcheck source=lib/authentik-ldap.sh
     . "$(dirname "${BASH_SOURCE[0]}")/lib/authentik-ldap.sh"
     ak_ldap_names "${VMNAME}"; _ak_init || exit 2
-    AK_CREATED=()
-    ak_cleanup() { local p; for p in "${AK_CREATED[@]}"; do _ak DELETE "${p}" >/dev/null 2>&1 || true; done; }
+    AK_CREATED=(); AK_HOMES=()
+    ak_cleanup() {
+        local p; for p in "${AK_CREATED[@]}"; do _ak DELETE "${p}" >/dev/null 2>&1 || true; done
+        # their mailboxes too: a directory named after each temporary user's uid
+        [[ ${#AK_HOMES[@]} -eq 0 ]] || on_vm "sudo rm -rf -- ${AK_HOMES[*]}" 2>/dev/null || true
+    }
     trap 'ak_cleanup; rm -rf "${WORK}"' EXIT
     GROUP_PK="$(_ak_find '/core/groups/?page_size=500' name "${AK_LDAP_GROUP}")"
     [[ -n "${GROUP_PK}" ]] || { error "no ${AK_LDAP_GROUP} group in Authentik — run update.sh"; exit 2; }
@@ -203,9 +217,12 @@ elif [[ "${AUTH_BACKEND}" == ldap ]]; then
     ak_user() {
         local name="${tag}$1" pk acct exp pw
         # The Authentik e-mail is deliberately in another domain: the mailbox address is <username>@<mailDomain>.
-        pk="$(_ak POST /core/users/ -d "{\"username\":\"${name}\",\"name\":\"${name}\",\"email\":\"${name}@elsewhere.example\"}" | jq -r .pk)"
+        local made uid
+        made="$(_ak POST /core/users/ -d "{\"username\":\"${name}\",\"name\":\"${name}\",\"email\":\"${name}@elsewhere.example\"}")"
+        pk="$(jq -r .pk <<<"${made}")"; uid="$(jq -r .uid <<<"${made}")"
         [[ "${pk}" =~ ^[0-9]+$ ]] || return 1
         AK_CREATED+=("/core/users/${pk}/")
+        [[ "${uid}" =~ ^[0-9a-f]{64}$ ]] && AK_HOMES+=("/var/vmail/ldap/${uid}")
         acct="$(head -c 24 /dev/urandom | base64 | tr -d '/+=')"
         _ak POST "/core/users/${pk}/set_password/" -d "{\"password\":\"${acct}\"}" >/dev/null
         [[ "$2" == yes ]] && _ak POST "/core/groups/${GROUP_PK}/add_user/" -d "{\"pk\":${pk}}" >/dev/null

@@ -1,10 +1,10 @@
 {
-  "description": "Mail server for a separate mail domain: Postfix, Dovecot and Rspamd (simple-nixos-mailserver), login with Authentik app passwords, public ports through a WireGuard edge VPS",
+  "description": "Mail server: Postfix, Dovecot and Rspamd (simple-nixos-mailserver), login with Authentik app passwords, public ports on the site's WAN or through a mail-relay satellite",
   "displayName": "Mail server",
   "kind": "vm",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "stack": "collaboration",
-  "releaseDate": "2026-11-22",
+  "releaseDate": "2026-11-23",
   "maintainer": "@AndreasJe",
   "status": "Development",
   "vmname": "mailserver",
@@ -16,6 +16,7 @@
     "cluster:ha",
     "cluster:vm",
     "network:nat",
+    "network:proxy",
     "network:rules",
     "templates:nixos"
   ],
@@ -57,13 +58,19 @@
           "description": "IMAPS"
         }
       ]
+    },
+    "network:proxy": {
+      "proxyPort": 8080,
+      "proxyAllowedZones": [
+        "none"
+      ]
     }
   },
   "ports": [
     {
       "port": 25,
       "protocol": "TCP",
-      "description": "SMTP, inbound mail (through the edge from B3)"
+      "description": "SMTP, inbound mail"
     },
     {
       "port": 465,
@@ -79,6 +86,11 @@
       "port": 993,
       "protocol": "TCP",
       "description": "IMAPS"
+    },
+    {
+      "port": 8080,
+      "protocol": "TCP",
+      "description": "MTA-STS policy file, for the site's proxy only"
     }
   ],
   "egress": [

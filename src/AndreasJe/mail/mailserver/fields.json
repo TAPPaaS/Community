@@ -42,6 +42,17 @@
       "default": "desec",
       "example": "cloudflare"
     },
+    "mtaStsMode": {
+      "description": "MTA-STS policy for mail sent to this domain. enforce by default: senders that honour it (Gmail, Microsoft 365) deliver only over TLS with a valid certificate for mail.<mailDomain>. The policy file is published as https://mta-sts.<mailDomain>/.well-known/mta-sts.txt through the site's proxy.",
+      "type": "string",
+      "values": {
+        "enforce": "Such senders refuse to deliver over an unverified connection",
+        "testing": "They deliver anyway and only report failures (TLS-RPT)",
+        "none": "No policy is published: the connection can be downgraded on the way in"
+      },
+      "default": "enforce",
+      "example": "testing"
+    },
     "acmeChallengeAlias": {
       "description": "Name in another zone that takes the certificate challenge, e.g. _acme-challenge.mail.<a domain kept for this>. lib/dns-records.sh publishes _acme-challenge.mail as a CNAME to it, and acmeDnsProvider's credential then belongs to that zone: the VM holds no credential for the mail domain's own DNS. Unset, the challenge is written in the mail domain's zone.",
       "type": "string",

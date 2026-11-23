@@ -50,7 +50,7 @@ they are opened is the site's choice:
   *before* it is installed or updated, so its ports never open on the home line,
 
   ```bash
-  module-manager module modify mailserver --set natVia=satellite
+  module-manager modify mailserver --set natVia=satellite
   ```
 
   then add the satellite naming it (TAPPaaS satellite INSTALL.md, "Mail through
@@ -101,6 +101,16 @@ they are opened is the site's choice:
    ```bash
    lib/dns-records.sh check mailserver
    ```
+
+**MTA-STS.** With a mail domain set, the module publishes its policy through
+the site's proxy as `https://mta-sts.<mailDomain>/.well-known/mta-sts.txt`, and
+`publish` adds the `_mta-sts` record once the file can be read there. Mail
+servers that honour it (Gmail, Microsoft 365) then deliver only over verified
+TLS. Under the site's own domain nothing more is needed. A mail domain outside
+the site's domain needs a public record for `mta-sts.<mailDomain>` pointing at
+the site, and a certificate for it (`proxyTls`, see network:proxy); this case
+has not been verified. `mtaStsMode` set to `testing` makes senders report
+instead of refuse; `none` publishes nothing.
 
 **Keeping the DNS credential off the mail VM.** Most DNS hosts only issue
 credentials that can change the whole zone. With `acmeChallengeAlias` set to a

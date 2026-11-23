@@ -20,6 +20,7 @@ the two differ, both are given; the server was the same.
 | Microsoft 365 → us | A real mail in | Delivered to the inbox, encrypted; sender's SPF, DKIM, DMARC pass |
 | Us → Microsoft 365 | A real mail out | Accepted once the address was off the Spamhaus PBL (refused with 550 5.7.1 before). The first two new mails from the registered domain went to **junk**; after the recipient marked them "not junk" and replied, the answer in the thread reached the **inbox** |
 | Us → Gmail | A real mail out | **Accepted** from the registered domain. The first two mails were **placed in spam** (a domain and address with no sending history); after the recipient marked them "not spam" and replied, the answer in the thread reached the **inbox**. Under the free name every mail was refused: "the IP you're using is not authorized to send email directly" |
+| MTA-STS policy, fetched from outside | The policy senders such as Gmail and Microsoft 365 enforce | **Served**: `mode: enforce`, valid certificate, record in DNS |
 | Abuse probe from outside | Relay tricks, address harvesting, login on port 25 | **All refused** (8 relay variants, VRFY, EXPN, AUTH) |
 | Load: mail intake | 300 messages, 10 parallel sessions | **30 messages per second**, none lost |
 | Load: IMAP logins | 8 clients logging in continuously | **1.4 logins per second**; a login takes 1.3 s alone, 5.5 s under that load |
@@ -108,7 +109,6 @@ keeps its connection (IMAP IDLE) logs in rarely.
 
 | Gap | Whose | Fixed by |
 |---|---|---|
-| MTA-STS policy | Module | Build-out phase B5. Gmail verifies MTA-STS, not DANE |
 | Login speed under load (1.4 logins/s) | Design: every login asks Authentik | A short Dovecot login cache (minutes), or more memory and cores for the identity VM |
 | IPv6 | Design | Not planned: the satellite carries mail over IPv4 |
 | OCSP stapling | Module | Could be added; low value since Let's Encrypt is ending OCSP |

@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # TAPPaaS Module: mailserver — before the update
 #
-# The LDAP outpost must be the site's Authentik version (SPEC section 5, test
-# F12). This sets outpostImage in the deployed config to the running Authentik's
-# version, pinned by its digest, so the rebuild that follows pulls exactly that image.
+# Two values in the deployed config follow the site, so the update that comes next
+# applies them:
+# - the proxy route of the MTA-STS policy file: mta-sts.<mailDomain>, open to the
+#   internet; closed while there is no mail domain or mtaStsMode is none
+# - outpostImage: the LDAP outpost must be the site's Authentik version (SPEC
+#   section 5, test F12), pinned by its digest
 #
 # Usage: ./pre-update.sh <vmname>
 
@@ -12,10 +15,26 @@ set -euo pipefail
 . "${TAPPAAS_BIN:-/home/tappaas/bin}/common-install-routines.sh"
 
 VMNAME="$(get_config_value 'vmname' "${1:-mailserver}")"
-[[ "$(get_config_value 'authBackend' 'local')" == ldap ]] || exit 0
+CFG="${CONFIG_DIR:-/home/tappaas/config}/${1:-${VMNAME}}.json"
+
+if [[ -f "${CFG}" ]]; then
+    domain="$(get_config_value 'mailDomain' '')"
+    if [[ -n "${domain}" && "$(get_config_value 'mtaStsMode' 'enforce')" != none ]]; then
+        route="$(jq -n --arg d "mta-sts.${domain}" '{proxyDomain: $d, proxyAllowedZones: ["internet"]}')"
+    else
+        route='{"proxyDomain": null, "proxyAllowedZones": ["none"]}'
+    fi
+    if ! jq -e --argjson r "${route}" '(.config["network:proxy"] // {}) as $p | $p.proxyDomain == $r.proxyDomain and $p.proxyAllowedZones == $r.proxyAllowedZones' "${CFG}" >/dev/null; then
+        tmp="$(mktemp "${CFG}.XXXXXX")"
+        jq --argjson r "${route}" '.config["network:proxy"] = ((.config["network:proxy"] // {}) + $r | with_entries(select(.value != null)))' "${CFG}" > "${tmp}" && cat "${tmp}" > "${CFG}"
+        rm -f "${tmp}"
+        info "  MTA-STS policy route: $(jq -r '.proxyDomain // "closed"' <<<"${route}")"
+    fi
+fi
+
+[[ "$(get_config_value 'authBackend' 'ldap')" == ldap ]] || exit 0
 
 CREDS="${HOME}/.authentik-credentials.txt"
-CFG="${CONFIG_DIR:-/home/tappaas/config}/${1:-${VMNAME}}.json"
 [[ -f "${CREDS}" && -f "${CFG}" ]] || { warn "  outpost version not checked (no ${CREDS} or ${CFG})"; exit 0; }
 
 ver="$(curl -fsS --max-time 15 -H "Authorization: Bearer $(grep '^token=' "${CREDS}" | cut -d= -f2-)" \

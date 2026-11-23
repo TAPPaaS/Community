@@ -45,4 +45,6 @@ eval_case domain-ldap-dynu '{"vmname":"mailserver","mailDomain":"example.org","a
 eval_case env-instance-ldap '{"vmname":"mailserver-acme","mailDomain":"acme.example","authBackend":"ldap"}' || rc=1
 eval_case ldap-postmaster '{"vmname":"mailserver","mailDomain":"example.org","authBackend":"ldap","postmasterTarget":"jane@example.org"}' || rc=1
 eval_case ldap-login-cache '{"vmname":"mailserver","mailDomain":"example.org","authBackend":"ldap","loginCacheSeconds":120}' || rc=1
+eval_case mta-sts-testing '{"vmname":"mailserver","mailDomain":"example.org","mtaStsMode":"testing"}' || rc=1
+eval_case mta-sts-none '{"vmname":"mailserver","mailDomain":"example.org","mtaStsMode":"none"}' || rc=1
 exit ${rc}

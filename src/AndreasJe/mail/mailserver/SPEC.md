@@ -1,6 +1,6 @@
 # TAPPaaS mail module: specification
 
-Version 0.5, 2026-11-22. Status: draft. Not yet reviewed by the module author or the foundation maintainer.
+Version 0.6, 2026-11-23. Status: draft. Not yet reviewed by the module author or the foundation maintainer.
 
 Supersedes `Next.md` (version 0.2). Checked against TAPPaaS main at `62ebaa99` (2026-11-17), the module snapshot of 2026-07-12, and upstream sources read on 2026-11-18 (section 21). Nothing in this document has been built or run.
 
@@ -258,6 +258,7 @@ Defaults are the strict choice; each loosening is a field, and `docs/performance
 | `dmarcPolicy` | `quarantine` | Published DMARC policy: `none`, `quarantine` or `reject` |
 | `acmeDnsProvider` | `desec` | lego DNS provider for the DNS-01 challenge |
 | `dnsHost` | as `acmeDnsProvider` | DNS host that `lib/dns-records.sh publish` writes to |
+| `mtaStsMode` | `enforce` | MTA-STS policy for inbound mail: `enforce`, `testing` (report only) or `none` |
 | `acmeChallengeAlias` | none | Name in another zone that takes the certificate challenge: `_acme-challenge.mail` is published as a CNAME to it, `acmeDnsProvider`'s credential belongs to that zone, and the VM holds no credential for the mail domain's DNS |
 | `outpostImage` | set by `pre-update.sh` | The outpost image at Authentik's version, pinned by digest |
 
@@ -305,13 +306,13 @@ Published for `mailDomain` by `lib/dns-records.sh`:
 | Challenge alias | With `acmeChallengeAlias`: `_acme-challenge.mail` CNAME to that name |
 | TLSA (DANE) | In a DNSSEC-signed zone: `_25._tcp.mail` `3 1 1` with the digest of the certificate's key. The key is kept across renewals (`--reuse-key`), so the record changes only when the certificate is issued anew (a change of its settings, a VM rebuilt without its state); `update.sh` then publishes the new one |
 | SRV | `_imaps._tcp`, `_submissions._tcp`, `_submission._tcp` pointing at `mail` |
-| MTA-STS | `_mta-sts` TXT and the policy file, mode `testing` first |
+| MTA-STS | `_mta-sts` TXT with the policy's id, and the policy file at `https://mta-sts.<domain>/.well-known/mta-sts.txt`: mode `enforce`, `mx: mail.<domain>`, one week. `mtaStsMode` loosens it to `testing` or `none` |
 | TLS-RPT | `_smtp._tls` with a report address |
 | TLSA | B5, only with a signed zone and a reused certificate key |
 
 Why CAA matters here: the A record points at the public address, so whoever controls it (the satellite VPS, or the site's WAN) could otherwise pass an HTTP challenge and obtain a valid certificate for `mail.<mailDomain>`. Restricting issuance to DNS-01 closes that.
 
-The MTA-STS policy file is served from the home site through Caddy, never from the satellite.
+The MTA-STS policy file is served from the home site through Caddy, never from the satellite: the mail VM serves the one file on port 8080, and `network:proxy` publishes it as `mta-sts.<mailDomain>` with the site's certificate. `pre-update.sh` sets that name from `mailDomain` and closes the route while there is no mail domain. For a mail domain outside the site's domain the name needs its own public record and certificate (`proxyTls`); that case is not verified.
 
 Set by the operator at the provider of the public address: reverse DNS, and in the Satellite scenario the default firewall rule that blocks outbound port 25 removed in the server control panel (netcup).
 
@@ -564,6 +565,7 @@ Port 25 leaves the home blocked, so the mothership cannot probe inbound SMTP fro
 | F18 | Hardening | No packet forwarding; secrets readable by root only; no bring-up passwords left; the outpost container unprivileged, read-only and pinned by digest; the per-client and per-user limits on | |
 | F19 | Resolver | The VM resolves the site's internal names and sees the mail domain's own SPF record. Its resolver resolves public names itself and validates DNSSEC; only `*.internal` and Authentik's name go to the zone resolver | |
 | F20 | DANE | In a signed zone: the TLSA record matches the server's key (with F9), and the server finds it through its own resolver, which proves the DNSSEC validation that verifying other servers' DANE records depends on | |
+| F21 | MTA-STS | The policy is served under the domain's name with a certificate that verifies, in the configured mode, naming `mail.<mailDomain>`; its DNS record is part of F9 | |
 
 **Deep**
 

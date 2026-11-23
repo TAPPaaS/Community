@@ -7,16 +7,16 @@
 # ============================================================================
 # TAPPaaS - mailserver (simple-nixos-mailserver)
 # ============================================================================
-# Design: SPEC.md. This file is build-out phase B1: the mail stack at home with
-# authBackend "local" (two generated test accounts). The LDAP outpost (B2) and
-# the WireGuard edge (B3) are added in their phases.
+# Design: SPEC.md. The mail stack, the Authentik LDAP outpost beside it, a local
+# validating resolver, the certificate by DNS-01 and the MTA-STS policy file. The
+# public ports arrive through network:nat: on the site's WAN or a mail-relay satellite.
 #
 # Fields are read from ./mailserver.json, which update-os.sh ships to /etc/nixos.
 # Without mailDomain the server runs as mail.invalid.example with a self-signed
 # certificate; it never falls back to the site domain.
 #
 # Secrets (generated on the VM, never leave it):
-#   /etc/secrets/mail-test1.pw, mail-test2.pw   local test accounts (B1 only)
+#   /etc/secrets/mail-test1.pw, mail-test2.pw   local test accounts (authBackend "local" only)
 #   /var/lib/mail-tls/{cert,key}.pem            self-signed certificate (placeholder domain)
 # ============================================================================
 
@@ -52,6 +52,21 @@ let
   ldapBase = "dc=mail,dc=tappaas";
   mailUsers = "(memberOf=cn=mail-users${instSuffix},ou=groups,${ldapBase})";
   loginCache = cfg.loginCacheSeconds or 0;
+
+  # MTA-STS (RFC 8461): senders that honour it deliver to this domain only over TLS
+  # with a certificate for the named MX. "testing" only reports; "none" publishes nothing.
+  mtaStsMode = cfg.mtaStsMode or "enforce";
+  mtaSts = !isPlaceholder && mtaStsMode != "none";
+  mtaStsPolicy = pkgs.writeTextDir ".well-known/mta-sts.txt" ''
+    version: STSv1
+    mode: ${mtaStsMode}
+    mx: ${fqdn}
+    max_age: 604800
+  '';
+  # The policy's id for the _mta-sts DNS record: it changes when the policy does.
+  mtaStsId = pkgs.writeShellScriptBin "mail-mta-sts-id" ''
+    ${pkgs.coreutils}/bin/sha256sum ${mtaStsPolicy}/.well-known/mta-sts.txt | ${pkgs.coreutils}/bin/cut -c1-20
+  '';
   # Same version as the site's Authentik; test F12 compares them.
   outpostImage = cfg.outpostImage or "ghcr.io/goauthentik/ldap:2026.8.5";
   ldapEnv = "/etc/secrets/mailserver-ldap.env";
@@ -232,7 +247,21 @@ in
       extraLegoRenewFlags = [ "--reuse-key" ];
     };
   };
-  environment.systemPackages = lib.mkIf (!isPlaceholder) [ mailTlsa ];
+  environment.systemPackages = lib.optional (!isPlaceholder) mailTlsa ++ lib.optional mtaSts mtaStsId;
+
+  # The policy is read at https://mta-sts.<mailDomain>/.well-known/mta-sts.txt. The
+  # site's proxy holds that name and its certificate (network:proxy); this serves
+  # the one file to it over plain HTTP.
+  services.nginx = lib.mkIf mtaSts {
+    enable = true;
+    virtualHosts."mta-sts.${mailDomain}" = {
+      default = true;
+      listen = [ { addr = "0.0.0.0"; port = 8080; } ];
+      root = mtaStsPolicy;
+      locations."/".return = "404";
+      locations."= /.well-known/mta-sts.txt" = { };
+    };
+  };
 
   # update.sh installs the DNS credential after the switch; without it the order is
   # skipped instead of failing the activation, and update.sh starts it.
@@ -332,6 +361,6 @@ in
   # decision: the forwards from the satellite or the WAN, and mgmt for SSH.
   networking.firewall = {
     enable = true;
-    allowedTCPPorts = [ 22 25 465 587 993 ];
+    allowedTCPPorts = [ 22 25 465 587 993 ] ++ lib.optional mtaSts 8080;
   };
 }

@@ -1,19 +1,27 @@
 # mailserver
 
-Mail for a separate mail domain: Postfix, Dovecot 2.4 and Rspamd through
-[simple-nixos-mailserver](https://gitlab.com/simple-nixos-mailserver/nixos-mailserver),
-ClamAV optional. Users log in with Authentik app passwords. The public ports
-reach the VM through a small edge VPS and a WireGuard tunnel, so the site needs
-no open port 25 at home.
+Mail for a domain of your own: Postfix, Dovecot 2.4, Rspamd and ClamAV through
+[simple-nixos-mailserver](https://gitlab.com/simple-nixos-mailserver/nixos-mailserver).
+Users log in with Authentik app passwords. The public ports arrive on the site's
+own address, or through a `mail-relay` satellite where the home line cannot
+carry mail, so the site needs no open port 25 at home.
 
 The design, risks, compliance mapping and test plan are in [SPEC.md](SPEC.md).
 
 ## Status
 
-Build-out phase **B2**: the mail stack runs at home on the placeholder domain
-`mail.invalid.example`, with logins through Authentik (`authBackend: ldap`).
-Not reachable from the internet. Phases B3 (edge) to B6 (pilot users) follow
-SPEC section 16.
+In development; a pilot runs on a registered domain through a `mail-relay`
+satellite. Built and tested: the mail stack, logins through Authentik, the
+public path, DNS records with DNSSEC, DANE and MTA-STS, alert rules, and the
+module's own test suite. What outside testers say is in
+[docs/trust-scores.md](docs/trust-scores.md).
+
+Not ready for regulated mail yet: the open findings are in
+[docs/security-review.md](docs/security-review.md) (no encryption at rest, no
+off-site backup, one-factor mail login, the mail VM can read the whole
+directory). Operating procedures are in [docs/runbooks.md](docs/runbooks.md);
+none has been drilled. [docs/user-notice.md](docs/user-notice.md) is the notice
+to hand to mail users.
 
 ## Mail users
 

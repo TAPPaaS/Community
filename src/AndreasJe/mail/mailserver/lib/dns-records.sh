@@ -20,6 +20,8 @@
 # CAA sits on mail.<domain>, so it binds the mail certificate and nothing else of a
 # domain that also carries a site. With acmeChallengeAlias the certificate challenge
 # is delegated by CNAME, and the VM needs no credential for this zone.
+# The _mta-sts record is added once the policy file can be read at
+# https://mta-sts.<domain>/ as the server holds it.
 # In a DNSSEC-signed zone the TLSA record of the server's key is added (DANE). The
 # key survives renewals; after a rebuild without its state, publish again.
 # Not here: reverse DNS (set at the address's provider) and MTA-STS (phase B5).
@@ -77,6 +79,17 @@ tlsa_value() {
     else warn "  the zone is signed, but the certificate's key could not be read on ${MAIL_HOST}: no TLSA record" >&2; fi
 }
 
+# The MTA-STS record, once the policy is served under the domain's name with a
+# certificate that verifies, and is the one the server holds.
+mta_sts_value() {
+    local id seen
+    id="$(ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "tappaas@${MAIL_HOST}" "mail-mta-sts-id" 2>/dev/null | tr -d '[:space:]')"
+    [[ "${id}" =~ ^[0-9a-f]{20}$ ]] || return 0
+    seen="$(curl -fsS --max-time 15 "https://mta-sts.${DOMAIN}/.well-known/mta-sts.txt" 2>/dev/null | sha256sum | cut -c1-20)"
+    if [[ "${seen}" == "${id}" ]]; then echo "v=STSv1; id=${id}"
+    else warn "  the MTA-STS policy is not served at https://mta-sts.${DOMAIN}/.well-known/mta-sts.txt as the server holds it: no _mta-sts record" >&2; fi
+}
+
 dkim_value() {
     ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "tappaas@${MAIL_HOST}" "sudo cat /var/dkim/${DOMAIN}.mail.txt" \
         | grep -o '"[^"]*"' | tr -d '"\n'
@@ -84,7 +97,7 @@ dkim_value() {
 
 # name (relative to the domain, @ for the domain itself) <TAB> type <TAB> value
 records() {
-    local ip dkim tlsa; ip="$(public_ip)"; dkim="$(dkim_value)"; tlsa="$(tlsa_value)"
+    local ip dkim tlsa sts; ip="$(public_ip)"; dkim="$(dkim_value)"; tlsa="$(tlsa_value)"; sts="$(mta_sts_value)"
     [[ "${dkim}" == v=DKIM1* ]] || die "could not read the DKIM key from ${MAIL_HOST}"
     printf '%s\t%s\t%s\n' \
         mail              A   "${ip}" \
@@ -103,6 +116,9 @@ records() {
     fi
     if [[ -n "${tlsa}" ]]; then
         printf '%s\t%s\t%s\n' _25._tcp.mail TLSA "${tlsa}"
+    fi
+    if [[ -n "${sts}" ]]; then
+        printf '%s\t%s\t%s\n' _mta-sts TXT "${sts}"
     fi
 }
 
