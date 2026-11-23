@@ -14,7 +14,6 @@ LOGS="${1:-$(mktemp -d)}"; shift || true
 mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
 BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
-export TAPPAAS_READY_WAIT=10
 PASS=0
 FAIL=0
 res() { if [[ "$2" == 0 ]]; then printf '  PASS: %s\n' "$1"; PASS=$((PASS + 1)); else printf '  FAIL: %s%s\n' "$1" "${3:+ ($3)}"; FAIL=$((FAIL + 1)); fi; }

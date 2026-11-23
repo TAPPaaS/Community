@@ -18,7 +18,6 @@ CFG=/home/tappaas/config
 M="${ROOT}/manager/webhost-manager/webhost-manager"
 BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
 S=an-a
-export TAPPAAS_READY_WAIT=10
 PASS=0
 FAIL=0
 

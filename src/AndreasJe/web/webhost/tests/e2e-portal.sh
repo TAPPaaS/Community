@@ -20,7 +20,6 @@ mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
 M="${ROOT}/manager/webhost-manager/webhost-manager"
 BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
-export TAPPAAS_READY_WAIT=10
 PASS=0
 FAIL=0
 
@@ -121,6 +120,7 @@ st="$(status "${id}")"; [[ "${st}" == done* ]]; res "its owner can" $? "${st}"
 echo "teardown"
 module-manager delete pt-ok --remove --yes --force >"${LOGS}/teardown.log" 2>&1
 rm -rf "${CFG}/declarations/pt-ok" "${CFG}/declarations/pt-php" "${CFG}/declarations/pt-shell"
+rm -f "${CFG}"/webhost-deleted/pt-*.json
 webhost_sh <<'EOF'
 rm -rf /srv/webhost/portal/uploads/pt-* /srv/webhost/portal/requests/*
 EOF

@@ -3,12 +3,12 @@
 | | |
 |---|---|
 | **Status** | **Proposed** — every decision is built and tested on a TAPPaaS cluster. |
-| **Version** | 0.8 |
+| **Version** | 0.9 |
 | **Date** | 2026-11-04 |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships. |
 | **Depends on** | ADR-007b (Apps), ADR-007f (Manager → Controller → Service), ADR-020 (declared-field change model), ADR-023 (proxy access rules), ADR-035 (module managers), ADR-038 (declarations; under review), ADR-039 (alert rules). |
-| **Changelog** | v0.8 (2026-11-04) — D27 crawlers are seen, verified and governed per site (proposed, not built yet). v0.7 (2026-11-04) — D24 extended with the portal's second design: dashboard home, mobile-first layouts, one time format. v0.6 (2026-11-03) — D25 states how the line reaches pages and that toggling only reloads the site's web server; D26 a site's first schema comes from its release. v0.5 (2026-11-02) — D25 visitor analytics, bundled and off until a site asks. v0.4 (2026-10-31) — D24 a portal people can read on their own; D20 extended with the pull log. v0.3 (2026-10-31) — D21 data folders, D22 PHP-FPM reload, D23 deploy target; D19 and D7 checked against the code. v0.2 (2026-10-31) — D17 site portal, D18 release inspection; webhost-manager registered by the platform. v0.1 (2026-10-31) — first published version. |
+| **Changelog** | v0.9 (2026-11-23) — fallback table brought up to date with core: #910, #912 and #913 fixed, #896 closed, #911 filed, #897 and #899 restated. v0.8 (2026-11-04) — D27 crawlers are seen, verified and governed per site (proposed, not built yet). v0.7 (2026-11-04) — D24 extended with the portal's second design: dashboard home, mobile-first layouts, one time format. v0.6 (2026-11-03) — D25 states how the line reaches pages and that toggling only reloads the site's web server; D26 a site's first schema comes from its release. v0.5 (2026-11-02) — D25 visitor analytics, bundled and off until a site asks. v0.4 (2026-10-31) — D24 a portal people can read on their own; D20 extended with the pull log. v0.3 (2026-10-31) — D21 data folders, D22 PHP-FPM reload, D23 deploy target; D19 and D7 checked against the code. v0.2 (2026-10-31) — D17 site portal, D18 release inspection; webhost-manager registered by the platform. v0.1 (2026-10-31) — first published version. |
 
 This is a living document: a decision is changed in place, its status updated and the change noted in the changelog. How each decision is built is in [DESIGN.md](DESIGN.md).
 
@@ -200,18 +200,23 @@ Each row is retired when its issue lands.
 
 | Gap | Issue | In use until then |
 |---|---|---|
-| Container volumes | #894 | site data on the root disk |
-| VMID ranges | #895 / #294 | own range 6300–6499, `--vmid` |
-| Container templates | #896 | stock template + package snapshots (D6) |
-| Linked clones | #898 | full creates |
-| HA for containers | #900 | recreate from config and backup |
-| Template discriminator | #899 | webhost validates `options` |
-| Per-module egress below the zone | not filed yet | nftables in the guest (D8) |
-| `logging:logs` for containers | — | own journal shipper (D11) |
-| Guests without SSH in `wait_for_guest_settled` | not filed yet | each update waits about 8 minutes (300 s before, 180 s after); canary runs set `TAPPAAS_READY_WAIT=10` |
-| Path routes | #897 (rejected) | a hostname per site |
-| Declaration validator (`module-manager declaration validate`) | ADR-038 P1 | `lib/declaration.jq`, ADR-038 D1's subset |
-| Provisioning of module alert rules | ADR-039 P3 | the rule files ship with the module and apply once the platform provisions them |
+| Container volumes | #894 (open) | site data on the root disk |
+| VMID ranges | #895 / #294 (open) | own range 6300–6499, `--vmid` |
+| Linked clones | #898 (open) | full creates |
+| HA for containers | #900 (open) | recreate from config and backup |
+| Module-owned config fields that validate | #899 (open; ADR-038 on hold for the manager and controller redesign) | webhost validates `options`; `lib/declaration.jq`, ADR-038 D1's subset |
+| Per-module egress below the zone | #911 (open) | nftables in the guest (D8) |
+| Extra hostnames, redirects and wildcard routes | #897 (open, design agreed; path routes rejected) | a hostname per site |
+| Journal shipping for containers | core ships Debian guests through Alloy since #903 | sites keep their own journal shipper (D11): not moved yet |
+
+Retired:
+
+| Gap | Outcome |
+|---|---|
+| Container templates (#896) | closed as rejected: the stock Debian template with signed repositories is enough (D6) |
+| Guests without SSH in `wait_for_guest_settled` (#910) | fixed in core: a container is asked through `pct exec`; the `TAPPAAS_READY_WAIT=10` override is gone |
+| Alert rules not applied (#912) | fixed in core: the module's rules are provisioned at each update (ADR-039) |
+| Container backups not listed (#913) | fixed in core. Restore points are still read from Proxmox storage content, which also covers archived sites |
 
 ## Consequences
 

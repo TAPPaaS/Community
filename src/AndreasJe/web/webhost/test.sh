@@ -46,6 +46,7 @@ rc=0; pct_remote "${NODE}" exec "${VMID}" -- bash -c "curl -s -o /dev/null -w '%
 check "portal refuses anyone but the firewall" "${rc}"
 rc=0; pct_remote "${NODE}" exec "${VMID}" -- /usr/local/bin/osv-scanner --version >/dev/null 2>&1 || rc=$?
 check "dependency scanner installed" "${rc}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"  # a scheduled run has no session environment
 rc=0; systemctl --user is-active --quiet webhost-portal-sync.timer || rc=$?
 check "portal sync timer active on the mothership" "${rc}"
 rc=0; systemctl --user show webhost-portal-sync.service -p Environment | grep -q "PATH=${TAPPAAS_BIN:-/home/tappaas/bin}:" || rc=1

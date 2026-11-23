@@ -17,7 +17,6 @@ CFG=/home/tappaas/config
 M="${ROOT}/manager/webhost-manager/webhost-manager"
 BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
 S=rs-a
-export TAPPAAS_READY_WAIT=10
 PASS=0
 FAIL=0
 
@@ -67,8 +66,8 @@ BACKUPS="$("${M}" site backups "${S}" --json)"
 NODE="$(resolve_lxc_node "${VMIDS[0]}")"
 "${M}" site delete "${S}" --remove >"${LOGS}/teardown.log" 2>&1
 rm -f "${CFG}/webhost-deleted/${S}.json"
-# backup-manager purge counts VM backups only; the test's container backups go through
-# Proxmox. Only the ones taken during this run: the VMID may have had an earlier owner.
+# Only the backups taken during this run: the VMID may have had an earlier owner, and
+# backup-manager purge would remove that owner's restore points too.
 for id in $(jq -r --argjson t "${T0}" '.[] | select(.time >= $t) | .volid' <<<"${BACKUPS}"); do
     ssh -n -o BatchMode=yes "root@${NODE}" "pvesh delete /nodes/${NODE%%.*}/storage/${id%%:*}/content/${id}" >>"${LOGS}/teardown.log" 2>&1
 done

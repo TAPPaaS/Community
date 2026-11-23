@@ -136,6 +136,7 @@ WantedBy=timers.target
 UNIT
 [[ "$(loginctl show-user "$(whoami)" -p Linger --value 2>/dev/null)" == yes ]] || loginctl enable-linger "$(whoami)" 2>/dev/null \
     || warn "could not enable lingering for $(whoami): the portal timer stops at logout — run 'sudo loginctl enable-linger $(whoami)'"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"  # a scheduled run has no session environment
 systemctl --user daemon-reload
 systemctl --user enable --now webhost-portal-sync.timer >/dev/null 2>&1 || warn "could not enable webhost-portal-sync.timer"
 
@@ -227,8 +228,7 @@ canary_run() {
     pins_candidate "${rt}" "$(canary_template "${rt}")" >"${pins}"
     info "webhost: snapshot ${ts} on ${site} (pins: $(awk '{printf "%s %s  ", $1, $2}' "${pins}"))"
     module-manager resume "${site}" >"${log}" 2>&1 || true
-    # Sites have no SSH: core's readiness wait would run to its timeout (TAPPAAS_READY_WAIT, 300 s).
-    { WEBHOST_SNAPSHOT="${ts}" WEBHOST_PINS="${pins}" TAPPAAS_READY_WAIT=10 update-module.sh "${site}" \
+    { WEBHOST_SNAPSHOT="${ts}" WEBHOST_PINS="${pins}" update-module.sh "${site}" \
         && WEBHOST_PINS="${pins}" test-module.sh "${site}"; } >>"${log}" 2>&1 || rc=$?
     if [[ "${rc}" -eq 0 ]]; then
         cvmid="$(jq -r '.vmid' "${WEBHOST_CONFIG_DIR}/${site}.json")"

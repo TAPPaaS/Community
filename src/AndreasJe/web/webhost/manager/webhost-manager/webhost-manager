@@ -34,8 +34,6 @@ WEBHOST_ROOT="$(cd "${HERE}/../.." && pwd)"
 INSTANCE="${WEBHOST_INSTANCE:-webhost}"
 HM_DECL="${WEBHOST_DECL_DIR}/${INSTANCE}/webhost-manager.json"
 HM_SCHEMA="${HERE}/schema.json"
-# Sites have no SSH; core's pre-update readiness wait would run its full 300 s.
-export TAPPAAS_READY_WAIT="${TAPPAAS_READY_WAIT:-10}"
 
 usage() {
     cat <<'EOF'

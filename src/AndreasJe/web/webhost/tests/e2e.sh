@@ -20,7 +20,6 @@ LOGS="${2:-$(mktemp -d)}"
 mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
 # Sites have no SSH; core's pre-update readiness wait would otherwise take 300 s.
-export TAPPAAS_READY_WAIT=10
 BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
 PASS=0
 FAIL=0
