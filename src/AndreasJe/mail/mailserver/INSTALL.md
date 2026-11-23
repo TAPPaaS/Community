@@ -12,9 +12,9 @@ lib/preflight.sh <mail-domain> <public-ipv4> [--via root@<satellite-address>]
 It changes nothing and ends with one of three answers: ready, fixable (it says
 how), or pick another domain or address. What it looks for:
 
-- **A domain you registered yourself.** A free name under a shared suffix
-  (dynamic DNS, a hosting subdomain) shares its reputation with every other
-  customer of that suffix; when the suffix is blocklisted, so is your name.
+- **A domain you registered yourself.** A name under a suffix shared with
+  other customers shares their reputation; when the suffix is blocklisted, so
+  is your name.
   The mail domain may be the site's own domain; clients on the site's own
   network then cannot use `mail.<domain>` until the foundation forwards the
   mail ports there (TAPPaaS issue #964).
@@ -65,7 +65,7 @@ they are opened is the site's choice:
    |---|---|
    | `mailDomain` | The domain, e.g. `example.org`; the server is `mail.example.org` |
    | `acmeDnsProvider` | The [lego](https://go-acme.github.io/lego/dns/) name of the DNS host that takes the certificate challenge |
-   | `dnsHost` | `cloudflare` or `dynu`, for publishing the records. With another host, publish what `lib/dns-records.sh print` shows by hand |
+   | `dnsHost` | `cloudflare`, for publishing the records. With any other DNS host, set by hand what `lib/dns-records.sh print` shows |
    | `acmeChallengeAlias` | Optional, see below |
 
 2. Put the credentials on the mothership, mode 0600:

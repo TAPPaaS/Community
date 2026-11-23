@@ -116,7 +116,7 @@ in
   ];
 
   networking.hostName = lib.mkDefault (cfg.vmname or "mailserver");
-  services.openssh.settings = { PasswordAuthentication = false; PermitRootLogin = "no"; };
+  services.openssh.settings = { PasswordAuthentication = false; PermitRootLogin = "no"; AllowTcpForwarding = "no"; };
 
   # Mail is IPv4 only: no AAAA is published, and delivery over the home IPv6 would fail SPF.
   services.postfix.settings.main = {

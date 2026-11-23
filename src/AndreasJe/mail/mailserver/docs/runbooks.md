@@ -10,7 +10,7 @@ For the site operator. Each runbook stands alone.
 - A mailbox address is `<user>@<mailDomain>`, where `<user>` is the Authentik username.
 - "Drilled: no" means nobody has run the steps end to end. Write down what you find.
 - Steps done in a provider's or DNS host's own panel say so: no tool of the module can do them.
-- There is no encryption at rest and no off-site backup yet (`security-review.md`, findings 2 and 3): a stolen disk or backup gives up every mailbox and key.
+- There is no encryption at rest (`security-review.md`, finding 2): a stolen disk or backup gives up every mailbox and key. An off-site copy of the backups exists only if the site's TAPPaaS backup service has an off-site peer; the module does not set one up.
 
 ## 1. Security incident and personal-data breach
 - **Drilled:** no
@@ -172,7 +172,7 @@ A restore brings the deleted mailbox back. Delete it again afterwards. `backup-m
 ## 4. Restore the mail VM from backup
 - **Drilled:** no. The platform's restore is in `/home/tappaas/TAPPaaS/src/foundation/backup/RESTORE.md`; it has not been run for this module.
 - **When to use this:** the VM is lost, corrupted or compromised, or an update broke it and the pre-update snapshot cannot help.
-- **What this does not cover:** the satellite (runbook 5); losing a node, the mothership or the PBS (`RESTORE.md`). There is no off-site copy.
+- **What this does not cover:** the satellite (runbook 5); losing a node, the mothership or the PBS (`RESTORE.md`). Whether an off-site copy exists depends on the site's backup setup.
 
 **Before you start**
 

@@ -1,9 +1,9 @@
 # Performance, and what it costs
 
 The module's defaults are the secure choice. Every setting here that makes it faster
-or lighter takes something away, and this page says what. Numbers are from the pilot
-(mail VM with 2 cores and 4 GB, identity VM with 2 cores and 1.8 GB), 22 November 2026;
-`tests/load.py` repeats them.
+or lighter takes something away, and this page says what. The numbers were measured on
+22 November 2026 on a barebones setup ("Test setup" at the end), so they are a floor:
+`tests/load.py` repeats them on yours.
 
 ## The baseline
 
@@ -12,10 +12,21 @@ or lighter takes something away, and this page says what. Numbers are from the p
 | Mail intake | 30 messages per second (10 parallel senders, 10 KB each), every one scanned by Rspamd and ClamAV |
 | One login | 1.3 s |
 | Logins under load | 1.4 per second in total, 5.5 s each, with 8 clients logging in continuously |
-| Memory | 1.7 GB of 4 GB in use; ClamAV holds 1 GB of that |
+| Memory | ClamAV holds about 1 GB; the rest of the mail stack stays under 1 GB |
 
 Intake has headroom. Logins are the narrow place, because every login is checked with
 Authentik and nothing is remembered.
+
+## What each resource affects
+
+| Resource | What it decides | When it is short |
+|---|---|---|
+| Memory of the mail VM | Whether ClamAV fits: it keeps its signatures in memory, about 1 GB. Postfix, Dovecot, Rspamd, Redis and the outpost together need under 1 GB | ClamAV is killed or the VM swaps. 4 GB with scanning, 2 GB without |
+| Cores of the mail VM | Mail intake: spam and virus scanning, and TLS. 30 messages per second used less than one core | The queue grows while mail arrives |
+| Disk of the mail VM | Mailboxes: users × quota, plus 30 %, plus 10 GB for the system | Test F11 fails above 80 % |
+| Cores and memory of the identity VM | The login rate. Every login is checked with Authentik, so logins per second are Authentik's, not the mail server's | A login takes seconds under load while the mail VM idles |
+| The satellite | Nothing measurable: it forwards packets and holds no mail. The smallest server class is enough | |
+| The site's upload speed | How fast large mail leaves and how fast clients fetch it | |
 
 ## Settings that trade security for speed or memory
 
@@ -56,7 +67,7 @@ If you turn it on:
 
 ### Virus scanning (`virusScanning`)
 
-ClamAV keeps its signatures in memory: 1 GB on the pilot, which is why the VM is sized at
+ClamAV keeps its signatures in memory, about 1 GB, which is why the module's default is
 4 GB. Without it 2 GB is enough (`--memory 2048`). What stays: attachment types that have
 no business in mail (`.exe`, `.js`, `.scr` and the like) are refused outright, and Rspamd's
 own checks run. What goes: detection of known malware inside allowed file types, such as
@@ -85,9 +96,9 @@ and the address does not end up on blocklists. Raise it for a user who really se
 
 | What | Effect |
 |---|---|
-| More memory and cores for the identity VM | The login rate is Authentik's, not the mail server's: at 1.4 logins per second the identity VM is at full load with under 300 MB free while the mail VM idles. This is the first thing to raise. How far it scales was not measured |
+| More memory and cores for the identity VM | The login rate is Authentik's, not the mail server's: under continuous logins the identity VM runs at full load while the mail VM idles. This is the first thing to raise. How far it scales was not measured |
 | Mail clients that keep their connection | A client using IMAP IDLE logs in once and stays; it never feels the login time |
-| More cores for the mail VM | Intake at 30 messages per second used less than one of two cores |
+| More cores for the mail VM | Intake at 30 messages per second used less than one core |
 | `mailQuota` | Disk only: users × quota, plus 30 %, plus 10 GB for the system |
 
 ## What is fixed, and why
@@ -113,3 +124,38 @@ tests/load.py imap --host <vm> --user <user> --password-file <f> -c 8 --seconds 
   and arrives a few minutes later. None is lost; `postqueue -f` on the VM hurries it.
 - Every message carries `Subject: loadtest <run-id>`; remove them with
   `doveadm expunge -u <user> mailbox INBOX header Subject loadtest`.
+
+## Test setup: a barebones site
+
+Everything in this module was built and measured on a deliberately small setup. If it
+holds there, a normal site has room to spare.
+
+**The TAPPaaS site**
+
+| Part | Size |
+|---|---|
+| Nodes | Two small desktop-class machines with 16 GB of memory each, of different CPU generations (six cores and four cores) |
+| Mail VM | 2 cores, 4 GB, with ClamAV on |
+| Identity VM (Authentik) | 2 cores, under 2 GB |
+| Other modules | Suspended during the tests, to make room |
+| Connection | A consumer line whose provider blocks outbound port 25 |
+
+**The satellite**
+
+| Part | Size |
+|---|---|
+| Server | An entry-level rented VPS: 2 virtual cores, 4 GB of memory, Debian 13 |
+| Role | `mail-relay`: forwards the four mail ports through a WireGuard tunnel and carries outbound port 25 |
+| Address | One IPv4 address that had no sending history, and was on a policy blocklist when rented |
+
+**What that means for the figures**
+
+- Mail intake and the outside ratings (`trust-scores.md`) do not depend on the size of the
+  site: the satellite and the mail VM both had headroom.
+- The login rate is the one figure the small setup caps, through the identity VM. Expect
+  more with more cores and memory there.
+- The VM uses a portable CPU model (`x86-64-v3`), so HA can restart it on a node with a
+  different CPU.
+- Deliverability is a property of the domain and the address, not of the hardware: a new
+  address starts with no reputation whatever the server's size.
+

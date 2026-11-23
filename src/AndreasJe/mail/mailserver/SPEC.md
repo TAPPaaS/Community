@@ -6,6 +6,8 @@ Checked against TAPPaaS main at `62ebaa99` (2026-11-17) and upstream sources rea
 
 ## 1. Summary
 
+This module replaces the July draft, a proof of concept that ran at home with LDAP login and webmail but could not deliver to the internet: the home provider blocks outbound port 25.
+
 The module:
 
 - runs Postfix, Dovecot 2.4, Rspamd and ClamAV;
@@ -135,9 +137,9 @@ Rules that must hold:
 | Dovecot | 2.4 |
 | Outpost image | `ghcr.io/goauthentik/ldap`, same version as the site's Authentik (main targets 2026.8.5), pinned by digest |
 
-Options and settings that changed with nixos-mailserver 26.05 and Dovecot 2.4:
+Options and settings that changed against the July draft, with nixos-mailserver 26.05 and Dovecot 2.4:
 
-| Earlier | Now |
+| July draft | Now |
 |---|---|
 | `certificateScheme`, `certificateFile`, `keyFile` | `mailserver.x509.useACMEHost` |
 | `dkimSigning` (OpenDKIM) | `mailserver.dkim.enable` (Rspamd signs) |
@@ -148,7 +150,7 @@ Options and settings that changed with nixos-mailserver 26.05 and Dovecot 2.4:
 | Self-signed or ACME chosen by `builtins.pathExists` | Always the ACME host. NixOS issues a placeholder certificate until the first real one arrives |
 | Daily tar of `/etc/secrets` to `/var/backup` | Removed. The VM backup covers it, and extra plaintext copies help nobody |
 
-Proof P1 (2026-11-20, `proofs/p1/flake.nix`): evaluates cleanly against nixos-mailserver `b3e735a8` with Dovecot 2.4.5, Postfix 3.11.7 and Rspamd 4.0.1. The LDAP search options are named `ldap.base` and `ldap.scope`.
+Checked on 2026-11-20: the configuration evaluates cleanly against nixos-mailserver `b3e735a8` with Dovecot 2.4.5, Postfix 3.11.7 and Rspamd 4.0.1. The LDAP search options are named `ldap.base` and `ldap.scope`.
 
 Checks in `test.sh`: the nixos-mailserver branch equals the channel; the outpost version equals the running Authentik version.
 
@@ -262,8 +264,6 @@ Defaults are the strict choice; each loosening is a field, and `docs/performance
 | `README.md`, `INSTALL.md`, `DESIGN.md`, `UPGRADE.md` | As main's module convention. `DESIGN.md` is this document once accepted |
 | `docs/` | Runbooks, user notice, evidence pack |
 
-Removed: `services/smtp/`, `services/smtp-relay/`, `services/mailbox/` (returns in N1 if needed), `satellite-smtp-relay-additions/`, `_shared-infra-reference/`, and the Proxmox notification and Authentik SMTP wiring in `update.sh`.
-
 ### 8.4 Secrets on the VM
 
 | File | Content | Written by |
@@ -339,7 +339,7 @@ Alerts go to the site owner through main's notifier, which mails from a Proxmox 
 ### 10.3 Known limitations
 
 - **Home down, or the satellite tunnel down.** Mail cannot be read. Senders retry for days. There is no backup MX.
-- **Site domain as mail domain.** Works from outside. Inside the site, internal DNS answers every name under the site domain with Caddy's address and nothing for its TXT and MX records. Two consequences: `mail.<site domain>` does not reach the mail server from the site's own networks until the foundation forwards the mail ports there (TAPPaaS issue #964), and the VM runs its own validating resolver, which sees the domain's public records (tests F19, F20). Do not edit the Unbound zone; two site-wide DNS outages came from attempts (`docs/internal-dns-split-horizon-issue.md`).
+- **Site domain as mail domain.** Works from outside. Inside the site, internal DNS answers every name under the site domain with Caddy's address and nothing for its TXT and MX records. Two consequences: `mail.<site domain>` does not reach the mail server from the site's own networks until the foundation forwards the mail ports there (TAPPaaS issue #964), and the VM runs its own validating resolver, which sees the domain's public records (tests F19, F20). Do not edit the Unbound zone by hand: two site-wide DNS outages came from attempts.
 - **Console.** The module gets the standard page. A tailored section needs a manager verb in foundation, so it is a later proposal.
 
 ## 11. Security: risk register
@@ -348,12 +348,12 @@ Written as the case against the design. "Phase" is where the control lands.
 
 | # | Hole | Control | Residual | Phase |
 |---|------|---------|----------|-------|
-| R1 | The VPS or its provider obtains a certificate for `mail.<domain>` and intercepts IMAP and submission | CAA limited to DNS-01 and the ACME account; certificate transparency watch (F17). The pilot domain's free DNS host offers no CAA, so there the watch alone covers R1 | Low | B4 |
+| R1 | The VPS or its provider obtains a certificate for `mail.<domain>` and intercepts IMAP and submission | CAA limited to DNS-01 and the ACME account; certificate transparency watch (F17). | Low | B4 |
 | R2 | The satellite strips STARTTLS on port 25 and reads inbound mail | MTA-STS enforce, TLS-RPT; DANE where the zone is signed | Senders that honour neither | B5, B6 |
 | R3 | The satellite forges an internal source address to pass an address-based trust rule | OPNsense firewall rules on the forwarded path; no trust rule keyed on address | Low | B3 |
 | R4 | The satellite reaches other ports or routes into the dmz | natRules for four ports only; OPNsense rules and zone policy; forward chain drop on the VM | Low | B3 |
 | R5 | A compromised satellite sends mail that passes SPF | DKIM-signed mail only from home; DMARC `reject`; satellite hardening and rebuild | SPF-aligned forgery stays possible | B6 |
-| R6 | The DNS credential on a dmz VM lets an attacker rewrite the site's DNS | Token limited to the mail domain's zone; site credential never on the VM. The pilot's DNS host (Dynu) has account-wide keys only, so there the key reaches every domain on that account: keep nothing else on it | Mail domain DNS only; for the pilot, the Dynu account | B1 |
+| R6 | The DNS credential on a dmz VM lets an attacker rewrite the site's DNS | Token limited to the mail domain's zone; site credential never on the VM. | Mail domain DNS only | B1 |
 | R7 | The account password ends up in every mail client | Bind flow accepts app passwords only | None | B2 |
 | R8 | A stolen app password gives full mailbox access with one factor | Expiry, per-device passwords, revocation, login alerts, natRules limited to port 25 for stricter sites | Single factor remains | B2 |
 | R9 | Password guessing on 587 and 993 | Dovecot login penalty, Postfix limits, alert rules. No ban tool on the VM: OPNsense bans apply to the mail path | App passwords are long and random, so guessing is not the realistic threat | B3, B5 |
@@ -363,7 +363,7 @@ Written as the case against the design. "Phase" is where the control lands.
 | R13 | The mail VM attacks Authentik over the path it needs | It uses the same published endpoint the internet already reaches; no mgmt pinhole | As for any internet client | B2 |
 | R14 | Theft or seizure of the home server | Encryption at rest. Main has none yet (ADR-051 is proposed) | **Open.** Gate for the real domain, D7 | N2 |
 | R15 | Backups hold every mailbox for seven years by default | Explicit retention; PBS client-side encryption; key escrow on the mothership | Per D9 | B1 |
-| R16 | No off-site backup: one fire loses all mail | Off-site copy per main's backup design | **Open** until the site has one, D8 | B5 |
+| R16 | No off-site backup: one fire loses all mail | An off-site copy through the site's TAPPaaS backup service (a remote peer or a satellite with the backup role); the module does not automate it | **Open** until the site has one, D8 | B5 |
 | R17 | A compromised account sends spam and burns the address reputation | Per-user rate limit, sender-login match, refusal alert | One burst | B1, B5 |
 | R18 | Outbound falls back to IPv6 or a wrong address | IPv4 only; Satellite: outbound 25 policy-routed and source-NATed to the satellite; fast-tier check of the visible address | Low | B3 |
 | R19 | Outpost and Authentik versions drift apart after an identity upgrade | Version check in `test.sh`, alert | Login outage until re-pin | B2 |
@@ -632,9 +632,9 @@ All of B0 to B6 run without Nextcloud.
 | **B1** Module at home | Rewrite to section 8. VM in dmz, `authBackend: local`, one test account, placeholder domain. Backups, logs, alert path | G1 |
 | **B2** Identity | `lib/authentik-ldap.sh`, outpost, `mail-users`, `revoke-sessions.sh`, token lifetime policy | G2 |
 | **B3** Satellite | Install the satellite module with its mail forwarding (needs the foundation extension). Declare natRules. Certificate already done (DNS-01, B2). No MX yet; tests by address | F5 to F8, D14, R1, R2 |
-| **B4** Publish | Reverse DNS, A, MX, SPF, DKIM, DMARC `none`, CAA, SRV. First mail in and out | G3 before, E1 to E6 and E9 after |
-| **B5** Hardening and operations | MTA-STS in testing mode, TLS-RPT, DANE if possible. Alert rules. Drills R3 to R8. Runbooks, deletion procedure, evidence C1 to C7 | G4 |
-| **B6** Pilot | Two to five informed users for two to four weeks at low volume. DMARC to `quarantine`, then `reject`. MTA-STS to enforce. SPF to `-all` | Clean DMARC and TLS reports; E7, E8 |
+| **B4** Publish | Reverse DNS, A, MX, SPF `-all`, DKIM, DMARC `quarantine`, CAA, SRV, TLS-RPT. First mail in and out | G3 before, E1 to E6 and E9 after |
+| **B5** Hardening and operations | MTA-STS `enforce`, DANE in a signed zone, alert rules and their mail path, runbooks, tools for deletion and rotation. Still to do: drills R3 to R8, evidence C1 to C7 | G4 |
+| **B6** Pilot | Two to five informed users for two to four weeks at low volume. DMARC to `reject` once the reports are clean | Clean DMARC and TLS reports; E7, E8 |
 | **N1** Nextcloud | Webmail, filter editor, vacation replies; ManageSieve opens; sign-in method chosen | Nextcloud tests |
 | **N2** Real domain | Move from the pilot domain | G5 |
 | Later | Console section, `mailserver:smtp`, second public address, promotion to foundation. Direct-scenario test with TAPPaaS hosted on netcup | Maintainer |
@@ -660,7 +660,7 @@ B2 comes before the exposure on purpose: nothing with a static test password is 
 |---|---|---|---|
 | D1 | Move the LDAP provisioning verbs into `authentik-controller` later | Foundation maintainer | After B6 |
 | D2 | **Decided (2026-11-21).** Option B: the tunnel does not end in the mail VM. Two scenarios, Direct and Satellite (section 4.2). Satellite mail forwarding is built by the foundation maintainer | Foundation maintainer | Done; extension needed by B3 |
-| D3 | A registered domain on a DNS host that takes every record (DMARC, CAA, SRV, TLS-RPT). **In use from 2026-11-22:** the site's own domain at Cloudflare, with the certificate challenge delegated to a name in a throwaway zone (`acmeChallengeAlias`). Free names do not work for mail: `opik.net` is on the Spamhaus domain blocklist with every name under it, Dynu's free plan holds four records, and Gmail refused every mail sent under the free name and accepted the first one sent under the registered one | Module author | B0 |
+| D3 | **Decided.** A registered domain on a DNS host that takes every record (DMARC, CAA, SRV, TLS-RPT) and signs the zone. In use from 2026-11-22: the site's own domain at Cloudflare, with the certificate challenge delegated to a name in a zone kept for it (`acmeChallengeAlias`) | Module author | B0 |
 | D4 | VPS: **decided.** A mail-only VPS, separate from any web satellite (proposed by the foundation maintainer), on netcup, now hosting the satellite module (EU, port 25 opened by the customer, reverse DNS in the control panel). Plan and address still to pick | Module author | B0 |
 | D6 | Client ports: natRules include 465, 587, 993 (default) or port 25 only | Module author | B3 |
 | D7 | Encryption at rest: wait for ADR-051, or an in-guest encrypted volume. Gate for N2 | Module author with the maintainer | N2 |
@@ -673,7 +673,7 @@ The stack is settled: `collaboration`. A foundation-stack module must come from 
 ## 19. Not verified
 
 1. ~~That Caddy's access list for identity admits a dmz client (proof P2).~~ Verified 2026-11-20 from a dmz VM: `identity.<site domain>` resolves to the dmz gateway, the certificate verifies, and the API answers (200 public, 403 without a token). The outpost websocket with a real token is still part of P3.
-2. ~~That a password stage with only the app-password backend refuses account passwords (proof P3).~~ Verified 2026-11-20 (`proofs/p3/`): with Authentik 2026.8.5 and a direct-bind outpost, the app password binds and searches; the account password and a wrong password get `Invalid credentials (49)`. The outpost does not answer the whoami extended operation, which mail servers do not use. Run from the mothership with a nixpkgs outpost build (2026.5.6); the dmz path with the pinned image is checked in B2.
+2. ~~That a password stage with only the app-password backend refuses account passwords (proof P3).~~ Verified 2026-11-20: with Authentik 2026.8.5 and a direct-bind outpost, the app password binds and searches; the account password and a wrong password get `Invalid credentials (49)`. The outpost does not answer the whoami extended operation, which mail servers do not use. Run from the mothership with a nixpkgs outpost build (2026.5.6); the dmz path with the pinned image is checked in B2.
 3. ~~Authentik's default lifetime for user-created app passwords.~~ Checked 2026-11-20: the system setting `default_token_duration` is `minutes=30` and is also the maximum; a token with a later expiry is refused. App passwords that last 180 days need that setting raised, which applies to every token on the site. Decision D10.
 4. ~~The exact `ldap.attributes` and filter values that let users log in by mail address.~~ Verified in B2 (2026-11-21): `attributes = { uuid = "uid"; username = "mail"; mail = "mail"; }`, filters `(&(mail=…)(memberOf=cn=mail-users,ou=groups,<base>))`. A new member is seen within the outpost's search refresh, about five minutes.
 5. That NixOS issues its placeholder certificate when the DNS credential is still absent, so the first activation succeeds.

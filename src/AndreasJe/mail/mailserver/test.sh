@@ -114,9 +114,10 @@ else
 fi
 
 # F18: the hardening this module promises is what runs.
-hard="$(on_vm 'echo "fwd=$(cat /proc/sys/net/ipv4/ip_forward)"; echo "secrets=$(sudo find /etc/secrets -type f ! -perm 600 | wc -l)"; echo "testpw=$(sudo ls /etc/secrets | grep -c "^mail-test")"; echo "authrate=$(sudo postconf -h smtpd_client_auth_rate_limit)"; echo "ratelimit=$(sudo rspamadm configdump ratelimit 2>/dev/null | grep -c "rate = ")"; echo "ctr=$(sudo podman inspect authentik-ldap --format "{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.EffectiveCaps}} {{.ImageName}}" 2>/dev/null)"')"
+hard="$(on_vm 'echo "fwd=$(cat /proc/sys/net/ipv4/ip_forward)"; echo "sshfwd=$(sudo sshd -T 2>/dev/null | grep -ci "^allowtcpforwarding no")"; echo "secrets=$(sudo find /etc/secrets -type f ! -perm 600 | wc -l)"; echo "testpw=$(sudo ls /etc/secrets | grep -c "^mail-test")"; echo "authrate=$(sudo postconf -h smtpd_client_auth_rate_limit)"; echo "ratelimit=$(sudo rspamadm configdump ratelimit 2>/dev/null | grep -c "rate = ")"; echo "ctr=$(sudo podman inspect authentik-ldap --format "{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.EffectiveCaps}} {{.ImageName}}" 2>/dev/null)"')"
 val() { sed -n "s/^$1=//p" <<<"${hard}"; }
 [[ "$(val fwd)" == 0 ]] && pass "F18 the VM does not forward packets" || fail "F18 IP forwarding is on"
+[[ "$(val sshfwd)" == 1 ]] && pass "F18 SSH on the VM forwards no connections" || fail "F18 SSH TCP forwarding is on"
 [[ "$(val secrets)" == 0 ]] && pass "F18 every secret file is readable by root only" || fail "F18 $(val secrets) file(s) in /etc/secrets are readable by others"
 if [[ "${AUTH_BACKEND}" != local ]]; then
     [[ "$(val testpw)" == 0 ]] && pass "F18 no bring-up test passwords left on the VM" || fail "F18 test account passwords are still in /etc/secrets"

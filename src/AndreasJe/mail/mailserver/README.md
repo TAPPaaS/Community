@@ -4,9 +4,23 @@ Mail for a domain of your own: Postfix, Dovecot 2.4, Rspamd and ClamAV through
 [simple-nixos-mailserver](https://gitlab.com/simple-nixos-mailserver/nixos-mailserver).
 Users log in with Authentik app passwords. The public ports arrive on the site's
 own address, or through a `mail-relay` satellite where the home line cannot
-carry mail, so the site needs no open port 25 at home.
+carry mail, so the site needs no open port 25 at home. It replaces the July
+draft, a proof of concept that ran at home but could not deliver to the
+internet.
 
-The design, risks, compliance mapping and test plan are in [SPEC.md](SPEC.md).
+## Documentation
+
+| File | What |
+|---|---|
+| [DESIGN.md](DESIGN.md) | Architecture and security: parts, paths, DNS, exposure, controls, limits |
+| [COMPLIANCE.md](COMPLIANCE.md) | Settings and considerations for ISO/IEC 27001, 27017, NIS2 and GDPR |
+| [INSTALL.md](INSTALL.md) | Install, domain, certificate, DNS records, satellite, site notices |
+| [SPEC.md](SPEC.md) | The full specification: risks, tests, build-out phases |
+| [docs/runbooks.md](docs/runbooks.md) | Incident, user leaving, mailbox deletion, restore, satellite, rotation, blocklist, certificate |
+| [docs/user-notice.md](docs/user-notice.md) | The notice to hand to mail users |
+| [docs/security-review.md](docs/security-review.md) | Findings, risk register and control mapping |
+| [docs/performance.md](docs/performance.md) | Load figures and what each loosening costs |
+| [docs/trust-scores.md](docs/trust-scores.md) | What outside testers say |
 
 ## Status
 
@@ -17,12 +31,28 @@ module's own test suite. What outside testers say is in
 [docs/trust-scores.md](docs/trust-scores.md).
 
 Not ready for regulated mail yet: the open findings are in
-[docs/security-review.md](docs/security-review.md) (no encryption at rest, no
-off-site backup, one-factor mail login, the mail VM can read the whole
-directory). Operating procedures are in [docs/runbooks.md](docs/runbooks.md);
+[docs/security-review.md](docs/security-review.md) (no encryption at rest,
+one-factor mail login, the mail VM can read the whole directory, and an
+off-site backup only where the site's backup service has one). Operating procedures are in [docs/runbooks.md](docs/runbooks.md);
 some have been drilled once, restore and incident have not.
 [docs/user-notice.md](docs/user-notice.md) is the notice
 to hand to mail users.
+
+## Roadmap
+
+| Item | Issue |
+|---|---|
+| Mail name reachable from inside a wildcard site | #964 |
+| Encryption at rest | #965 |
+| Certificates without a DNS credential on the VM | #966 |
+| Intrusion detection and bans for the satellite tunnel | #967 |
+| A directory endpoint that does not expose the whole directory | #968 |
+| Retention rule for pre-update snapshots | #969 |
+| Off-site backup | Site setup: TAPPaaS's backup service, not this module |
+| Webmail, filters and vacation replies with Nextcloud (N1) | |
+| Setup without a satellite verified end to end | |
+| Device certificates for mail programs, issued from a self-service page behind Authentik | Planned, as an option |
+| Certificate transparency watch, optional outbound relay | To be designed |
 
 ## Mail users
 

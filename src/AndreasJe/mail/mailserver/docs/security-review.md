@@ -9,6 +9,9 @@ Method: an audit of the running VM (listeners, accounts, secrets, firewall, the 
 container, Postfix, Dovecot and Rspamd settings, keys, backups), a read of the module's
 code, the module's 62 automated checks, and outside testers (`trust-scores.md`).
 
+The findings' status was last brought up to date on 23 November 2026 (module 0.4.0); the
+current control mapping is in `COMPLIANCE.md`.
+
 This is a technical review by the module's authors. It is not an audit and not legal
 advice: certification and NIS2 duties apply to the organisation that runs the mail
 service, and its policies, risk acceptance, contracts and training are its own work
@@ -19,13 +22,15 @@ service, and its policies, risk acceptance, contracts and training are its own w
 The server is hardened and its defaults are now the strict ones; every setting that
 loosens them is an explicit field with its cost written down (`performance.md`). As a
 technical base it supports an ISO 27001 or NIS2 programme. It is not ready to carry
-regulated mail yet, for five reasons that lie outside the mail software:
+regulated mail yet, for four reasons that lie outside the mail software:
 
 1. Mail is not encrypted at rest (finding 2).
 2. The mail VM can read the site's whole user directory (finding 1).
 3. There is no copy of the backups off the site (finding 3).
 4. Mail clients log in with one factor (finding 13).
-5. The runbooks, the user notice and the drills are not written or run (finding 18).
+
+The fifth reason at review time is reduced: the runbooks and the user notice are written
+and part of them drilled; the restore and incident drills remain (finding 18).
 
 ## Findings
 
@@ -33,8 +38,8 @@ regulated mail yet, for five reasons that lie outside the mail software:
 |---|---|---|---|
 | 1 | High | **The mail VM can read the whole Authentik directory.** Through the outpost its lookup account sees all 12 accounts and 27 groups of the site, with addresses, group membership and the superuser flag, not only the mail group as the specification said. The outpost's own token reaches the same. Passwords are not exposed | Open. Inherent in running the outpost on the mail VM. Proposal 4 to the foundation |
 | 2 | High | **No encryption at rest.** Mailboxes, the DKIM key and the TLS key are on an unencrypted disk; a stolen or seized server gives them up | Open. Waits on foundation (ADR-051). Proposal 1 |
-| 3 | High | **No off-site backup at this site.** A fire loses all mail | Open. Operator: the satellite's backup role or another off-site copy |
-| 4 | Medium | **A DNS credential on an internet-facing VM.** The key that renews the certificate can change every record of the DNS account. On the pilot (Dynu) it covers the whole account | **Reduced.** With `acmeChallengeAlias` the challenge name is delegated to a zone kept for it, and the VM's credential can change that zone only; in use on the pilot. A foundation service (proposal 2) would remove the credential from the VM |
+| 3 | High | **No off-site backup at this site.** A fire loses all mail | Open at the pilot site. Not automated by the module: the operator sets it up in TAPPaaS's backup service, as a remote peer that pulls the site's backups (`backup-manager peer add remote <name>`) or a satellite with the `backup` role |
+| 4 | Medium | **A DNS credential on an internet-facing VM.** The key that renews the certificate can change every record of the DNS account. | **Reduced.** With `acmeChallengeAlias` the challenge name is delegated to a zone kept for it, and the VM's credential can change that zone only; in use on the pilot. A foundation service (proposal 2) would remove the credential from the VM |
 | 5 | Medium | The default login backend was the bring-up mode with generated test accounts, and their plaintext passwords stayed on the VM after the switch to Authentik | **Fixed.** Default is `ldap`; the test passwords are removed; publishing refuses `local` |
 | 6 | Medium | No limits on connections, logins or sending: nothing slowed password guessing, a flood, or a stolen account sending spam | **Fixed.** Per-client limits in Postfix; 200 messages per hour per user in Rspamd |
 | 7 | Medium | The outpost container ran under the management account's uid, with default capabilities and a writable root | **Fixed.** Its own uid, no capabilities, read-only root, no new privileges |
@@ -47,7 +52,7 @@ regulated mail yet, for five reasons that lie outside the mail software:
 | 14 | Medium | **Logins depend on Authentik's capacity.** 1.4 logins per second on the pilot; an Authentik outage stops all logins and defers incoming mail | Open by design. More memory for the identity VM; the optional login cache trades revocation speed for it |
 | 15 | Low | Idle data: DKIM keys of earlier domains stay on the VM, and several pre-update snapshots of the VM, each with every mailbox, sit on the node | Open. Snapshot age is a storage-limitation question; proposal 5 asks what the rule is |
 | 16 | Medium | **Alerts did not reach anyone.** The site's alert mail leaves from a node, and this site's provider blocks it: 110 notices were found queued on one node | **Closed on the pilot** on 23 November: `site-relay.sh` makes the nodes relay through the mail server, and a test notice was accepted by the outside mailbox's provider. Alerts about the mail server itself still cannot arrive while it is down |
-| 17 | Medium | **The pilot's DNS host cannot publish DMARC, CAA, TLS-RPT or sign the zone**, so R1 and R2 stay open there and internet.nl scores 47 % | **Closed** on 22 November: the pilot moved to a registered domain at Cloudflare; DMARC, CAA, TLS-RPT and SRV are public, the zone is signed and carries the DANE record |
+| 17 | Medium | **The mail domain's DNS records.** DMARC, CAA, TLS-RPT, SRV, DNSSEC and DANE must all be published for R1 and R2 | **Closed.** The pilot runs on a registered domain with all of them published |
 | 18 | Medium | The documents and drills of an operated service are missing: incident and breach runbook, restore drill, mailbox deletion procedure, user notice, rule on administrator access to mailboxes | **Reduced.** `runbooks.md` and `user-notice.md` are written, with tools for mailbox deletion, credential rotation and the audit log. Drilled once on the pilot: mailbox deletion, rotation of the DKIM key, certificate key, outpost token and lookup password. Not drilled: restore, incident, satellite replacement. The rule on administrator access is the owner's to set |
 | 19 | Low | Administrators can read every mailbox | Inherent without end-to-end encryption. A written rule is Owner |
 | 20 | Low | Lookups tell third parties who mails us: Spamhaus and other blocklists see sender addresses and domains, Let's Encrypt and the registry see the server | Accepted; listed under suppliers |
@@ -137,7 +142,7 @@ State as built. "Owner" is the organisation running the service.
 | 8.20 to 8.22 Network security | Met | dmz zone, four forwarded ports verified from outside, VM firewall, no forwarding |
 | 8.23 Web filtering | Not applicable | |
 | 8.24 Cryptography | Partly | TLS policy, DKIM 2048, WireGuard. Not at rest (finding 2); key rotation not documented |
-| 8.25 to 8.31 Development, testing | Met | 62 automated checks, static evaluation, pilot domain separate from production |
+| 8.25 to 8.31 Development, testing | Met | The module's automated checks, static evaluation, pilot domain separate from production |
 
 ### ISO/IEC 27017
 
@@ -161,7 +166,7 @@ State as built. "Owner" is the organisation running the service.
 | (c) Business continuity, backup, crisis | Partly | Daily backup, HA restart. No off-site copy, no restore drill, single site |
 | (d) Supply chain | Partly | Suppliers listed, components pinned, the satellite replaceable. Contracts are Owner |
 | (e) Secure acquisition, development, vulnerability handling | Met | Nightly patching with tests and rollback; pinned upstream; findings tracked upstream |
-| (f) Assessing effectiveness | Met | 62 automated checks on every update, outside testers, this review. Repeat on a schedule: Owner |
+| (f) Assessing effectiveness | Met | The module's automated checks on every update, outside testers, this review. Repeat on a schedule: Owner |
 | (g) Cyber hygiene and training | **Gap** | User notice missing; training is Owner |
 | (h) Cryptography and encryption | Partly | In transit: strong. At rest: none (finding 2) |
 | (i) HR security, access control, asset management | Met; process is Owner | Authentik lifecycle, immediate offboarding, instance inventory |
@@ -209,7 +214,7 @@ State as built. "Owner" is the organisation running the service.
 
 | What | Where |
 |---|---|
-| Automated checks, 62, run before and after every update | `test.sh`; logs under `~/logs/tests/` on the mothership |
+| Automated checks, run before and after every update | `test.sh`; logs under `~/logs/tests/` on the mothership |
 | Outside ratings | `trust-scores.md` |
 | Domain and address fitness | `lib/preflight.sh` |
 | Costs of every loosening option | `performance.md` |

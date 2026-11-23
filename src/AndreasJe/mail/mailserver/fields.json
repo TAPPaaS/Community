@@ -72,10 +72,9 @@
       "example": "ghcr.io/goauthentik/ldap:2026.8.5"
     },
     "dnsHost": {
-      "description": "Where the mail domain's DNS is hosted, for lib/dns-records.sh publish. Its credential stays on the mothership (~/secrets/mailserver-dns.env). Unset, the same as acmeDnsProvider.",
+      "description": "Where the mail domain's DNS is hosted, for lib/dns-records.sh publish. Its credential stays on the mothership (~/secrets/mailserver-dns.env). With a DNS host publish does not know, set by hand what lib/dns-records.sh print shows.",
       "type": "string",
       "values": {
-        "dynu": "Dynu API",
         "cloudflare": "Cloudflare API, a token for the zone"
       },
       "default": null,
