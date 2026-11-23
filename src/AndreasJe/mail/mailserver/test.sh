@@ -160,8 +160,9 @@ if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
     elif [[ "${seen}" == "${PUBLIC_IP}" ]]; then pass "F7 outbound mail leaves as ${PUBLIC_IP}"
     else fail "F7 outbound mail leaves as ${seen}, not ${PUBLIC_IP} (SPF and reverse DNS will fail)"; fi
 
-    _f9=${FAIL}
+    _f9=${FAIL}; _tlsa=""
     while IFS= read -r line; do
+        [[ "${line}" == *" TLSA"* ]] && _tlsa=1
         case "${line}" in
             *"✓"*) : ;;
             *"✗ _dmarc"*|*"✗ _smtp._tls"*|*"✗ _imaps"*|*"✗ _submission"*|*"✗ mail CAA"*) info "    ! F9 not published: $(sed -E 's/.*✗ ([^:]+):.*/\1/' <<<"${line}")" ;;
@@ -169,6 +170,14 @@ if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
         esac
     done < <("$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh" check "${VMNAME}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
     [[ ${FAIL} -eq ${_f9} ]] && pass "F9 address, MX, SPF, DKIM and reverse DNS are public and match"
+
+    # F20: in a signed zone the server publishes its key (DANE), and its own resolver
+    # validates DNSSEC, which verifying other servers' DANE records depends on.
+    if [[ -n "${_tlsa}" ]]; then
+        on_vm "sudo postfix-tlspol -config /etc/postfix-tlspol/config.yaml -query ${DOMAIN} 2>/dev/null | grep -q '\"dane\":{\"policy\":\"dane'" \
+            && pass "F20 the server validates DNSSEC and finds the DANE record of ${DOMAIN}" \
+            || fail "F20 the server does not find the DANE record of ${DOMAIN}: its resolver does not validate DNSSEC, so it verifies no other server's DANE record either"
+    fi
 fi
 
 # ── Test accounts ────────────────────────────────────────────────────────────

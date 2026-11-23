@@ -20,6 +20,8 @@
 # CAA sits on mail.<domain>, so it binds the mail certificate and nothing else of a
 # domain that also carries a site. With acmeChallengeAlias the certificate challenge
 # is delegated by CNAME, and the VM needs no credential for this zone.
+# In a DNSSEC-signed zone the TLSA record of the server's key is added (DANE). The
+# key survives renewals; after a rebuild without its state, publish again.
 # Not here: reverse DNS (set at the address's provider) and MTA-STS (phase B5).
 
 set -euo pipefail
@@ -57,6 +59,24 @@ public_ip() {
     echo "${ip}"
 }
 
+# dig from PATH, else from nixpkgs; empty when neither is to be had.
+DIG="$(command -v dig || true)"
+if [[ -z "${DIG}" ]]; then
+    _digdir="$(mktemp -d)"; trap 'rm -rf "${_digdir}"' EXIT
+    nix --extra-experimental-features 'nix-command flakes' build --out-link "${_digdir}/dig" nixpkgs#dig.dnsutils >/dev/null 2>&1 \
+        && DIG="$(ls -d "${_digdir}"/dig*/bin/dig 2>/dev/null | head -1)"
+fi
+
+# TLSA "3 1 1" of the server's key, when a validating resolver vouches for the zone.
+tlsa_value() {
+    [[ -n "${DIG}" ]] || return 0
+    "${DIG}" +noall +comments +dnssec MX "${DOMAIN}" @8.8.8.8 2>/dev/null | grep -qE 'flags:[^;]* ad[ ;]' || return 0
+    local h
+    h="$(ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "tappaas@${MAIL_HOST}" "sudo mail-tlsa" 2>/dev/null | tr -d '[:space:]')"
+    if [[ "${h}" =~ ^[0-9a-f]{64}$ ]]; then echo "3 1 1 ${h}"
+    else warn "  the zone is signed, but the certificate's key could not be read on ${MAIL_HOST}: no TLSA record" >&2; fi
+}
+
 dkim_value() {
     ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "tappaas@${MAIL_HOST}" "sudo cat /var/dkim/${DOMAIN}.mail.txt" \
         | grep -o '"[^"]*"' | tr -d '"\n'
@@ -64,7 +84,7 @@ dkim_value() {
 
 # name (relative to the domain, @ for the domain itself) <TAB> type <TAB> value
 records() {
-    local ip dkim; ip="$(public_ip)"; dkim="$(dkim_value)"
+    local ip dkim tlsa; ip="$(public_ip)"; dkim="$(dkim_value)"; tlsa="$(tlsa_value)"
     [[ "${dkim}" == v=DKIM1* ]] || die "could not read the DKIM key from ${MAIL_HOST}"
     printf '%s\t%s\t%s\n' \
         mail              A   "${ip}" \
@@ -80,6 +100,9 @@ records() {
         mail              CAA "0 issue \"letsencrypt.org; validationmethods=dns-01\""
     if [[ -n "${CHALLENGE_ALIAS}" ]]; then
         printf '%s\t%s\t%s\n' _acme-challenge.mail CNAME "${CHALLENGE_ALIAS}"
+    fi
+    if [[ -n "${tlsa}" ]]; then
+        printf '%s\t%s\t%s\n' _25._tcp.mail TLSA "${tlsa}"
     fi
 }
 
@@ -195,6 +218,7 @@ publish_cloudflare() {
             TXT) body="$(jq -n --arg v "${value}" '{content: ("\"" + $v + "\"")}')" ;;
             SRV) body="$(jq -n --arg v "${value}" '($v | split(" ")) as $p | {data: {priority: ($p[0]|tonumber), weight: ($p[1]|tonumber), port: ($p[2]|tonumber), target: $p[3]}}')" ;;
             CAA) body="$(jq -n --arg v "${value}" '($v | capture("^(?<f>[0-9]+) (?<t>[a-z]+) \"(?<val>.*)\"$")) as $c | {data: {flags: ($c.f | tonumber), tag: $c.t, value: $c.val}}')" ;;
+            TLSA) body="$(jq -n --arg v "${value}" '($v | split(" ")) as $p | {data: {usage: ($p[0]|tonumber), selector: ($p[1]|tonumber), matching_type: ($p[2]|tonumber), certificate: $p[3]}}')" ;;
         esac
         body="$(jq -c --arg n "${fq}" --arg t "${type}" '. + {name: $n, type: $t, ttl: 300}' <<<"${body}")"
         # Ours is the record of that name and type; for the domain's own TXT, the SPF one.
@@ -234,16 +258,13 @@ publish_gate() {
 }
 
 check() {
-    local dig name type value fq got rc=0
-    dig="$(command -v dig || true)"
-    if [[ -z "${dig}" ]]; then
-        local out; out="$(mktemp -d)"; trap 'rm -rf "${out}"' RETURN
-        nix --extra-experimental-features 'nix-command flakes' build --out-link "${out}/dig" nixpkgs#dig.dnsutils >/dev/null 2>&1 || die "dig is not available"
-        dig="$(ls -d "${out}"/dig*/bin/dig | head -1)"
-    fi
+    local dig="${DIG}" name type value fq got rc=0
+    [[ -n "${dig}" ]] || die "dig is not available"
     while IFS=$'\t' read -r name type value; do
         fq="${name}.${DOMAIN}"; [[ "${name}" == "@" ]] && fq="${DOMAIN}"
         got="$("${dig}" +short "${type}" "${fq}" @1.1.1.1 | sed -e 's/" "//g' -e 's/"//g' -e 's/\.$//')"
+        # dig prints the TLSA digest in capitals and in two parts
+        if [[ "${type}" == TLSA ]]; then got="$(tr 'A-F' 'a-f' <<<"${got}" | tr -d ' ')"; value="${value// /}"; fi
         if grep -qxF -- "${value//\"/}" <<<"${got}"; then info "  ${GN}✓${CL} ${name} ${type}"
         else error "  ✗ ${name} ${type}: public DNS has '$(head -1 <<<"${got}" | cut -c1-60)'"; rc=1; fi
     done < <(records)

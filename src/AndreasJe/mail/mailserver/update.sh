@@ -57,7 +57,7 @@ if [[ "${AUTH_BACKEND}" == ldap ]]; then
     done
     if [[ "${changed}" == yes ]] || [[ "$(on_vm 'systemctl is-active podman-authentik-ldap' 2>/dev/null)" != active ]]; then
         info "  restarting the LDAP outpost, Dovecot and Postfix"
-        on_vm "sudo systemctl restart podman-authentik-ldap.service && sudo systemctl restart dovecot.service postfix-setup.service postfix.service" \
+        on_vm "sudo systemctl restart 'kresd@1.service' podman-authentik-ldap.service && sudo systemctl restart dovecot.service postfix-setup.service postfix.service" \
             || die "could not restart the mail services on ${MAIL_HOST}"
     fi
     for _i in $(seq 1 36); do
@@ -89,6 +89,19 @@ if [[ -n "${MAIL_DOMAIN}" ]]; then
             on_vm "sudo systemctl start 'acme-order-renew-mail.${MAIL_DOMAIN}.service' 2>/dev/null || sudo systemctl start 'acme-mail.${MAIL_DOMAIN}.service'" \
                 || warn "  the certificate order failed — publish the DNS records (lib/dns-records.sh publish) and update again; journalctl -u 'acme-*mail.${MAIL_DOMAIN}*' on ${MAIL_HOST}"
         fi
+    fi
+fi
+
+# DANE: a certificate issued anew (a rebuild without state, a change of its settings)
+# has a new key. A published record must follow it, or servers that verify DANE
+# hold their mail back.
+if [[ -n "${MAIL_DOMAIN}" ]]; then
+    _dns="$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh"
+    _seen="$("${_dns}" check "${VMNAME}" 2>&1 || true)"
+    if grep -qE "✗ _25\._tcp\.mail TLSA: public DNS has '[0-9]" <<<"${_seen}"; then
+        warn "  the DANE record in DNS no longer matches the server's key: publishing the records again"
+        "${_dns}" publish "${VMNAME}" \
+            || warn "  could not publish: set the TLSA record that '${_dns} print' shows by hand"
     fi
 fi
 

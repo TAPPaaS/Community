@@ -83,6 +83,14 @@ they are opened is the site's choice:
    module-manager update mailserver       # orders the certificate if the first run could not
    ```
 
+   In a DNSSEC-signed zone `publish` also writes the DANE record (TLSA) of the
+   server's key, so other mail servers can verify they reach yours. The key is
+   kept across certificate renewals. A record that no longer matches the key
+   makes servers that verify DANE (Microsoft 365 among them) hold their mail
+   back, so after a rebuild of the VM `module-manager update` publishes the
+   new one; with a DNS host `publish` does not know, set it by hand from
+   `lib/dns-records.sh print`. Test F9 fails when the two differ.
+
    `publish` refuses a blocklisted domain or address, and lists records that
    contradict its own (another MX, a second SPF or DMARC); `--replace` removes
    those. The checks for certificate and DNS records fail until the last step.

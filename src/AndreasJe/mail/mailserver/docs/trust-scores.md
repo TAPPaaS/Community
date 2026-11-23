@@ -15,7 +15,7 @@ the two differ, both are given; the server was the same.
 | MXToolbox deliverability | SPF, DKIM, DMARC of a mail we send, blocklists | **All pass**, on no blocklist |
 | testssl.sh, port 993 | TLS of the IMAP service | **A+** (96 / 100) |
 | testssl.sh, port 587 | TLS of submission | Same protocols and ciphers as 993; the tool caps every STARTTLS service at "T" |
-| internet.nl mail test | Modern standards: IPv6, DNSSEC, DMARC/DKIM/SPF, STARTTLS/DANE, RPKI | **72 %** on the registered domain (47 % on the free name) |
+| internet.nl mail test | Modern standards: IPv6, DNSSEC, DMARC/DKIM/SPF, STARTTLS/DANE, RPKI | **90 %** on the registered domain with the zone signed (72 % before signing, 47 % on the free name) |
 | Gmail → us | A real mail in | Delivered to the inbox, encrypted; sender's SPF, DKIM, DMARC pass |
 | Microsoft 365 → us | A real mail in | Delivered to the inbox, encrypted; sender's SPF, DKIM, DMARC pass |
 | Us → Microsoft 365 | A real mail out | Accepted once the address was off the Spamhaus PBL (refused with 550 5.7.1 before). A reply in an existing thread reached the **inbox**; the first new mails from the registered domain went to **junk** |
@@ -25,8 +25,8 @@ the two differ, both are given; the server was the same.
 | Load: IMAP logins | 8 clients logging in continuously | **1.4 logins per second**; a login takes 1.3 s alone, 5.5 s under that load |
 
 The server itself scores at the top. Every point lost is in what surrounds it. The same
-server went from 47 % to 72 % at internet.nl, and from refused to accepted at Gmail, by
-changing nothing but the domain and its DNS host.
+server went from 47 % to 90 % at internet.nl, and from refused to accepted at Gmail, by
+changing the domain, its DNS host and signing the zone.
 
 ## What each tester found
 
@@ -55,18 +55,21 @@ MXToolbox: SPF, DKIM and DMARC shown as passing.
 - No known vulnerability found (Heartbleed, ROBOT, POODLE, BEAST, LOGJAM and the rest).
 - Not offered: OCSP stapling. No CAA record on the free name; the registered domain has one.
 
-### internet.nl: 72 % on the registered domain, 47 % on the free name
+### internet.nl: 90 % on the registered domain, 47 % on the free name
+
+On the registered domain the score was 72 % with an unsigned zone, 88 % once the zone
+was signed, and 90 % with the DANE record.
 
 | Category | Registered domain | Free name | Why |
 |---|---|---|---|
 | STARTTLS quality | All 16 checks pass | 14 of 14 pass | TLS version, ciphers, key exchange, certificate, and CAA on the registered domain. Tested on port 25 from the internet |
+| DNSSEC | Passes | Fails | A switch at the DNS host plus a DS record at the registrar. The free DNS host does not sign |
+| DANE | Passes: record and validity | Fails | Needs the signed zone. The module publishes the TLSA record itself. The tester notes there is no second record for a key rollover |
 | DMARC | Passes: record and policy | Fails | The free DNS plan refuses the record (four records at most) |
 | DKIM | Passes | Fails its existence check | The free DNS host answers "no such name" for `_domainkey` |
 | SPF | Passes: record and policy | Passes | |
 | RPKI | Passes | Partly fails | Route announcements of the address's and the DNS host's networks; not ours to set |
-| DNSSEC | Fails | Fails | The zone is not signed. On the registered domain it is a switch at the DNS host plus a DS record at the registrar |
-| DANE | Fails | Fails | Needs the signed zone, then a TLSA record |
-| IPv6 for the mail server | Fails | Fails | By design: mail runs over IPv4 only |
+| IPv6 for the mail server | Fails | Fails | By design: mail runs over IPv4 only. The one gap left |
 
 ### Abuse probe from outside
 
@@ -105,14 +108,14 @@ keeps its connection (IMAP IDLE) logs in rarely.
 
 | Gap | Whose | Fixed by |
 |---|---|---|
-| DNSSEC and DANE | Site owner, then module | Sign the zone at the DNS host and registrar; the TLSA record is build-out phase B5 |
+| MTA-STS policy | Module | Build-out phase B5. Gmail verifies MTA-STS, not DANE |
 | Login speed under load (1.4 logins/s) | Design: every login asks Authentik | A short Dovecot login cache (minutes), or more memory and cores for the identity VM |
 | IPv6 | Design | Not planned: the satellite carries mail over IPv4 |
 | OCSP stapling | Module | Could be added; low value since Let's Encrypt is ending OCSP |
 
 Solved by the registered domain: DMARC, TLS-RPT, SRV and CAA records, the `_domainkey`
-check, the shared suffix's reputation, and Gmail's refusal. With the zone signed and a
-TLSA record, IPv6 is the only internet.nl gap left.
+check, the shared suffix's reputation, and Gmail's refusal. Solved by signing the zone:
+DNSSEC and DANE. IPv6 is the only internet.nl gap left.
 
 ## Not measured yet
 

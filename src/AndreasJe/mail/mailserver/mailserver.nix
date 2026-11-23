@@ -63,7 +63,8 @@ let
     sha256 = "0xp7ip4vafi6wx38ghwa191v4d84h2l9pczw2jzxysh5qdcv4akb";
   };
 
-  # The resolver DHCP named: resolv.conf itself points at the local kresd.
+  # For kresd: the resolver DHCP named (resolv.conf itself points at kresd), and the
+  # name the outpost reaches Authentik by.
   siteResolver = pkgs.writeShellScript "mail-site-resolver" ''
     for _ in $(${pkgs.coreutils}/bin/seq 45); do
       addr="$(${config.networking.resolvconf.package}/bin/resolvconf -l 2>/dev/null \
@@ -71,8 +72,16 @@ let
       [ -n "$addr" ] && break
       ${pkgs.coreutils}/bin/sleep 1
     done
-    if [ -n "$addr" ]; then echo "$addr" > /run/knot-resolver/site-resolver
+    if [ -n "$addr" ]; then
+      { echo "$addr"; ${pkgs.gnused}/bin/sed -n 's|^AUTHENTIK_HOST=https\?://\([^/:]*\).*|\1|p' ${ldapEnv} 2>/dev/null; } > /run/knot-resolver/site-resolver
     else ${pkgs.coreutils}/bin/rm -f /run/knot-resolver/site-resolver; fi
+  '';
+
+  # The TLSA "3 1 1" value of the certificate's key, for lib/dns-records.sh.
+  mailTlsa = pkgs.writeShellScriptBin "mail-tlsa" ''
+    ${pkgs.openssl}/bin/openssl x509 -in /var/lib/acme/${fqdn}/cert.pem -noout -pubkey \
+      | ${pkgs.openssl}/bin/openssl pkey -pubin -outform DER \
+      | ${pkgs.coreutils}/bin/sha256sum | ${pkgs.coreutils}/bin/cut -d' ' -f1
   '';
 
   tlsDir = "/var/lib/mail-tls";
@@ -183,21 +192,17 @@ in
     }) testAccounts));
   };
 
-  # The site's resolver answers as before (it knows *.internal and recurses for the
-  # blocklists). The mail domain's own records are asked in public DNS: a site whose
-  # wildcard covers the domain hides SPF, DKIM, DMARC and the certificate challenge.
+  # kresd resolves public names itself and validates DNSSEC, which outbound DANE needs.
+  # Two kinds of names go to the site's resolver unvalidated: *.internal, and the name
+  # Authentik is reached by, which the site answers with its proxy's inside address.
   services.kresd.extraConfig = ''
     net.ipv6 = false
     local f = io.open('/run/knot-resolver/site-resolver')
     if f then
-      local site = f:read('*l'); f:close()
-      local host = policy.suffix(policy.PASS, policy.todnames({'${fqdn}.'}))
-      local domain = policy.suffix(policy.PASS, policy.todnames({'${mailDomain}.'}))
-      policy.add(function (req, query)
-        if query.stype == kres.type.A or query.stype == kres.type.AAAA then return host(req, query) end
-        return domain(req, query)
-      end)
-      policy.add(policy.all(policy.STUB(site)))
+      local site, idp = f:read('*l'), f:read('*l'); f:close()
+      local names = { 'internal.' }
+      if idp and idp ~= "" then table.insert(names, idp .. '.') end
+      policy.add(policy.suffix(policy.STUB(site), policy.todnames(names)))
     end
   '';
   systemd.services."kresd@".serviceConfig.ExecStartPre = "+${siteResolver}";
@@ -223,8 +228,11 @@ in
     certs.${fqdn} = {
       dnsProvider = cfg.acmeDnsProvider or "desec";
       environmentFile = "/etc/secrets/acme-dns-credentials.env";
+      # The key outlives renewals, so the published TLSA record stays true.
+      extraLegoRenewFlags = [ "--reuse-key" ];
     };
   };
+  environment.systemPackages = lib.mkIf (!isPlaceholder) [ mailTlsa ];
 
   # update.sh installs the DNS credential after the switch; without it the order is
   # skipped instead of failing the activation, and update.sh starts it.

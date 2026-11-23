@@ -303,6 +303,7 @@ Published for `mailDomain` by `lib/dns-records.sh`:
 | DMARC | `p=none` with reports to `postmaster@`, tightened in B6 |
 | CAA | On `mail`, not on the domain: `issue "letsencrypt.org; validationmethods=dns-01"`, and the ACME account URI. It binds the mail certificate and nothing else of a domain that also carries a site |
 | Challenge alias | With `acmeChallengeAlias`: `_acme-challenge.mail` CNAME to that name |
+| TLSA (DANE) | In a DNSSEC-signed zone: `_25._tcp.mail` `3 1 1` with the digest of the certificate's key. The key is kept across renewals (`--reuse-key`), so the record changes only when the certificate is issued anew (a change of its settings, a VM rebuilt without its state); `update.sh` then publishes the new one |
 | SRV | `_imaps._tcp`, `_submissions._tcp`, `_submission._tcp` pointing at `mail` |
 | MTA-STS | `_mta-sts` TXT and the policy file, mode `testing` first |
 | TLS-RPT | `_smtp._tls` with a report address |
@@ -354,7 +355,7 @@ Alerts go to the site owner through main's notifier, which mails from a Proxmox 
 ### 10.3 Known limitations
 
 - **Home down, or the satellite tunnel down.** Mail cannot be read. Senders retry for days. There is no backup MX.
-- **Site domain as mail domain.** Works from outside. Inside the site, internal DNS answers every name under the site domain with Caddy's address and nothing for its TXT and MX records. Two consequences: `mail.<site domain>` does not reach the mail server from the site's own networks until the foundation forwards the mail ports there (TAPPaaS issue #964), and the VM's resolver asks public DNS for the mail domain's own records (test F19). Do not edit the Unbound zone; two site-wide DNS outages came from attempts (`docs/internal-dns-split-horizon-issue.md`).
+- **Site domain as mail domain.** Works from outside. Inside the site, internal DNS answers every name under the site domain with Caddy's address and nothing for its TXT and MX records. Two consequences: `mail.<site domain>` does not reach the mail server from the site's own networks until the foundation forwards the mail ports there (TAPPaaS issue #964), and the VM runs its own validating resolver, which sees the domain's public records (tests F19, F20). Do not edit the Unbound zone; two site-wide DNS outages came from attempts (`docs/internal-dns-split-horizon-issue.md`).
 - **Console.** The module gets the standard page. A tailored section needs a manager verb in foundation, so it is a later proposal.
 
 ## 11. Security: risk register
@@ -561,7 +562,8 @@ Port 25 leaves the home blocked, so the mothership cannot probe inbound SMTP fro
 | F16 | Alert path | A test alert reaches the outside mailbox (first run, then monthly) | |
 | F17 | Certificate transparency | Every certificate for `mail.<mailDomain>` in the CT logs (crt.sh) was issued to the site's ACME account | |
 | F18 | Hardening | No packet forwarding; secrets readable by root only; no bring-up passwords left; the outpost container unprivileged, read-only and pinned by digest; the per-client and per-user limits on | |
-| F19 | Resolver | The VM resolves the site's internal names and sees the mail domain's own SPF record. Its local resolver forwards to the zone resolver and asks public DNS only for the mail domain's own records | |
+| F19 | Resolver | The VM resolves the site's internal names and sees the mail domain's own SPF record. Its resolver resolves public names itself and validates DNSSEC; only `*.internal` and Authentik's name go to the zone resolver | |
+| F20 | DANE | In a signed zone: the TLSA record matches the server's key (with F9), and the server finds it through its own resolver, which proves the DNSSEC validation that verifying other servers' DANE records depends on | |
 
 **Deep**
 
