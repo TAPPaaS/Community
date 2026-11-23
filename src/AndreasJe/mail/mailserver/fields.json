@@ -42,6 +42,12 @@
       "default": "desec",
       "example": "cloudflare"
     },
+    "dkimSelector": {
+      "description": "Selector of the DKIM key the server signs with. Changing it rotates the key: the update makes a key under the new selector and publishes its record, and mail already on its way still verifies against the old record, which stays in DNS until you remove it.",
+      "type": "string",
+      "default": "mail",
+      "example": "mail2027"
+    },
     "mtaStsMode": {
       "description": "MTA-STS policy for mail sent to this domain. enforce by default: senders that honour it (Gmail, Microsoft 365) deliver only over TLS with a valid certificate for mail.<mailDomain>. The policy file is published as https://mta-sts.<mailDomain>/.well-known/mta-sts.txt through the site's proxy.",
       "type": "string",

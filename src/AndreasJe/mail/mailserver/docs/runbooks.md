@@ -9,12 +9,13 @@ For the site operator. Each runbook stands alone.
 - `mailserver` is the default instance name. For `mailserver-<env>`, use that name in every command and the group `mail-users-<env>`.
 - A mailbox address is `<user>@<mailDomain>`, where `<user>` is the Authentik username.
 - "Drilled: no" means nobody has run the steps end to end. Write down what you find.
-- Where a step has no command, it says "(no tool for this yet)" and describes the manual action.
+- Steps done in a provider's or DNS host's own panel say so: no tool of the module can do them.
 - There is no encryption at rest and no off-site backup yet (`security-review.md`, findings 2 and 3): a stolen disk or backup gives up every mailbox and key.
 
 ## 1. Security incident and personal-data breach
 - **Drilled:** no
 - **When to use this:** an alert you cannot explain (login failures, refused mail, relay probing, virus found), a stolen app password, mail sent by someone who should not have, signs that a stranger reached the mail VM, the mothership, Authentik or the satellite, or a lost disk, backup or satellite.
+- **Alerts:** alert mail reaches the operator through the mail server itself once `./site-relay.sh` has been run (`INSTALL.md`), so alerts about the mail server do not arrive while it is down. Watch the other channels meanwhile.
 - **What this does not cover:** cleanup of other modules, and legal advice. Involve your data-protection contact early.
 
 ### Deadlines
@@ -47,11 +48,12 @@ Decide with your policy owner whether it is a significant incident or a personal
    ssh tappaas@mailserver.dmz.internal 'sudo journalctl --no-pager --since "-2 days"' > ~/incident-<date>-journal.txt
    ```
    Verify: the file is not empty. Add `-u postfix`, `-u dovecot`, `-u rspamd` or `-u podman-authentik-ldap` for one service.
-6. Record the user's app passwords and ages.
+6. Record the user's app passwords and ages, and who logged in from where.
    ```bash
    authentik-controller app-password-list <user> --json
+   ./audit-log.sh <user> [days]
    ```
-   Verify: JSON output. Authentik's own audit log: admin interface (no tool for this yet).
+   Verify: JSON, then Authentik's events for the user (logins, failures, app passwords made and revoked) and the mail server's login lines with client addresses (used once on the pilot). 
 
 ### Containment
 Start with the smallest step that stops the harm.
@@ -129,7 +131,7 @@ Forms and contact points differ by country. Find your authority's channel before
    - How long a leaver's mailbox is kept is the operator's decision. The module sets no period (SPEC decision D9 is open). Choose one, write it in the user notice, and run runbook 3 when it ends.
 
 ## 3. Deleting a mailbox and its backups
-- **Drilled:** no
+- **Drilled:** once (2026-11-23), with a temporary user
 - **When to use this:** a user asks for erasure, or a leaver's retention period has ended.
 - **What this does not cover:** the Authentik account (`identity-manager user delete <user>`), logs in the logging module, copies on the user's own devices.
 
@@ -159,7 +161,7 @@ A restore brings the deleted mailbox back. Delete it again afterwards. `backup-m
    identity-manager user modify <user> --remove-groups mail-users
    ```
    Verify: login fails. Also revoke the user's app passwords (runbook 2).
-4. Delete the directory. The script refuses while the user is still in the group, and refuses any path that is not a mailbox directory.
+4. Delete the directory. The script refuses while the user is still in the group, and for up to five minutes after removal, until the outpost's cache has forgotten the user; run it again. It refuses any path that is not a mailbox directory.
    ```bash
    ./delete-mailbox.sh <user>@<mailDomain> mailserver --delete <directory>
    ```
@@ -220,7 +222,7 @@ The satellite holds no mail. Rebuilding loses no mail data; mail is down until t
    lib/preflight.sh <mailDomain> <new-public-address> --via root@<new-public-address>
    ```
    Verify: "ready", or "fixable" with the fix. If it says pick another address, ask the provider. `--via` also tests outbound port 25.
-2. Set the reverse DNS (PTR) of the new address to `mail.<mailDomain>` in the provider's panel (no tool for this yet). Verify later with step 7.
+2. Set the reverse DNS (PTR) of the new address to `mail.<mailDomain>` (in the provider's panel). Verify later with step 7.
 3. Take the old satellite down on the site's side (OPNsense peer, tunnel, forwards, outbound rule). The mail module is then held, with no ports on the WAN. The old machine is not touched. Use your satellite's instance name if it is not `satellite`.
    ```bash
    module-manager delete satellite --decommission
@@ -249,7 +251,7 @@ The satellite holds no mail. Rebuilding loses no mail data; mail is down until t
    ```
    Verify: every line shows a check mark, reverse DNS included (resolvers can lag up to a day; the check says so).
 8. Run `module-manager test mailserver`, then send mail in and out. A new address has no reputation: mail to Microsoft mailboxes may be junked for the first weeks.
-9. Destroy the old server in the provider's console (no tool for this yet).
+9. Destroy the old server (in the provider's console).
 
 ### The site gets its own public address
 Do step 3 only, then:
@@ -259,79 +261,82 @@ module-manager modify mailserver --set natVia=wan
 Verify: `module-manager test mailserver` passes the forwarding checks. Then do steps 5 to 8, giving `publish` the address: `MAILSERVER_PUBLIC_IP=<public-address> lib/dns-records.sh publish mailserver`.
 
 ## 6. Rotate keys and credentials
-- **Drilled:** no. Republishing the DANE record after the certificate key changed was done once (2026-11-22); `update.sh` does it automatically.
+- **Drilled:** once (2026-11-23) for sections A to D (each says so); not drilled for E and F. Republishing the DANE record was also done once on 2026-11-22.
 - **When to use this:** a scheduled rotation, a suspected leak, an administrator leaving, or after a compromise (runbook 1).
 - **What this does not cover:** Authentik's admin credentials, the mothership's keys, the backup storage key (`RESTORE.md`), registrar and DNS-host account passwords.
 
 | Credential | Where | Rotate by |
 |---|---|---|
-| DKIM key (selector `mail`) | Mail VM `/var/dkim/`; public part in DNS | A |
+| DKIM key (selector from `dkimSelector`, default `mail`) | Mail VM `/var/dkim/`; public part in DNS | A |
 | Certificate key | Mail VM `/var/lib/acme/mail.<mailDomain>/`; digest in the TLSA record | B |
 | LDAP outpost token | Mail VM `/etc/secrets/mailserver-ldap.env` | C |
 | Lookup account password | Mail VM `/etc/secrets/mailserver-ldap-bind.pw` | D |
 | Certificate DNS credential | Mothership `~/secrets/mailserver-acme-dns.env`; copy at `/etc/secrets/acme-dns-credentials.env` on the VM | E |
 | DNS publishing token | Mothership `~/secrets/mailserver-dns.env` only | E |
+| `site-notify` account (service account in the mail group) | App password held by the Proxmox nodes in `/etc/postfix/sasl_passwd` | G |
 | A user's app password | Authentik; the user's client | F |
 
 Files on the VM are readable by root only.
 
 ### A. DKIM key
-The record is `mail._domainkey.<mailDomain>`, 2048 bit, TTL 300 seconds.
+- **Drilled:** once (2026-11-23)
 
-1. Generate a new key on the mail VM in place of the files for `<mailDomain>` under `/var/dkim/` (no tool for this yet). Keep the old files aside. The module's sources do not name the unit that makes the key.
-2. Publish the new public key (it is read from the VM).
+The record is `<selector>._domainkey.<mailDomain>`, 2048 bit, TTL 300 seconds. Rotation means a new selector name.
+1. Set the field `dkimSelector` to a name not used before (for example the year and month).
    ```bash
-   lib/dns-records.sh publish mailserver
+   jq '.dkimSelector = "<new-selector>"' /home/tappaas/config/mailserver.json > /tmp/m.json \
+     && mv /tmp/m.json /home/tappaas/config/mailserver.json
    ```
-   Verify: "set mail._domainkey TXT".
-3. Restart the signer so it uses the new key.
+   Verify: `jq .dkimSelector /home/tappaas/config/mailserver.json` shows the new name.
+2. Apply. The server makes a key under the new selector and signs with it. `update.sh` publishes the new record by itself, provided the domain's records were published before.
    ```bash
-   ssh tappaas@mailserver.dmz.internal 'sudo systemctl restart rspamd.service'
+   module-manager update mailserver
    ```
-   Verify: `lib/dns-records.sh check mailserver` passes the DKIM line, and `module-manager test mailserver` passes D10 (a DKIM-signed round trip). Do steps 1 to 3 close together.
+   Verify: it ends with "mailserver converged".
+3. Check.
+   ```bash
+   lib/dns-records.sh check mailserver
+   module-manager test mailserver
+   ```
+   Verify: the `<selector>._domainkey TXT` line shows a check mark, and the DKIM-signed round trip passes.
+4. The old selector's record stays in DNS so mail already on its way still verifies; `publish` names it. Remove it at the DNS host about a week later.
 
 ### B. Certificate key and DANE (TLSA) record
-The certificate key is kept across renewals (`--reuse-key`) and changes only when the certificate is issued anew. A TLSA record that does not match the key makes DANE-verifying senders (Microsoft 365 among them) hold their mail back. Test F9 fails on a mismatch, and `update.sh` republishes a stale record by itself.
+- **Drilled:** once (2026-11-23)
 
-1. Issue the certificate anew (no tool for this yet): on the mail VM, remove the certificate state of `mail.<mailDomain>` under `/var/lib/acme/`, then apply the update, which orders it.
+The certificate key is kept across renewals (`--reuse-key`) and changes only when the certificate is issued anew. A TLSA record that does not match the key makes DANE-verifying senders (Microsoft 365 among them) hold their mail back. Test F9 fails on a mismatch, and `update.sh` republishes a stale record by itself.
+1. Order the certificate anew. The server keeps serving the old one until the new one is in place, then `update.sh` publishes the new DANE record.
    ```bash
-   module-manager update mailserver
+   ./rotate-credentials.sh certificate-key
    ```
-   Verify: the output says the DANE record no longer matches and is published again, then "mailserver converged".
-2. If it says it could not publish, publish by hand (or set the TLSA record from `print` at a DNS host `publish` does not know).
+   Verify: it ends with "certificate-key rotated"; the output says the DANE record was published again.
+2. Check.
    ```bash
-   lib/dns-records.sh publish mailserver
    lib/dns-records.sh check mailserver
    ```
-   Verify: the `_25._tcp.mail TLSA` line shows a check mark. Without DNSSEC on the zone there is no TLSA record. Do this in one sitting: during the gap (up to 300 seconds) DANE senders may hold mail and retry.
+   Verify: the `_25._tcp.mail TLSA` line shows a check mark. Without DNSSEC on the zone there is no TLSA record. For a DNS host `publish` does not know, set the record from `lib/dns-records.sh print mailserver` by hand. For up to 300 seconds, DANE senders may hold mail and retry, and public resolvers may show the old record for that long.
 
 ### C. LDAP outpost token
-1. Replace the token `ak-outpost-<id>-api` of the outpost named like the instance, in Authentik's admin interface (no tool for this yet: `authentik-controller` has no verb for it).
-2. Apply. `update.sh` fetches the token, rewrites `/etc/secrets/mailserver-ldap.env` if it changed, and restarts the outpost, Dovecot and Postfix.
+- **Drilled:** once (2026-11-23)
+
+1. Set a new key on the outpost's token in Authentik. The script then runs `update.sh`, which installs it and restarts the outpost, Dovecot and Postfix.
    ```bash
-   module-manager update mailserver
+   ./rotate-credentials.sh outpost-token
    ```
-   Verify: "restarting the LDAP outpost, Dovecot and Postfix", then "outpost answers". Logins stop only for the restart.
+   Verify: "restarting the LDAP outpost, Dovecot and Postfix", "outpost answers", "outpost-token rotated". Logins pause only for the restart.
 
 ### D. Lookup account password
-- **Drilled:** no
+- **Drilled:** once (2026-11-23)
 
 The service account is `<instance>-bind`; its app password does not expire.
-
-1. Remove the VM's copy.
+1. Rotate it. The script removes the VM's copy and runs `update.sh`. `update.sh` sees that the VM has no password and calls `ak_ldap_reissue_bind`, which sets a new random key on the account's token `service-account-<instance>-bind-password` (so the old password stops working), writes it to the VM, restarts the outpost, Dovecot and Postfix, and waits for the outpost.
    ```bash
-   ssh tappaas@mailserver.dmz.internal 'sudo rm /etc/secrets/mailserver-ldap-bind.pw'
+   ./rotate-credentials.sh lookup-password
    ```
-   Verify: the command succeeds. Lookups fail from now until step 2 completes, so do both together.
-2. Apply.
-   ```bash
-   module-manager update mailserver
-   ```
-   `update.sh` sees that the VM has no password and calls `ak_ldap_reissue_bind`. That sets a new random key on the service account's token `service-account-<instance>-bind-password` (creating the token if absent), so the old password stops working. It then writes the new one to the VM, restarts the outpost, Dovecot and Postfix, and waits for the outpost.
-   Verify: "the VM has no service-account password: issuing a new one", then "outpost answers". Log in with a real client and run `module-manager test mailserver`.
+   Verify: "issuing a new one", "outpost answers", "lookup-password rotated". Log in with a real client and run `module-manager test mailserver`. Logins fail between the removal and the end of the update; the script does both together.
 
 ### E. DNS credentials
-1. At the DNS host, create a new token and delete the old one (no tool for this yet).
+1. At the DNS host, create a new token and delete the old one (at the DNS host).
 2. Replace the file on the mothership, mode 0600: `~/secrets/mailserver-acme-dns.env` (lego's variables for `acmeDnsProvider`) for the certificate challenge, `~/secrets/mailserver-dns.env` (`CF_DNS_API_TOKEN=...`) for publishing.
 3. Copy the certificate credential to the VM; `update.sh` does it when the file differs.
    ```bash
@@ -346,6 +351,13 @@ With `acmeChallengeAlias` set, the credential on the VM belongs to the challenge
    Verify: the old password is gone from the list.
 
 The site revokes app passwords older than the maximum age (180 days by default). See what would go: `authentik-controller app-password-prune --dry-run`.
+
+### G. The `site-notify` account
+The Proxmox nodes relay the site's alert mail through the mail server as this account. Set a new app password and hand it to every node in one go; the old one stops working at once, so name all nodes.
+```bash
+./site-relay.sh --new-password <node>...
+```
+Verify: one line per node, "relays through ... as site-notify@<mailDomain>". Then send a test notice (INSTALL.md) and see "sent to ... through <node>".
 
 ## 7. The address or domain lands on a blocklist
 - **Drilled:** no. Removing an address from the Spamhaus policy blocklist (PBL) through Spamhaus' own form was done once (2026-11-22).

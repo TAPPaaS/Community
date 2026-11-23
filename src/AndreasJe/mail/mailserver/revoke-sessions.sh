@@ -9,7 +9,7 @@
 
 set -euo pipefail
 
-. "${TAPPAAS_BIN:-/home/tappaas/bin}/common-install-routines.sh"
+. "${TAPPAAS_BIN:-/home/tappaas/bin}/common-install-routines.sh" "${2:-mailserver}" >/dev/null
 
 ADDR="${1:-}"
 [[ "${ADDR}" =~ ^[^@[:space:]\'\"\;]+@[^@[:space:]\'\"\;]+$ ]] || die "usage: $0 <mail-address> [vmname]"

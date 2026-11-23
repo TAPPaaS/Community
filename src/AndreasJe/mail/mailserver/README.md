@@ -20,7 +20,8 @@ Not ready for regulated mail yet: the open findings are in
 [docs/security-review.md](docs/security-review.md) (no encryption at rest, no
 off-site backup, one-factor mail login, the mail VM can read the whole
 directory). Operating procedures are in [docs/runbooks.md](docs/runbooks.md);
-none has been drilled. [docs/user-notice.md](docs/user-notice.md) is the notice
+some have been drilled once, restore and incident have not.
+[docs/user-notice.md](docs/user-notice.md) is the notice
 to hand to mail users.
 
 ## Mail users
@@ -39,6 +40,20 @@ Authentik e-mail. A mail server in another environment (`mailserver-<environment
 has its own domain and its own group, `mail-users-<environment>`. A new member
 can log in within about five minutes (the outpost's search cache).
 `./revoke-sessions.sh <address>` ends a removed user's open sessions.
+
+## Operating it
+
+| Script | What |
+|---|---|
+| `revoke-sessions.sh <address>` | End a user's open sessions |
+| `delete-mailbox.sh <address>` | Delete a mailbox for good, in two steps |
+| `rotate-credentials.sh lookup-password\|outpost-token\|certificate-key` | Rotate one credential |
+| `audit-log.sh <user> [days]` | A user's logins, with client addresses |
+| `site-relay.sh <node>...` | Send the site's own notices through the mail server |
+| `lib/dns-records.sh print\|publish\|check` | The mail domain's DNS records |
+| `lib/preflight.sh <domain> <address>` | Is a domain and address fit for mail |
+
+The procedures are in [docs/runbooks.md](docs/runbooks.md).
 
 ## Test accounts (`authBackend: local`)
 

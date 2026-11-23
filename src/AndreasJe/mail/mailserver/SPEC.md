@@ -258,6 +258,7 @@ Defaults are the strict choice; each loosening is a field, and `docs/performance
 | `dmarcPolicy` | `quarantine` | Published DMARC policy: `none`, `quarantine` or `reject` |
 | `acmeDnsProvider` | `desec` | lego DNS provider for the DNS-01 challenge |
 | `dnsHost` | as `acmeDnsProvider` | DNS host that `lib/dns-records.sh publish` writes to |
+| `dkimSelector` | `mail` | Selector of the DKIM key. Changing it rotates the key; the old record stays until removed |
 | `mtaStsMode` | `enforce` | MTA-STS policy for inbound mail: `enforce`, `testing` (report only) or `none` |
 | `acmeChallengeAlias` | none | Name in another zone that takes the certificate challenge: `_acme-challenge.mail` is published as a CNAME to it, `acmeDnsProvider`'s credential belongs to that zone, and the VM holds no credential for the mail domain's DNS |
 | `outpostImage` | set by `pre-update.sh` | The outpost image at Authentik's version, pinned by digest |
@@ -560,7 +561,7 @@ Port 25 leaves the home blocked, so the mothership cannot probe inbound SMTP fro
 | F13 | Backup | Last snapshot younger than 26 hours | |
 | F14 | Blocklists | The public mail address is not listed | |
 | F15 | Satellite | Covered by the satellite module's own test | |
-| F16 | Alert path | A test alert reaches the outside mailbox (first run, then monthly) | |
+| F16 | Alert path | A test notice sent with `site-notify.sh` reaches the outside mailbox (first run, then monthly). On a site whose provider blocks port 25 this needs `site-relay.sh`: the nodes relay through the mail server | |
 | F17 | Certificate transparency | Every certificate for `mail.<mailDomain>` in the CT logs (crt.sh) was issued to the site's ACME account | |
 | F18 | Hardening | No packet forwarding; secrets readable by root only; no bring-up passwords left; the outpost container unprivileged, read-only and pinned by digest; the per-client and per-user limits on | |
 | F19 | Resolver | The VM resolves the site's internal names and sees the mail domain's own SPF record. Its resolver resolves public names itself and validates DNSSEC; only `*.internal` and Authentik's name go to the zone resolver | |

@@ -92,16 +92,16 @@ if [[ -n "${MAIL_DOMAIN}" ]]; then
     fi
 fi
 
-# DANE: a certificate issued anew (a rebuild without state, a change of its settings)
-# has a new key. A published record must follow it, or servers that verify DANE
-# hold their mail back.
+# Three records are the server's own to determine: the DKIM key, the DANE record
+# of the certificate's key and the id of the MTA-STS policy. Once the domain's
+# mail records have been published, these follow the server by themselves.
 if [[ -n "${MAIL_DOMAIN}" ]]; then
     _dns="$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh"
-    _seen="$("${_dns}" check "${VMNAME}" 2>&1 || true)"
-    if grep -qE "✗ _25\._tcp\.mail TLSA: public DNS has '[0-9]" <<<"${_seen}"; then
-        warn "  the DANE record in DNS no longer matches the server's key: publishing the records again"
+    _seen="$("${_dns}" check "${VMNAME}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' || true)"
+    if grep -q '✓ @ MX' <<<"${_seen}" && grep -qE '✗ ([^ ]+\._domainkey TXT|_25\._tcp\.mail TLSA|_mta-sts TXT)' <<<"${_seen}"; then
+        warn "  the server's DKIM key, DANE record or MTA-STS policy differs from DNS: publishing the records again"
         "${_dns}" publish "${VMNAME}" \
-            || warn "  could not publish: set the TLSA record that '${_dns} print' shows by hand"
+            || warn "  could not publish: set the records that '${_dns} print' shows by hand"
     fi
 fi
 

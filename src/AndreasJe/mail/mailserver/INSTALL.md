@@ -119,6 +119,28 @@ name in another zone kept for this purpose (e.g.
 that name by CNAME: `acmeDnsProvider` and its credential are that other zone's,
 and the mail VM holds nothing that can change the mail domain's records.
 
+## The site's own notices through the mail server
+
+The Proxmox nodes mail the site's alerts and failure notices themselves. Where
+the provider blocks outbound port 25 those never leave the node (the health
+check `mail-queue` warns about it). Once the mail server sends and receives,
+make the nodes relay through it:
+
+```bash
+./site-relay.sh tappaas1 tappaas2
+```
+
+It creates the service account `site-notify` in the mail group and sets each
+node's Postfix to send through the mail server with that login, over TLS, as
+`site-notify@<mailDomain>`. Test it:
+
+```bash
+echo test | /home/tappaas/TAPPaaS/src/foundation/tappaas-cicd/scripts/site-notify.sh --subject "Test notice" --what "test notice"
+```
+
+It must answer "sent to ... through <node>". Notices about the mail server
+itself cannot arrive this way while it is down.
+
 ## Backup retention
 
 Daily backups kept five weeks (7 daily, 4 weekly). Set after the install:

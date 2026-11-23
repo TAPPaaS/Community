@@ -12,12 +12,12 @@
 
 set -euo pipefail
 
-. "${TAPPAAS_BIN:-/home/tappaas/bin}/common-install-routines.sh"
-
 DIR=""; ARGS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in --delete) DIR="${2:-}"; shift 2 || true ;; *) ARGS+=("$1"); shift ;; esac
 done
+
+. "${TAPPAAS_BIN:-/home/tappaas/bin}/common-install-routines.sh" "${ARGS[1]:-mailserver}" >/dev/null
 ADDR="${ARGS[0]:-}"
 [[ "${ADDR}" =~ ^[^@[:space:]\'\"\;]+@[^@[:space:]\'\"\;]+$ ]] || die "usage: $0 <mail-address> [vmname] [--delete <directory>]"
 VMNAME="$(get_config_value 'vmname' "${ARGS[1]:-mailserver}")"

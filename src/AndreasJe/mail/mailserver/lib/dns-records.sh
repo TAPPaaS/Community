@@ -53,6 +53,7 @@ SPF="v=spf1 mx -all"
 DMARC="v=DMARC1; p=${DMARC_POLICY}; rua=mailto:postmaster@${DOMAIN}"
 ACME_ENV="${MAILSERVER_ACME_ENV:-/home/tappaas/secrets/mailserver-acme-dns.env}"
 CHALLENGE_ALIAS="$(get_config_value 'acmeChallengeAlias' '')"
+SELECTOR="$(get_config_value 'dkimSelector' 'mail')"
 [[ -n "${DOMAIN}" ]] || die "mailDomain is not set — there is nothing to publish for the placeholder domain"
 
 public_ip() {
@@ -91,7 +92,7 @@ mta_sts_value() {
 }
 
 dkim_value() {
-    ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "tappaas@${MAIL_HOST}" "sudo cat /var/dkim/${DOMAIN}.mail.txt" \
+    ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "tappaas@${MAIL_HOST}" "sudo cat /var/dkim/${DOMAIN}.${SELECTOR}.txt" \
         | grep -o '"[^"]*"' | tr -d '"\n'
 }
 
@@ -104,7 +105,7 @@ records() {
         @                 MX  "10 mail.${DOMAIN}" \
         @                 TXT "${SPF}" \
         mail              TXT "v=spf1 a -all" \
-        mail._domainkey   TXT "${dkim}" \
+        "${SELECTOR}._domainkey" TXT "${dkim}" \
         _dmarc            TXT "${DMARC}" \
         _smtp._tls        TXT "v=TLSRPTv1; rua=mailto:postmaster@${DOMAIN}" \
         _imaps._tcp       SRV "0 1 993 mail.${DOMAIN}" \
@@ -225,6 +226,10 @@ publish_cloudflare() {
         done
         have="$(jq -c --argjson s "${stale}" '.result |= map(select(.id as $i | $s | all(.id != $i)))' <<<"${have}")"
     fi
+
+    jq -r --arg d "._domainkey.${DOMAIN}" --arg ours "${SELECTOR}._domainkey.${DOMAIN}" \
+        '.result[] | select(.type == "TXT" and (.name | endswith($d)) and .name != $ours) | .name' <<<"${have}" \
+        | while IFS= read -r name; do info "  an earlier DKIM key is still published: ${name} — remove it at the DNS host a week after the change"; done
 
     while IFS=$'\t' read -r name type value; do
         fq="${name}.${DOMAIN}"; [[ "${name}" == "@" ]] && fq="${DOMAIN}"

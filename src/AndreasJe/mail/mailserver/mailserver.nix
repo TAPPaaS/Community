@@ -169,7 +169,7 @@ in
     localDnsResolver = true;
 
     inherit virusScanning;
-    dkim.enable = true;
+    dkim = { enable = true; defaults.selector = cfg.dkimSelector or "mail"; };
     quota.defaults.perUser = cfg.mailQuota or "5G";
 
     # postmaster@ and abuse@: an alias to a local account, a forward to an
