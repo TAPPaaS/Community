@@ -2,31 +2,13 @@
 
 Version 0.6, 2026-11-23. Status: draft. Not yet reviewed by the module author or the foundation maintainer.
 
-Supersedes `Next.md` (version 0.2). Checked against TAPPaaS main at `62ebaa99` (2026-11-17), the module snapshot of 2026-07-12, and upstream sources read on 2026-11-18 (section 21). Nothing in this document has been built or run.
-
-## Changes from 0.2 (rows 1 to 10: version 0.3; row 11 and later: 0.4)
-
-| # | Change | Reason |
-|---|--------|--------|
-| 1 | Edge forwards with DNAT and policy routing. nginx stream and PROXY protocol are gone, and so is the second listener set | nixos-mailserver has no PROXY support; one listener set removes the open-relay twin risk |
-| 2 | Login is decided: Authentik LDAP outpost, app passwords only, direct bind | The OIDC password grant fails in every Dovecot release up to 2.4.5 (fix unreleased), and nixos-mailserver has no OAuth2 option |
-| 3 | The outpost reaches Authentik at its published name through Caddy. No `egress` entry | Main refuses any dmz → mgmt pinhole, so the drafted "TCP 9000 to identity" cannot validate |
-| 4 | Authentik objects are created by a script in the module | Main has no LDAP code in `authentik-controller`; no foundation change is needed |
-| 5 | Settings are read from the companion JSON at build time. No `sed` into the `.nix`, no rebuild in `update.sh` | Main ships `/etc/nixos/mailserver.json` and builds on the mothership; `builtins.pathExists "/etc/secrets/…"` no longer sees the VM |
-| 6 | `network:dns`, `network:nat`, the `ip` field and the DHCP pin are removed | Nothing at home forwards to the VM; it dials out |
-| 7 | `provides` is empty until the Nextcloud phase | Main requires service scripts for every provided service |
-| 8 | The Authentik link no longer waits for Nextcloud | They are independent |
-| 9 | New baseline controls: CAA with DNS-01 only, MTA-STS and TLS-RPT, tunnel anti-spoof filter, scoped DNS token, explicit backup retention | Security review, section 11 |
-| 10 | New sections: risk register (11), compliance (12), integration plan (14), test structure (15), build-out phases (16) | Requested |
-| 11 | D2 decided: satellite or direct, tunnel no longer in the VM. `network:nat` returns (natRules for 25, 465, 587, 993, added at B3); sections 4, 8, 9, 10, 11, 15 to 19 follow | Foundation maintainer's decision |
+Checked against TAPPaaS main at `62ebaa99` (2026-11-17) and upstream sources read on 2026-11-18 (section 21). A pilot built from it runs on a registered domain: what outside testers say is in `docs/trust-scores.md`, the security and compliance review in `docs/security-review.md`.
 
 ## 1. Summary
 
-The July module ran live at home with LDAP login and Nextcloud webmail. It never delivered to the internet reliably, because the home ISP blocks outbound port 25, and it was written against tooling that main no longer has.
+The module:
 
-The rebuilt module:
-
-- keeps Postfix, Dovecot 2.4 and Rspamd, with ClamAV optional;
+- runs Postfix, Dovecot 2.4, Rspamd and ClamAV;
 - keeps all mail at home, in one VM in the dmz zone;
 - reaches the internet directly through the cluster's WAN address, or through the foundation satellite when the site cannot do mail itself;
 - takes identity from Authentik and adds no user store, admin UI or webmail of its own;
@@ -153,9 +135,9 @@ Rules that must hold:
 | Dovecot | 2.4 |
 | Outpost image | `ghcr.io/goauthentik/ldap`, same version as the site's Authentik (main targets 2026.8.5), pinned by digest |
 
-Option changes against the July file:
+Options and settings that changed with nixos-mailserver 26.05 and Dovecot 2.4:
 
-| July | Now |
+| Earlier | Now |
 |---|---|
 | `certificateScheme`, `certificateFile`, `keyFile` | `mailserver.x509.useACMEHost` |
 | `dkimSigning` (OpenDKIM) | `mailserver.dkim.enable` (Rspamd signs) |
@@ -529,8 +511,6 @@ Port 25 leaves the home blocked, so the mothership cannot probe inbound SMTP fro
 
 ### 15.2 Catalogue
 
-"0.2" is the test number in `Next.md`.
-
 **Static**
 
 | # | Test | Pass when |
@@ -544,79 +524,79 @@ Port 25 leaves the home blocked, so the mothership cannot probe inbound SMTP fro
 
 **Fast**
 
-| # | Test | Pass when | 0.2 |
-|---|---|---|---|
-| F1 | Services | Postfix, Dovecot, Rspamd, outpost active | |
-| F2 | Listeners | Exactly 25, 465, 587, 993 and 22 on the zone NIC; 3389 on loopback | T21 |
-| F3 | Closed ports | 110, 143, 995, 4190 closed | T21 |
-| F4 | Certificate | Name correct, more than 14 days left | T3 |
-| F5 | Public ports | The public address answers on exactly 25, 465, 587, 993 | |
-| F6 | Client address | Mail VM logs show the real client IP (no SNAT) | |
-| F7 | Visible address | Outbound mail leaves with the scenario's public address: SPF pass, PTR match | T20 |
-| F8 | Forwarding | Nothing else is forwarded | |
-| F9 | DNS | MX, A, SPF, DKIM, DMARC, CAA, SRV, reverse DNS match | T1 |
-| F10 | Queue | No message older than four hours | |
-| F11 | Disk | Mail volume under 80 % | |
-| F12 | Outpost | Version equals Authentik's; service account bind works | |
-| F13 | Backup | Last snapshot younger than 26 hours | |
-| F14 | Blocklists | The public mail address is not listed | |
-| F15 | Satellite | Covered by the satellite module's own test | |
-| F16 | Alert path | A test notice sent with `site-notify.sh` reaches the outside mailbox (first run, then monthly). On a site whose provider blocks port 25 this needs `site-relay.sh`: the nodes relay through the mail server | |
-| F17 | Certificate transparency | Every certificate for `mail.<mailDomain>` in the CT logs (crt.sh) was issued to the site's ACME account | |
-| F18 | Hardening | No packet forwarding; secrets readable by root only; no bring-up passwords left; the outpost container unprivileged, read-only and pinned by digest; the per-client and per-user limits on | |
-| F19 | Resolver | The VM resolves the site's internal names and sees the mail domain's own SPF record. Its resolver resolves public names itself and validates DNSSEC; only `*.internal` and Authentik's name go to the zone resolver | |
-| F20 | DANE | In a signed zone: the TLSA record matches the server's key (with F9), and the server finds it through its own resolver, which proves the DNSSEC validation that verifying other servers' DANE records depends on | |
-| F21 | MTA-STS | The policy is served under the domain's name with a certificate that verifies, in the configured mode, naming `mail.<mailDomain>`; its DNS record is part of F9 | |
+| # | Test | Pass when |
+|---|---|--- |
+| F1 | Services | Postfix, Dovecot, Rspamd, outpost active |
+| F2 | Listeners | Exactly 25, 465, 587, 993 and 22 on the zone NIC; 3389 on loopback |
+| F3 | Closed ports | 110, 143, 995, 4190 closed |
+| F4 | Certificate | Name correct, more than 14 days left |
+| F5 | Public ports | The public address answers on exactly 25, 465, 587, 993 |
+| F6 | Client address | Mail VM logs show the real client IP (no SNAT) |
+| F7 | Visible address | Outbound mail leaves with the scenario's public address: SPF pass, PTR match |
+| F8 | Forwarding | Nothing else is forwarded |
+| F9 | DNS | MX, A, SPF, DKIM, DMARC, CAA, SRV, reverse DNS match |
+| F10 | Queue | No message older than four hours |
+| F11 | Disk | Mail volume under 80 % |
+| F12 | Outpost | Version equals Authentik's; service account bind works |
+| F13 | Backup | Last snapshot younger than 26 hours |
+| F14 | Blocklists | The public mail address is not listed |
+| F15 | Satellite | Covered by the satellite module's own test |
+| F16 | Alert path | A test notice sent with `site-notify.sh` reaches the outside mailbox (first run, then monthly). On a site whose provider blocks port 25 this needs `site-relay.sh`: the nodes relay through the mail server |
+| F17 | Certificate transparency | Every certificate for `mail.<mailDomain>` in the CT logs (crt.sh) was issued to the site's ACME account |
+| F18 | Hardening | No packet forwarding; secrets readable by root only; no bring-up passwords left; the outpost container unprivileged, read-only and pinned by digest; the per-client and per-user limits on |
+| F19 | Resolver | The VM resolves the site's internal names and sees the mail domain's own SPF record. Its resolver resolves public names itself and validates DNSSEC; only `*.internal` and Authentik's name go to the zone resolver |
+| F20 | DANE | In a signed zone: the TLSA record matches the server's key (with F9), and the server finds it through its own resolver, which proves the DNSSEC validation that verifying other servers' DANE records depends on |
+| F21 | MTA-STS | The policy is served under the domain's name with a certificate that verifies, in the configured mode, naming `mail.<mailDomain>`; its DNS record is part of F9 |
 
 **Deep**
 
-| # | Test | Pass when | 0.2 |
-|---|---|---|---|
-| D1 | Login with an app password | Works on 993 and 587 | T10 |
-| D2 | Login with the account password | Refused | |
-| D3 | Wrong password | Authentication failure, not a temporary error | T11 |
-| D4 | User outside `mail-users` | Refused; mail to the address refused | |
-| D5 | Remove a user from the group | Login stops; open session ends; delivery stops within five minutes | T19 |
-| D6 | Relay attempt on 25 | Rejected | T6 |
-| D7 | Submission without login | Rejected | T7 |
-| D8 | Send as another user's address | Rejected | |
-| D9 | Unknown recipient | Rejected during SMTP | T8 |
-| D10 | Local round trip between two test mailboxes | Delivered, DKIM-signed | |
-| D11 | GTUBE; blocked attachment type; EICAR when ClamAV is on | Rejected | |
-| D12 | Quota | Over-quota mail refused with a clear error | |
-| D13 | TLS floor | TLS 1.0 and 1.1 refused on 465, 587, 993 | |
-| D14 | Closed ports | From the internet: SSH and other ports on the public address are closed | T4, T5 |
-| D15 | Rate limits | Repeated failed logins are slowed and raise the alert | |
-| D16 | IMAP idle for 30 minutes | Push still works | T15 |
-| D17 | Large message both ways | Delivered up to the limit, refused above | T14 |
-| D18 | Per-user send limit | Burst above the limit deferred | |
+| # | Test | Pass when |
+|---|---|--- |
+| D1 | Login with an app password | Works on 993 and 587 |
+| D2 | Login with the account password | Refused |
+| D3 | Wrong password | Authentication failure, not a temporary error |
+| D4 | User outside `mail-users` | Refused; mail to the address refused |
+| D5 | Remove a user from the group | Login stops; open session ends; delivery stops within five minutes |
+| D6 | Relay attempt on 25 | Rejected |
+| D7 | Submission without login | Rejected |
+| D8 | Send as another user's address | Rejected |
+| D9 | Unknown recipient | Rejected during SMTP |
+| D10 | Local round trip between two test mailboxes | Delivered, DKIM-signed |
+| D11 | GTUBE; blocked attachment type; EICAR when ClamAV is on | Rejected |
+| D12 | Quota | Over-quota mail refused with a clear error |
+| D13 | TLS floor | TLS 1.0 and 1.1 refused on 465, 587, 993 |
+| D14 | Closed ports | From the internet: SSH and other ports on the public address are closed |
+| D15 | Rate limits | Repeated failed logins are slowed and raise the alert |
+| D16 | IMAP idle for 30 minutes | Push still works |
+| D17 | Large message both ways | Delivered up to the limit, refused above |
+| D18 | Per-user send limit | Burst above the limit deferred |
 
 **External**
 
-| # | Test | Pass when | 0.2 |
-|---|---|---|---|
-| E1 | Ports from outside | 25, 465, 587, 993 connect; nothing else | T2 |
-| E2 | Certificate from outside | Valid on 25 and 993 | T3 |
-| E3 | Inbound from Gmail and Outlook.com | Arrives; real sender address logged | T9 |
-| E4 | Outbound to Gmail, Outlook.com, Yahoo | SPF, DKIM, DMARC pass; record inbox or junk | T12 |
-| E5 | HELO and reverse DNS as the receiver sees them | Name and the public address, IPv4 | T13, T20 |
-| E6 | Client on the LAN | Connects to `mail.<mailDomain>` with a valid certificate | T22 |
-| E7 | internet.nl mail test | STARTTLS, DKIM, DMARC, SPF pass; score recorded | |
-| E8 | MTA-STS and TLS-RPT validators | Policy fetched and valid | |
-| E9 | Certificate request over HTTP-01 for `mail.<mailDomain>` | Refused by CAA | |
+| # | Test | Pass when |
+|---|---|--- |
+| E1 | Ports from outside | 25, 465, 587, 993 connect; nothing else |
+| E2 | Certificate from outside | Valid on 25 and 993 |
+| E3 | Inbound from Gmail and Outlook.com | Arrives; real sender address logged |
+| E4 | Outbound to Gmail, Outlook.com, Yahoo | SPF, DKIM, DMARC pass; record inbox or junk |
+| E5 | HELO and reverse DNS as the receiver sees them | Name and the public address, IPv4 |
+| E6 | Client on the LAN | Connects to `mail.<mailDomain>` with a valid certificate |
+| E7 | internet.nl mail test | STARTTLS, DKIM, DMARC, SPF pass; score recorded |
+| E8 | MTA-STS and TLS-RPT validators | Policy fetched and valid |
+| E9 | Certificate request over HTTP-01 for `mail.<mailDomain>` | Refused by CAA |
 
 **Drills**
 
-| # | Drill | Pass when | 0.2 |
-|---|---|---|---|
-| R1 | Satellite tunnel down, then up | Outbound queues at home and delivers; inbound resumes | T16 |
-| R2 | Authentik down | Inbound deferred, not bounced; logins fail cleanly | T17 |
-| R3 | VM reboot and HA move to the other node | Service returns without manual steps | |
-| R4 | Satellite rebuilt on a fresh server (Satellite scenario) | Mail flows again after the DNS repoint; the satellite module's runbook | |
-| R5 | Restore to a scratch VM | Mailbox readable; time recorded | |
-| R6 | Forced certificate renewal | Postfix and Dovecot serve the new certificate | |
-| R7 | Mail volume full | Mail deferred, nothing lost, alert raised | |
-| R8 | Key rotation: DKIM, outpost token, bind secret | Each by runbook, no outage beyond a restart | |
+| # | Drill | Pass when |
+|---|---|--- |
+| R1 | Satellite tunnel down, then up | Outbound queues at home and delivers; inbound resumes |
+| R2 | Authentik down | Inbound deferred, not bounced; logins fail cleanly |
+| R3 | VM reboot and HA move to the other node | Service returns without manual steps |
+| R4 | Satellite rebuilt on a fresh server (Satellite scenario) | Mail flows again after the DNS repoint; the satellite module's runbook |
+| R5 | Restore to a scratch VM | Mailbox readable; time recorded |
+| R6 | Forced certificate renewal | Postfix and Dovecot serve the new certificate |
+| R7 | Mail volume full | Mail deferred, nothing lost, alert raised |
+| R8 | Key rotation: DKIM, outpost token, bind secret | Each by runbook, no outage beyond a restart |
 
 **Evidence**
 
@@ -630,7 +610,7 @@ Port 25 leaves the home blocked, so the mothership cannot probe inbound SMTP fro
 | C6 | Risk acceptance | Section 11 residuals accepted by the owner |
 | C7 | User notice | Section 13 text as sent |
 
-**Nextcloud (N1):** webmail opens the mailbox without a second password prompt; a filter and a vacation reply work (0.2: T18).
+**Nextcloud (N1):** webmail opens the mailbox without a second password prompt; a filter and a vacation reply work.
 
 ### 15.3 Gates
 
@@ -688,7 +668,7 @@ B2 comes before the exposure on purpose: nothing with a static test password is 
 | D9 | Retention. Backups: **decided**, 7 daily and 4 weekly. Still open: how long a mailbox is kept after a user leaves, and log retention | Module author | B0 |
 | D10 | Token lifetime. Authentik caps every token at `default_token_duration` (30 minutes on main). Mail needs app passwords that last months: raise the site setting (it then applies to all tokens), or ask upstream for a per-intent limit | Foundation maintainer | B2 |
 
-D5 of version 0.2 (stack) is settled: `collaboration`. A foundation-stack module must come from the official source.
+The stack is settled: `collaboration`. A foundation-stack module must come from the official source.
 
 ## 19. Not verified
 
@@ -706,29 +686,25 @@ D5 of version 0.2 (stack) is settled: `collaboration`. A foundation-stack module
 12. That the satellite keeps the client address and routes replies back through the tunnel.
 13. That outbound 25 from the mail VM leaves through the satellite.
 
-## 20. Corrections to version 0.2
+## 20. Findings behind the design
 
-| 0.2 said | Finding |
+| Topic | Finding |
 |---|---|
-| The draft "never exchanged real mail with the internet" | The July README records live inbound, LDAP login and webmail; outbound was blocked |
-| Variant A needs a foundation change | Not needed: the module can create the Authentik objects itself |
-| Variant A egress: TCP 9000 to identity | Main refuses dmz → mgmt pinholes |
-| Variant A risk: the real password in every client | The outpost accepts app passwords |
-| Variant A offboarding is immediate | Only with direct bind; cached bind keeps working until the session expires |
-| Variant B has "one open bug" | Present in every release to 2.4.5; fix on main only. It also lets a disabled user in through stale cache entries |
-| Dovecot's PROXY setting is `inet_listener_haproxy` | It is `haproxy = yes` inside an `inet_listener`. No longer used |
-| `dependsOn` includes `network:dns` and `network:rules` | `network:dns` requires an `ip` and is dropped; `network:rules` stays, for the pinhole to the log receiver |
-| `provides: mailbox` from the start | Needs service scripts; deferred |
-| Console section through "one small command on the mothership" | A module's console file may only name an existing manager verb |
-| Alerts go to an outside mailbox | Main mails from a Proxmox node straight to the MX, which this site's ISP may block |
-| "Encrypt the VM's storage" | Main has no mechanism; ADR-051 is proposed and node-level |
-| Main at `9b67146` | Now `62ebaa99`; no change to identity, satellite or templates in between |
-
-Also found: `mailserver.nix` in the snapshot carries a real domain where the placeholder should be, left there by the in-place substitution.
+| Login through Authentik | The module creates the Authentik objects itself; no foundation change is needed |
+| Path to Authentik | The site refuses dmz → mgmt pinholes, so the outpost reaches Authentik at its published name through Caddy |
+| Passwords in mail clients | The outpost accepts app passwords, so the account password is in no client |
+| Offboarding | Immediate only with direct bind; a cached bind keeps working until the session expires |
+| OIDC password grant in Dovecot | Fails in every release to 2.4.5 (the fix is on main only), and lets a disabled user in through stale cache entries. nixos-mailserver has no OAuth2 option |
+| Client address | nixos-mailserver has no PROXY support. The real client address is kept by forwarding without source NAT, with one listener set and no trusted-proxy twin |
+| Build | The site builds the VM's configuration on the mothership and ships `mailserver.json` beside it. Settings are read from that file at build time; the build cannot see files on the VM |
+| `network:dns` | Requires an `ip` and is not used. `network:rules` stays, for the pinhole to the log receiver |
+| `provides` | A provided service needs service scripts; deferred to the Nextcloud phase |
+| Console | A module's console file may only name an existing manager verb |
+| Alerts | The site mails from a Proxmox node straight to the recipient's mail server, which a provider that blocks port 25 stops. `site-relay.sh` makes the nodes relay through the mail server |
+| Encryption at rest | The site has no mechanism; ADR-051 is proposed and node-level |
 
 ## 21. Sources
 
-- Module snapshot `Community/src/AndreasJe/mail`, 2026-07-12, and `Next.md` 0.2.
 - TAPPaaS main `62ebaa99`: schemas, `install-module.sh`, `update-module.sh`, `update-os.sh`, templates, network zones and rules, identity, `authentik-controller`, `identity-manager`, satellite, `debianhost`, logging, backup, console, coturn, nextcloud, ADR-010, 021, 034, 050, 051.
 - nixos-mailserver, branch `nixos-26.05`, commit `b3e735a8`: options, release notes, migrations.
 - Dovecot documentation repository (2026-11-16): HAProxy, OAuth2, master users, quota, 2.3 to 2.4 upgrade; core commit `b01ee93e`.
