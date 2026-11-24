@@ -15,35 +15,64 @@ Websites on TAPPaaS: each site in its own locked-down container, published by pu
 | A database per site (MariaDB, PostgreSQL or MongoDB) | the site itself, on loopback | `DATABASE_URL` in the site's environment |
 | Nightly updates, tested first | — | each night's packages are tried on a test site for each runtime you use before any real site gets them |
 | Every release inspected | — | a release with server code in a static site, a web shell, a leaked secret or a critical known vulnerability never goes live; the site keeps its last good release |
-| One place to manage every site | the TAPPaaS mothership | `webhost-manager site add / list / modify / quarantine / delete` |
+| One place to manage every site | the TAPPaaS mothership | `webhost-manager site add / list / show / modify / quarantine / release / delete` |
 | Restore | the TAPPaaS mothership | `webhost-manager site backups <site>`, `site restore <site> [--backup ID]`; also for a deleted site |
-| Crawler control | the site portal | per site: see which search engines and AI crawlers come, verify them, keep AI crawlers out; see Crawlers below |
-| Visitor analytics | the site portal | cookie-free counts per site, off until the owner turns them on; see Analytics below |
+| Backup clean-up | the TAPPaaS mothership | old backups are deleted nightly; see Backup and restore |
+| Crawler control | the site portal | per site: see which search engines and AI crawlers come, verify them, keep AI crawlers out; see Crawlers |
+| Visitor analytics | the site portal | cookie-free counts per site, off until the owner turns them on; see Analytics |
 | Media outside git | the TAPPaaS mothership | `webhost-manager media sync <site> <dir>`, served at `/media/` |
 
 ## Site portal
 
-People who are not administrators can create their own sites at `https://webhost.<domain>`.
+People who are not administrators can create their own sites at `https://webhost.<domain>`. Setup is in [INSTALL.md](./INSTALL.md).
 
-- They log in, pick a template, name the site and give a git repository and branch, or upload a package (`.zip`, `.tgz`, `.tar.gz`, up to 100 MB by default).
-- A status page follows the request as a stepper: new, checking, inspecting, creating, live. It says in plain words what stopped a request and what to do next. A failed create can be tried again.
-- While a site is created or restored, the request page shows the last lines of the progress log and, on failure, the error; "Show the log" opens the whole log (colour codes stripped, values after password, secret, token and api_key hidden).
-- When a site goes live, the page lists "What your site gets": what the template provides and how to use it. The site page shows it too.
-- The home page is a Sites dashboard: what needs a person first, then the sites (cards on a phone, a table on wider screens; installers also see the owner) and visitor numbers summed over the sites that count them, refreshed every minute, with pages being viewed right now. A blocked release shows what was found and how to fix it. An upload site takes a new version on its site page; a site can be deleted there.
-- The site page has a Recent pulls card: the last 20 revisions webhost fetched, each passed or blocked, and when it last looked for changes.
-- Replacing a repository's access token sits behind its own step; saving it empty removes the token.
-- The site page has a Backups card: nightly backups, one choice and one confirm to restore in place. "Deleted sites" on the home page lists sites that can be brought back.
-- Analytics are part of the home page; `/analytics` redirects there. Each site has its own analytics page (24h, 7d, 30d, 90d; see Analytics). The site page has a card that turns analytics on or off, behind a confirm checkbox.
-- The site page has a Crawlers card: a policy choice (`options.crawlers`) and the crawlers seen in the last 7 days, each verified, not who it says or not verifiable, with requests, refusals, top pages and whether it read `robots.txt`. See Crawlers.
-- The site page has a Database card for templates with a database (not WordPress): the schema file to load (`options.dbInit`). The New site form has the same optional field.
-- All times are relative ("3 h ago") with the exact UTC time on hover. Technical detail is only under "Show technical log". The pages use no scripts and no web fonts.
-- Installers also get an Administration group in the menu: Settings (sites per owner, largest upload, snapshot refresh, defaults for sites that set none, removal of unlisted sites; saved as a `webhost-settings` request) and Health (snapshots, mirrors, analytics, crawler ranges, portal and backups; read-only).
-- Your name (or avatar, on a phone) at the top right opens a menu with your role and Log out.
-- The address is a name under one of your organisation's domains (the name of the site when you leave it empty), or a domain of your own: point it at the site's public address and it gets its own certificate. Where the platform has several environments, the domains are listed by environment, and the environment decides certificates, backup retention and where data lives. You see the environments your groups allow; installers see all. Installers set the groups under Settings, Environments. The sites list shows each site's environment and can be filtered by it.
+### Access
+
+- The portal is reached only from your own zones and the admin VPN, behind the Authentik login. It is not on the internet.
+- It can only ask for sites: every request is checked and every release inspected.
 - Members of the `webhost` group see only their own sites, at most 10 (Settings changes the limit). Members of `installer` see and manage all.
-- The portal is reached only from your own zones and the admin VPN, behind the Authentik login. It is not on the internet, and it can only ask for sites: every request is checked and every release inspected.
+- Your name (or avatar, on a phone) at the top right opens a menu with your role and Log out.
 
-Setup is in [INSTALL.md](./INSTALL.md).
+### Creating a site
+
+- Log in, pick a template, name the site and give a git repository and branch, or upload a package (`.zip`, `.tgz`, `.tar.gz`; the largest upload is `portal.maxUploadMb`, default 100 MB). Inspection has its own fixed limits: 100 MB per file and 2 GB per release.
+- The address is a name under one of your organisation's domains (the name of the site when you leave it empty), or a domain of your own: point it at the site's public address and it gets its own certificate.
+- Where the platform has several environments, the domains are listed by environment. The environment decides certificates, backup retention and where data lives. You see the environments your groups allow; installers see all, and set the groups under Settings, Environments.
+- A status page follows the request as a stepper: new, checking, inspecting, creating, live. It says in plain words what stopped a request and what to do next. A failed create can be tried again.
+- While a site is created or restored, the request page shows the last lines of the progress log and, on failure, the error. "Show the log" opens the whole log, with colour codes stripped and values after password, secret, token and api_key hidden.
+- When a site goes live, the page lists "What your site gets": what the template provides and how to use it. The site page shows it too.
+
+### Home page and site page
+
+- **Home page.** A Sites dashboard:
+  - what needs a person first
+  - visitor numbers summed over the sites that count them, refreshed every minute, with pages being viewed right now
+  - a world map of where visitors come from, with views for the world and each continent
+  - the sites list: cards on a phone, a table on wider screens; installers also see the owner, the environment (when there are several) and can filter by it
+  - "Deleted sites", which can be brought back
+- **Site page.** In order: status and findings (a blocked release shows what was found and how to fix it), how to update (an upload site takes a new version here), and these cards:
+  - Recent pulls: the last 20 revisions webhost fetched, each passed or blocked, and when it last looked for changes
+  - Visitors: analytics on or off behind a confirm checkbox, and a link to the site's analytics page (24h, 7d, 30d, 90d; `/analytics` redirects to the home page)
+  - Crawlers: the policy (`options.crawlers`) and the crawlers seen in the last 7 days
+  - Database, for templates with a database except WordPress: the schema file to load (`options.dbInit`; the New site form has the same field)
+  - Backups: nightly backups, one choice and one confirm to restore in place; installers can delete a single backup except the newest
+  - What your site gets
+  - Danger zone: delete the site
+- Replacing a repository's access token is a step of its own; saving it empty removes the token.
+- All times are relative ("3 h ago") with the exact UTC time on hover. Technical detail is only under "Show technical log". The pages use no scripts and no web fonts.
+
+### Administration (installers)
+
+Installers get an Administration group in the menu.
+
+- **Settings** (saved as a `webhost-settings` request):
+  - Limits: sites per owner, largest upload
+  - Package snapshot refresh
+  - Defaults for sites that set none: analytics, crawlers
+  - Retention: how long backups, deleted sites' backups, analytics and site logs are kept; whether old backups are deleted
+  - Removal of sites that are no longer listed
+  - Environments: which groups may create sites in each
+- **Health** (read-only): snapshots, mirrors, analytics, crawler address ranges, portal, backups and the next backup clean-up.
 
 ## Pick a template
 
@@ -71,12 +100,11 @@ In the site's declaration:
 
 - `options.docroot` sets the served directory (default `public/` for `php-app`).
 - `options.cleanUrls: true` makes `/page` run `page.php` when no such file exists. Caddy ignores `.htaccess`; express its rewrites with `cleanUrls`.
-- `options.dataDirs` lists folders of the repository that hold data the app writes (uploads), for example `"options": {"dataDirs": ["uploads", "img/user"]}`. A release is replaced on every push, so such files must live there: each folder is linked to a persistent location, filled once from what the repository ships, owned by the app user, and included in the nightly backup. Relative folders inside the release, at most 20; not for `static`.
-- `csp` (top level, not in `options`) overrides CSP directives per site. The default blocks third-party scripts; allow a CDN with, for example, `"csp": {"script-src": ["'self'", "https://cdn.example.org"]}`.
-
+- `options.dataDirs` lists folders of the repository that hold data the app writes (uploads), for example `"options": {"dataDirs": ["uploads", "img/user"]}`. A release is replaced on every push, so such files must live elsewhere: each folder is linked to a persistent location, filled once from what the repository ships, owned by the app user, and included in the nightly backup. Relative folders inside the release, at most 20; not for `static`.
 - `options.crawlers` is `allow` (default), `no-training` or `no-ai` (see Crawlers).
 - `options.analytics: true` counts the site's visitors (see Analytics). Default off.
 - `options.dbInit` names a `.sql` file of the release (for MongoDB a `.js` file) that creates the first schema (see Database schema).
+- `csp` (top level, not in `options`) overrides CSP directives per site. The default blocks third-party scripts; allow a CDN with, for example, `"csp": {"script-src": ["'self'", "https://cdn.example.org"]}`.
 
 `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` and `DATABASE_URL` reach PHP as environment variables (`getenv()`). A new release reloads PHP-FPM, so the new code is served at once.
 
@@ -94,13 +122,13 @@ In the site's declaration:
 | `node-app`, `mern`, `pern`, `python-app`, `django` | the owner: the site page shows how (turn on, add the line, release) |
 
 - The site's analytics page (`/sites/<name>/analytics`) shows 24 hours, 7, 30 or 90 days: five tiles with the change on the previous period, a visitors and pageviews chart, top pages, referrers, countries, devices, browsers and events. Until the first visit it shows the setup (automatic sites: nothing to do; apps: the line to add). Numbers are cached for one hour. Umami's own UI is not exposed.
-- The home page shows where visitors come from on a world map, with views for the world and each continent; hovering a country shows its visitors.
 - Nothing runs until a site turns analytics on. When the last one turns it off the service stops; the data is kept.
-- The webhost container's memory limit is 2 GB (a limit, not a reservation).
+- Visit data is kept forever by default. Installers can keep a number of months instead (`retention.analyticsMonths`, Settings, Retention): a daily clean-up (03:40) in the webhost container then deletes older visits.
+- Memory is the resource that matters: Umami and PostgreSQL run in the webhost container, whose memory limit is 2 GB at the default deployment size (a limit, not a reservation; see Sizing in INSTALL.md).
 
 ## Crawlers
 
-- Every site's access log names the known crawlers that visit, in a `crawler` field (`<id>:verified`, `claimed` or `unverified`). Crawlers do not run the analytics tracker, so they are not in the visitor numbers; the site page shows them for the last 7 days.
+- Every site's access log names the known crawlers that visit, in a `crawler` field (`<id>:verified`, `claimed` or `unverified`). Crawlers do not run the analytics tracker, so they are not in the visitor numbers; the site page shows them for the last 7 days: each verified, not who it says or not verifiable, with requests, refusals, top pages and whether it read `robots.txt`.
 - **Verified**: the request came from addresses the operator publishes, fetched less than 7 days ago. A crawler that claims a known name from outside those addresses is refused (403), whatever the policy. Operators that publish no addresses cannot be verified and are never refused as impostors.
 - `options.crawlers`, set in the portal or with `webhost-manager site modify <site> --set options.crawlers=no-training`:
 
@@ -134,10 +162,24 @@ The list is `website/crawlers.json`.
 - Sites are backed up nightly by the platform's backup job. Restore points are listed with `webhost-manager site backups <site> [--json]`.
 - `webhost-manager site restore <site> [--backup ID]` restores a deployed site in place; changes after the backup are lost.
 - A deleted site can be restored too: deleting archives it, so its backup goes back into its own container and it returns to the declaration from its saved record. Its private mirror and inspection result are kept for that, and its deploy token survives.
-- The same actions are in the portal, behind a confirm checkbox.
-- How long backups are kept: nightly backups older than the retention period (set under Settings, for example `5w`) are deleted by a daily clean-up, but the newest backup of a site always stays. The backups of a deleted site are kept for its restore window (30 days by default) and then deleted. Installers can turn the clean-up off under Settings, Retention, and can delete a single backup (not the newest) on the site's page. A deleted backup cannot be restored.
-- `webhost-manager backups prune` shows what the clean-up would delete; `--apply` deletes it.
-- Canaries (webhost's own test sites, one per runtime in use) are rebuilt from their config, so they are not backed up; the clean-up removes their restore points.
+- The portal offers the same actions behind a confirm checkbox.
+
+### Clean-up
+
+- Nightly backups older than the retention period (Settings, Retention, for example `5w`) are deleted by a daily clean-up (04:15, a user timer on the mothership). The newest backup of a site always stays.
+- The backups of a deleted site are kept for its restore window (30 days by default) and then purged.
+- Installers can delete a single backup (not the newest) on the site's page, and turn the clean-up off under Settings, Retention. A deleted backup cannot be restored.
+- `webhost-manager backups prune` shows what the clean-up would delete; `--apply` deletes it. With the clean-up off, `--apply` only previews.
+- Canaries (webhost's own test sites, one per runtime in use) are rebuilt from their config, so they are not backed up. They leave the nightly backup job (`backup-manager reconcile`, #972) and the clean-up removes their restore points.
+
+## Keeping sites small
+
+Sites and the webhost container keep little on their own disk:
+
+- The local journal is a short buffer, since the full stream is in Loki: at most 64 MB on disk and 16 MB in memory, kept for `retention.siteLogDays` days (default 7; Settings, Retention).
+- The site agent, the egress filter and the mirror log only events, so a run that changes nothing writes nothing.
+- A site keeps no git clone: the agent asks the mirror whether there is a new commit, and clones to a temporary directory only for one.
+- The apt package cache is not kept; the webhost container's cache holds the packages.
 
 ## What runs on your cluster
 
@@ -164,7 +206,7 @@ PHP, Node.js, Python, databases and WordPress exist only inside the sites that u
 
 - A TAPPaaS installation with a `dmz` zone, the proxy, and `logging` for logs.
 - A domain for each site. In a `wildcard` environment, names under the environment's domain use its certificate; any other name gets its own certificate, which needs port 80 open from the internet.
-- Each node's CPU must support AVX if you use `mern` (MongoDB 8).
+- `mern` (MongoDB 8) needs a CPU with AVX on every node that can host the site.
 
 ## Dependencies
 
@@ -173,21 +215,15 @@ PHP, Node.js, Python, databases and WordPress exist only inside the sites that u
 | `cluster:lxc` | the containers |
 | `network:proxy` | each site's public name and TLS |
 | `network:rules` | firewall rules |
+| `identity:accessControl` | the Authentik login in front of the portal |
 | `backup:vm` | daily backup of every site |
 | `logging:logs` (optional) | site and webhost logs in Loki |
 
 Sites also depend on this module's own `webhost:packages` service, which gives them their packages from the webhost container.
 
-## Learn more
-
-- Installation and first site: [INSTALL.md](./INSTALL.md)
-- Managing sites: [manager/webhost-manager/README.md](./manager/webhost-manager/README.md)
-- The declaration format: [website/declarations.schema.json](./website/declarations.schema.json), with [examples/](./examples/)
-- Why it is built this way: [ADR-webhost.md](./ADR-webhost.md); how: [DESIGN.md](./DESIGN.md)
-
 ## Deploying from CI
 
-Any CI (Forgejo Actions, Woodpecker, GitHub Actions) builds the site and pushes the built output to a release branch, e.g. `release`. The site's `source.ref` points at that branch; webhost picks it up within a minute, inspects and publishes it. Private repositories need a deploy token; see below.
+Any CI (Forgejo Actions, Woodpecker, GitHub Actions) builds the site and pushes the built output to a release branch, e.g. `release`. The site's `source.ref` points at that branch; webhost picks it up within a minute, inspects and publishes it. Private repositories need a deploy token (below).
 
 Minimal Woodpecker example:
 
@@ -217,3 +253,10 @@ webhost-manager site token <site>     # prompts; empty input removes it
 ```
 
 The token is `<token>` or `<user>:<token>` (a bare token is sent as user `x-access-token`, which Forgejo, Gitea and GitHub accept; GitLab deploy tokens need their user). It is kept in `~/.webhost-tokens/` on the mothership, readable only there, and given to the webhost container's mirror alone, as an `Authorization` header for the repository's host. Sites never see it, and the portal keeps no copy.
+
+## Learn more
+
+- Installation and first site: [INSTALL.md](./INSTALL.md)
+- Managing sites: [manager/webhost-manager/README.md](./manager/webhost-manager/README.md)
+- The declaration format: [website/declarations.schema.json](./website/declarations.schema.json), with [examples/](./examples/)
+- Why it is built this way: [ADR-webhost.md](./ADR-webhost.md); how: [DESIGN.md](./DESIGN.md)

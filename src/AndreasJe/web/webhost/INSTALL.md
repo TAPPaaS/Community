@@ -15,7 +15,7 @@ Primary audience: TAPPaaS admin.
 
 This creates the webhost container, in about four minutes.
 
-Each night the update also keeps one small test site for each kind of site you run (`canary-static`, `canary-php`, `canary-node`, `canary-python`), on the heaviest template you use for it. A new night's packages are tried on it before any real site gets them. It is created the night after the first site of that kind, removed when the last one goes, stays stopped except during the test, and needs no attention. With only static sites there is one: `canary-static`.
+Each night the update also keeps one small test site for each kind of site you run (`canary-static`, `canary-php`, `canary-node`, `canary-python`), on the heaviest template you use for it. A new night's packages are tried on it before any real site gets them. It is created the night after the first site of that kind, removed when the last one goes, stays stopped except during the test, and needs no attention. With only static sites there is one: `canary-static`. Canaries are rebuilt from their config, so they are not backed up.
 
 The install links the manager into `/home/tappaas/bin`; call it as `webhost-manager`.
 
@@ -48,14 +48,22 @@ Add each person:
 
     identity-manager user modify <user> --add-groups webhost
 
-- Members of `webhost` see only their own sites, at most 10.
-- Members of `installer` see and manage every site.
-- A new site's address defaults to `<name>.<domain>`; the person may tick "public on the internet".
-- The mothership picks up requests every minute (`webhost-portal-sync.timer`, a user timer). Check it with `systemctl --user status webhost-portal-sync.timer`; run it by hand with `webhost-manager portal sync`.
-- Backups past their retention are deleted once a day at 04:15 (`webhost-backups-prune.timer`, a user timer; `systemctl --user status webhost-backups-prune.timer`). Preview with `webhost-manager backups prune`; switch it off with `retention.prune: false` (Settings, Retention), after which the run only previews.
-
-- The site page has a Backups card and the home page lists deleted sites; restoring needs a confirm checkbox. Both use `webhost-manager site backups` and `site restore`.
+- Members of `webhost` see only their own sites, at most 10 (Settings changes the limit).
+- Members of `installer` see and manage every site, and get the Administration pages (Settings, Health).
+- A new site's address defaults to `<name>.<domain>`; the person may tick "public on the internet", or use a domain of their own. With several environments the form lists the domains by environment; installers choose which groups may use which environment under Settings, Environments.
+- The largest upload is 100 MB by default (`portal.maxUploadMb`, Settings, Limits).
 - The request page shows the result, the steps, a plain-language log and, only under "Show technical log", the full log. A failed create can be tried again from there; if it used an access token or a package, the form opens instead and asks for them again.
+
+Two user timers run on the mothership. Both need lingering, which the install enables.
+
+| Timer | When | What it runs |
+|---|---|---|
+| `webhost-portal-sync.timer` | every minute | `webhost-manager portal sync`: takes the portal's requests |
+| `webhost-backups-prune.timer` | daily, 04:15 | `webhost-manager backups prune --apply`: deletes backups past their retention |
+
+Check one with `systemctl --user status <timer>`. Preview the clean-up with `webhost-manager backups prune`; switch it off with `retention.prune: false` (Settings, Retention), after which the run only previews.
+
+The site page has a Backups card and the home page lists deleted sites; restoring needs a confirm checkbox. Both use `webhost-manager site backups` and `site restore`.
 
 ## Visitor analytics
 
@@ -64,6 +72,7 @@ Add each person:
 - Umami listens on `127.0.0.1:3000` inside the webhost container only. For its admin pages, open a tunnel from inside that container; the admin login is in `/etc/webhost/umami-admin.json`.
 - Files in the container: `/etc/webhost/umami.env`, `/etc/webhost/umami-admin.json` (both 0600), `/etc/webhost/portal-umami.json` (the portal's view-only account, 0640), `/etc/webhost/analytics-sites.json` (site to Umami website). Service: `webhost-analytics.service`.
 - A nightly dump (01:30) goes to `/srv/webhost/analytics/backup`, the last 14 kept, so the container's backup holds a consistent copy.
+- Visit data is kept forever by default. `retention.analyticsMonths` (Settings, Retention) keeps a number of months instead; a daily clean-up (03:40) in the container deletes older visits.
 
 ## Crawlers
 
@@ -112,7 +121,7 @@ Each template sets a starting size; a site's own `size` overrides it. The defaul
 | `lamp`, `pern`, `django` | 1 | 1 GB | 8–10 GB |
 | `wordpress`, `mern` | 2 | 2 GB | 10–12 GB |
 
-Sites are not sized by core's deployment size (ADR-044): each keeps the size its template or its declaration gives it. The webhost container follows the deployment size (cluster:lxc pairs in `webhost.json`):
+Sites are not sized by core's deployment size (ADR-044): each keeps the size its template or its declaration gives it. The webhost container follows the deployment size (`cluster:lxc` pairs in `webhost.json`). Memory matters most when analytics is on, since Umami and PostgreSQL run there; disk holds the package cache, the mirrors and the analytics data.
 
 | Deployment size | Cores | Memory | Disk |
 |---|---|---|---|
@@ -195,4 +204,4 @@ The sync service needs `~/bin` on its `PATH`; `install.sh` sets it. The service 
 `webhost-manager site backups <site>` lists restore points; `webhost-manager site restore <site> [--backup ID]` restores it, also after a delete. Changes after the backup are lost. `tests/e2e-restore.sh` exercises it.
 
 **Delete a site.**
-`webhost-manager site delete <site>` archives it: the container goes, its configuration stays (add `--remove` to drop that too). The site can be restored until its backups are purged; a site removed with `--remove` cannot. `module delete webhost` is refused while any site exists.
+`webhost-manager site delete <site>` archives it: the container goes, its configuration stays (add `--remove` to drop that too). The site can be restored until its backups are purged (after the restore window, 30 days by default); a site removed with `--remove` cannot. `module delete webhost` is refused while any site exists.

@@ -3,12 +3,12 @@
 | | |
 |---|---|
 | **Status** | **Proposed** — every decision is built and tested on a TAPPaaS cluster. |
-| **Version** | 0.14 |
+| **Version** | 0.15 |
 | **Date** | 2026-11-04 |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships. |
 | **Depends on** | ADR-007b (Apps), ADR-007f (Manager → Controller → Service), ADR-020 (declared-field change model), ADR-023 (proxy access rules), ADR-035 (module managers), ADR-038 (declarations; under review), ADR-039 (alert rules). |
-| **Changelog** | v0.14 (2026-11-24) — D29: sites are created in a TAPPaaS environment; per-environment access by group; own domains. v0.13 (2026-11-24) — D28: backups past their retention are deleted by webhost; deleted sites' backups purged after their window; installers can delete a backup; canaries are not backed up. v0.12 (2026-11-24) — D28 administration pages for installers: Settings, with retention, and Health. v0.11 (2026-11-24) — D11: local journals capped, routine site agent runs log nothing, sites keep no git clone. v0.10 (2026-11-24) — D11 rewritten: sites ship their journal through core's journal client (#903); D27 crawlers built; the webhost container's size pairs (core ADR-044) in D25. v0.9 (2026-11-23) — fallback table brought up to date with core: #910, #912 and #913 fixed, #896 closed, #911 filed, #897 and #899 restated. v0.8 (2026-11-04) — D27 crawlers are seen, verified and governed per site (proposed). v0.7 (2026-11-04) — D24 extended with the portal's second design: dashboard home, mobile-first layouts, one time format. v0.6 (2026-11-03) — D25 states how the line reaches pages and that toggling only reloads the site's web server; D26 a site's first schema comes from its release. v0.5 (2026-11-02) — D25 visitor analytics, bundled and off until a site asks. v0.4 (2026-10-31) — D24 a portal people can read on their own; D20 extended with the pull log. v0.3 (2026-10-31) — D21 data folders, D22 PHP-FPM reload, D23 deploy target; D19 and D7 checked against the code. v0.2 (2026-10-31) — D17 site portal, D18 release inspection; webhost-manager registered by the platform. v0.1 (2026-10-31) — first published version. |
+| **Changelog** | v0.15 (2026-11-24) — documents tidied; no decision changed. v0.14 (2026-11-24) — D29: sites are created in a TAPPaaS environment; per-environment access by group; own domains. v0.13 (2026-11-24) — D28: backups past their retention are deleted by webhost; deleted sites' backups purged after their window; installers can delete a backup; canaries are not backed up. v0.12 (2026-11-24) — D28 administration pages for installers: Settings, with retention, and Health. v0.11 (2026-11-24) — D11: local journals capped, routine site agent runs log nothing, sites keep no git clone. v0.10 (2026-11-24) — D11 rewritten: sites ship their journal through core's journal client (#903); D27 crawlers built; the webhost container's size pairs (core ADR-044) in D25. v0.9 (2026-11-23) — fallback table brought up to date with core: #910, #912 and #913 fixed, #896 closed, #911 filed, #897 and #899 restated. v0.8 (2026-11-04) — D27 crawlers are seen, verified and governed per site (proposed). v0.7 (2026-11-04) — D24 extended with the portal's second design: dashboard home, mobile-first layouts, one time format. v0.6 (2026-11-03) — D25 states how the line reaches pages and that toggling only reloads the site's web server; D26 a site's first schema comes from its release. v0.5 (2026-11-02) — D25 visitor analytics, bundled and off until a site asks. v0.4 (2026-10-31) — D24 a portal people can read on their own; D20 extended with the pull log. v0.3 (2026-10-31) — D21 data folders, D22 PHP-FPM reload, D23 deploy target; D19 and D7 checked against the code. v0.2 (2026-10-31) — D17 site portal, D18 release inspection; webhost-manager registered by the platform. v0.1 (2026-10-31) — first published version. |
 
 This is a living document: a decision is changed in place, its status updated and the change noted in the changelog. How each decision is built is in [DESIGN.md](DESIGN.md).
 
@@ -30,7 +30,7 @@ TAPPaaS needs a way to host many small websites: static sites from a git reposit
 
 Each site is an unprivileged LXC (`kind: lxc`) in the `dmz` zone, created by `cluster:lxc` from the stock Debian 13 template. No device passthrough, no privileged containers. `nesting=1` stays on: without it systemd boots degraded.
 
-Sites take VMIDs from 6300–6499 until core offers VMID ranges (#895/#294).
+Sites take VMIDs from the manager's `siteVmidRange` (default 6300–6499) until core offers VMID ranges (#895/#294).
 
 ### D3 — A declaration per site
 
@@ -87,9 +87,18 @@ Template `adminPaths` (e.g. `/wp-admin`) answer 403 unless the client is in a pr
 
 ### D11 — Sites ship their journal through core's client
 
-Each site and the webhost container ship their journal to Loki through core's journal client (Alloy, `logging:logs`, core issue #903). Core applies it at each update; the module applies it too at a site's install, so a new site ships from the start; the client brings core's 5-minute heartbeat line. The client's package comes from Grafana's repository. A site reaches it through the webhost container's apt cache, which passes that one host through and nothing else, so sites still have no internet egress (D8; the egress rules allow the logging host's ports 3101 and 3120).
+Each site and the webhost container ship their journal to Loki through core's journal client (Alloy, `logging:logs`, core issue #903).
 
-Local journals are a short buffer, since Loki holds the stream. Every site and the webhost container get a journald drop-in (`50-webhost.conf`): `SystemMaxUse=64M`, `RuntimeMaxUse=16M`, `MaxRetentionSec` from `retention.siteLogDays` of the manager declaration (default 7 days); it is applied on every install and update, with one vacuum. The agent, egress and mirror units run with `LogLevelMax=notice`, so systemd's per-run Started/Finished lines are not written, and the scripts log only events: a run that changes nothing writes nothing. Every alert line (`rollback`, `content-pull-failed`, `egress-not-applied`, `mirror-failed`, `inspection-blocked`) is logged at notice or above, and systemd's `Failed` lines for a failing unit are warnings, which pass the filter. Sites keep no downloaded packages (apt `Keep-Downloaded-Packages "false"`; the webhost's apt cache holds them) and no git clone: the agent polls the mirror with `ls-remote`, clones into a temporary directory only for a new commit, exports it and removes the clone (the mirror speaks dumb HTTP, which has no shallow fetch).
+- Core applies it at each update; the module applies it too at a site's install, so a new site ships from the start. The client brings core's 5-minute heartbeat line.
+- The client's package comes from Grafana's repository. A site reaches it through the webhost container's apt cache, which passes that one host through and nothing else, so sites still have no internet egress (D8; the egress rules allow the logging host's ports 3101, 3111 and 3120).
+
+Local journals are a short buffer, since Loki holds the stream, and a site's disk does not fill up with its own logs:
+
+- Every site and the webhost container get a journald drop-in (`50-webhost.conf`): `SystemMaxUse=64M`, `RuntimeMaxUse=16M`, `MaxRetentionSec` from `retention.siteLogDays` of the manager declaration (default 7 days). It is applied on every install and update, with one vacuum.
+- The agent, egress and mirror units run with `LogLevelMax=notice`, so systemd's per-run Started/Finished lines are not written, and the scripts log only events: a run that changes nothing writes nothing.
+- Every alert line (`rollback`, `content-pull-failed`, `egress-not-applied`, `mirror-failed`, `inspection-blocked`) is logged at notice or above, and systemd's `Failed` lines for a failing unit are warnings, which pass the filter.
+- Sites keep no downloaded packages (apt `Keep-Downloaded-Packages "false"`; the webhost's apt cache holds them).
+- Sites keep no git clone: the agent polls the mirror with `ls-remote`, clones into a temporary directory only for a new commit, exports it and removes the clone (the mirror speaks dumb HTTP, which has no shallow fetch).
 
 Core pins the client's version, outside the module's package snapshots (D6, D7): the canary does not try it, and it moves when core moves.
 
@@ -105,7 +114,7 @@ A site with no `public.tls` follows its environment's `dnsMode`. In a `wildcard`
 
 ### D14 — `webhost-manager` drives sites from one declaration
 
-A manager per ADR-035 (`webhost-manager`, `--help --json`) owns `site add|list|show|modify|delete|quarantine`, `media sync` and `snapshots build|list`. Its declaration lists the sites. The webhost update reconciles that list: new sites are added, changed sites modified (immutable fields refused), removed sites reported as orphaned and deleted only with `prune: true`. Quarantine suspends a site, revokes its content access and keeps its disk.
+A manager per ADR-035 (`webhost-manager`, `--help --json`) owns the `site` verbs (add, list, show, modify, delete, secret, token, backups, restore, quarantine, release), `media sync`, `template`, `snapshots`, `analytics sync`, `portal sync`, `backups prune`, `reconcile` and `validate`. Its declaration lists the sites. The webhost update reconciles that list: new sites are added, changed sites modified (immutable fields refused), removed sites reported as orphaned and deleted only with `prune: true`. Quarantine suspends a site, revokes its content access and keeps its disk.
 
 The declaration is `config/declarations/<instance>/webhost-manager.json`, with the schema `manager/webhost-manager/schema.json` in ADR-038's subset. Each site's own declaration (`config/declarations/<site>/website.json`) is written from its entry. A site whose entry does not validate is blocked with the path at fault; the other sites go on.
 
@@ -172,7 +181,7 @@ The intent in Context stands: no build step, no editor, no shell in the site. Te
 
 The portal is redesigned for people who are not experts. It shares the look of the TAPPaaS console but stays a standalone app: it does not join the console's navigation. Every page opens with a sentence that states the situation. The pipeline is a stepper with a line on what each step does. A failed or blocked request says in plain words what happened, what to do next and that a live site is unaffected, with the log as a secondary detail. The portal holds a plain explanation and fix for each inspection rule.
 
-The home page is a Sites dashboard with analytics folded in, not a separate page. Layouts are mobile-first and follow the width of their container. Every time is relative, with the exact UTC time on hover. Technical detail shows only behind "Show technical log".
+The home page is a Sites dashboard with analytics folded in, not a separate page: what needs a person, visitor numbers, a world map of where visitors come from (with views for each continent) and the sites list. A user menu behind the signed-in name shows the role and Log out. Layouts are mobile-first and follow the width of their container. Every time is relative, with the exact UTC time on hover. Technical detail shows only behind "Show technical log".
 
 The portal's CSP stays as it was: no scripts, no web fonts. Forms change through CSS `:has()`, and restore and delete rely on browser validation plus the checks on the server.
 
@@ -183,6 +192,8 @@ A failed create can be tried again (`POST /requests/<id>/retry`). The new reques
 Webhost counts visitors for the sites it hosts with Umami: cookie-free, and one instance for every site. It is bundled in the webhost container, not a module of its own, so the hosting package stays one thing to install and one owner. Umami comes from nixpkgs, built on the mothership and copied into the container as a closure, the same way pinned components arrive (D6); PostgreSQL is Debian's. Nothing runs until the first site turns analytics on, and it stops when the last one turns it off; the data stays.
 
 A site's own web server proxies `/_a/` to the webhost container, so the tracker is first-party: the site's CSP stays `'self'`, and no visitor talks to a third party. Owners switch analytics per site in the portal; the switch only reloads that site's web server, with no update or restart. The script line reaches the pages by runtime: the site agent inserts it into the HTML of each release for static sites, a PHP-FPM prepend hook inserts it into HTML responses for PHP sites, and owners of Node and Python apps add it themselves. The portal shows the numbers from Umami's API under its own Analytics page, through a read-only Umami account; owners never log in to Umami, and the portal never holds its admin account. Visit data is dumped nightly inside the container, so the container's backup holds a consistent copy.
+
+Visit data is kept forever by default; `retention.analyticsMonths` (D28) keeps a number of months instead.
 
 The container's memory limit is 2 GB (the medium size, core ADR-044; the small and large pairs in `webhost.json` are 1 GB and 4 GB, with 1 or 2 cores and 16 or 48 GB of disk), which is a limit, not a reservation. It is sized for a few dozen sites and around a million page views a month in total; a busier cluster gives the container more cores first.
 
@@ -206,10 +217,27 @@ This is crawler control, not a web application firewall: attack patterns are sto
 
 The portal has an Administration group, shown and served to members of `admin_groups` (`installer`) only; everyone else gets the 403 page. It holds two pages and keeps D17's rule: the portal holds no rights.
 
-- **Settings** (`/admin/settings`) edits what the manager declaration holds: `portal.siteLimit` (1 to 100, default 10) and `portal.maxUploadMb` (10 to 2000, default 100), `snapshotRefresh`, the `siteDefaults` options `analytics` and `crawlers`, and `prune`. Saving writes a request of kind `webhost-settings` with only the changed, whitelisted fields. The sync re-checks that the requester is in the admin groups, validates ranges and values, rewrites the declaration through the manager's own validated write (`hm_write`), hands the portal its new `portal.json` at once and records the change in the request log. A declaration that does not validate is left as it was and the request is rejected with the reason. Groups, the VMID range, runtimes and template sources are shown read-only.
-- Limits and snapshot refresh change nothing running. A changed `siteDefaults` value applies to every site that does not set its own, new and existing alike; those sites are rendered again and their web servers reload without restart. `prune` is shown with a warning, since it archives sites that are no longer listed.
-- **Retention** (`retention` in the declaration, edited on the same page). `siteBackups` (a period such as `5w`, 1 week to 10 years; m = 30 days, y = 365 days; empty: each site's own policy, as `backup-manager resolve` gives it) is put on every site's backup policy with `backup-manager modify --retention`, and on each new site. The platform only records a per-guest value, so webhost enforces it for its own guests (below). `deletedSiteBackups` (days, default 30) sets how long the portal lists a deleted site for restore and accepts its restore; after that its backups are purged. `analyticsMonths` (0 to 60, default 0 = keep forever) drives a daily timer in the webhost container (`webhost-analytics-prune`) that deletes older visits from Umami in one transaction and logs the counts; at 0 it does nothing. `siteLogDays` (1 to 30, default 7) is the local journal retention in each site container; all logs are also kept centrally.
-- **Enforcement** (`retention.prune`, boolean, default true; `lib/backups.sh`). A daily user timer on the mothership (04:15) runs `webhost-manager backups prune --apply`. It deletes a restore point of a declared site or canary when it is older than the site's retention (the declaration's `siteBackups`, else the policy's), always keeping the newest `MIN_KEEP` (1) restore points of each guest, so the newest backup of a live site is never deleted. Canaries are rebuilt from their config and are not backed up: every update sets `backup.enabled` false and drops their `backup:vm` opt-in (`backup-manager modify`, `backup-manager delete`, then `backup-manager reconcile --apply`, which takes them out of the shared job, #972), and the clean-up deletes all of a canary's restore points, the newest included. For a deleted site whose record is older than `deletedSiteBackups` days it runs `backup-manager purge <vmid> --yes` and removes the record, but only when no guest and no declared site uses that VMID. Only VMIDs inside `siteVmidRange` that belong to a declared site, a canary or a deleted-site record are ever touched; every action is checked again at execution. A single restore point is deleted with `pvesm free <volid>` on the node that hosts the container; each deletion is logged (`backup-pruned site= vmid= volid= age=`, tag `tappaas-webhost`, priority notice). With `prune` off the timer run only previews. `webhost-manager backups prune` without `--apply` always previews. The backup server reclaims the space with its own garbage collection (daily 03:00 on the platform datastore), so freed chunks go with the next run after the deletion. The Health page shows the next clean-up (counts and size; the plan is computed at most every 6 hours by the sync).
+- **Settings** (`/admin/settings`) edits what the manager declaration holds:
+  - `portal.siteLimit` (1 to 100, default 10) and `portal.maxUploadMb` (10 to 2000, default 100)
+  - `snapshotRefresh`, the `siteDefaults` options `analytics` and `crawlers`, and `prune`
+  - retention (below) and the groups per environment (D29)
+  - Saving writes a request of kind `webhost-settings` with only the changed, whitelisted fields. The sync re-checks that the requester is in the admin groups, validates ranges and values, rewrites the declaration through the manager's own validated write (`hm_write`), hands the portal its new `portal.json` at once and records the change in the request log. A declaration that does not validate is left as it was and the request is rejected with the reason.
+  - Groups, the VMID range, runtimes and template sources are shown read-only.
+- **What a change does.** Limits and snapshot refresh change nothing running. A changed `siteDefaults` value applies to every site that does not set its own, new and existing alike; those sites are rendered again and their web servers reload without restart. `prune` is shown with a warning, since it archives sites that are no longer listed.
+- **Retention** (`retention` in the declaration, edited on the same page):
+  - `siteBackups`: a period such as `5w`, 1 week to 10 years (m = 30 days, y = 365 days); empty means each site's own policy, as `backup-manager resolve` gives it. It is put on every site's backup policy with `backup-manager modify --retention`, and on each new site. The platform only records a per-guest value, so webhost enforces it for its own guests (below).
+  - `deletedSiteBackups`: days (1 to 365, default 30) the portal lists a deleted site for restore and accepts its restore; after that its backups are purged.
+  - `analyticsMonths`: 0 to 60, default 0 = keep forever. A daily timer in the webhost container (`webhost-analytics-prune`, 03:40) deletes older visits from Umami in one transaction and logs the counts; at 0 it does nothing.
+  - `siteLogDays`: 1 to 30, default 7; the local journal retention in each site container (D11). All logs are also kept centrally.
+- **Enforcement** (`retention.prune`, boolean, default true; `lib/backups.sh`). A daily user timer on the mothership (04:15) runs `webhost-manager backups prune --apply`.
+  - Restore points: it deletes a restore point of a declared site or canary when it is older than the site's retention (the declaration's `siteBackups`, else the policy's). It always keeps the newest `MIN_KEEP` (1) of each guest, so the newest backup of a live site is never deleted.
+  - Canaries: they are rebuilt from their config and are not backed up. Every update sets `backup.enabled` false and drops their `backup:vm` opt-in (`backup-manager modify`, `backup-manager delete`, then `backup-manager reconcile --apply`, which takes them out of the shared job, #972). The clean-up deletes all of a canary's restore points, the newest included.
+  - Deleted sites: for a record older than `deletedSiteBackups` days it runs `backup-manager purge <vmid> --yes` and removes the record, but only when no guest and no declared site uses that VMID.
+  - Safety: only VMIDs inside `siteVmidRange` that belong to a declared site, a canary or a deleted-site record are ever touched; every action is checked again at execution.
+  - A single restore point is deleted with `pvesm free <volid>` on the node that hosts the container; each deletion is logged (`backup-pruned site= vmid= volid= age=`, tag `tappaas-webhost`, priority notice).
+  - With `prune` off the timer run only previews. `webhost-manager backups prune` without `--apply` always previews.
+  - The backup server reclaims the space with its own garbage collection (daily 03:00 on the platform datastore), so freed chunks go with the next run after the deletion.
+  - The Health page shows the next clean-up (counts and size; the plan is computed at most every 6 hours by the sync).
 - **Manual delete.** An installer sees a Delete control on a site's Backups, for every backup except the newest, behind a confirm checkbox. It files a request of kind `backup-delete` (`site`, `volid`); the sync re-checks the installer group, that the volume belongs to the site's VMID and is not the newest, and deletes it through the same code. Owners cannot.
 - **Health** (`/admin/health`) is read-only. Each sync writes `/srv/webhost/portal/health.json`: package snapshots per runtime (lock, age, last candidate on the canary, halted rollout), the mirror timer and its last result, visitor analytics, the age of the crawler address ranges, requests waiting and failed, uploads and container disk, and, from `backups.json`, sites without a recent backup. The slow part (the journal) is kept for ten minutes. Each card says "ok" or "needs attention" and when it was checked.
 
@@ -226,20 +254,20 @@ A site is installed into a TAPPaaS environment: `environment` in its declaration
 
 ## Fallbacks for core gaps
 
-Each row is retired when its issue lands.
+Each row is retired when the gap is closed upstream.
 
-| Gap | Issue | In use until then |
+| Gap | Upstream state | What the module does |
 |---|---|---|
-| Per-guest backup retention | platform records it only | webhost deletes its own guests' expired restore points (D28) |
-| A guest leaving the backup job | #972, fixed upstream: `backup-manager reconcile --apply` takes it out | until the platform has the fix, canaries stay in the nightly job and the clean-up deletes their restore points |
+| Per-guest backup retention | the platform records the value only and deletes nothing | webhost deletes its own guests' expired restore points (D28) |
+| A guest leaving the backup job | #972, fixed: `backup-manager reconcile --apply` takes a guest with backups off out of the job | canaries have backups off and are reconciled out of the job; the clean-up deletes any restore points they have (D28) |
 | Container volumes | #894 (open) | site data on the root disk |
-| VMID ranges | #895 / #294 (open) | own range 6300–6499, `--vmid` |
+| VMID ranges | #895 / #294 (open) | the manager's `siteVmidRange` (default 6300–6499), `--vmid` |
 | Linked clones | #898 (open) | full creates |
 | HA for containers | #900 (open) | recreate from config and backup |
 | Module-owned config fields that validate | #899 (open; ADR-038 on hold for the manager and controller redesign) | webhost validates `options`; `lib/declaration.jq`, ADR-038 D1's subset |
 | Per-module egress below the zone | #911 (open) | nftables in the guest (D8) |
 | Extra hostnames, redirects and wildcard routes | #897 (open, design agreed; path routes rejected) | a hostname per site |
-| The site's CA on containers without SSH | to be filed | the module installs the CA bundle through `pct exec` (D11) |
+| The site's CA on containers without SSH | not filed yet | the module installs the CA bundle through `pct exec` (D11) |
 
 Retired:
 
@@ -257,5 +285,5 @@ Retired:
 - Package updates arrive at most once a day, after a canary, and never on a site that has not passed through the canary's snapshot.
 - The webhost container is a dependency of every site. If it is down, sites keep serving but cannot install, update or publish new content.
 - One suspended canary per runtime in use costs its disk at all times and its CPU and memory during the nightly snapshot run. A cluster with only static sites has one.
-- With analytics on, the webhost container holds data that cannot be rebuilt from git and config: its backup and a restore of it now matter, and a restore rolls the visit data back with it.
+- With analytics on, the webhost container holds data that cannot be rebuilt from git and config: its backup and a restore of it matter, and a restore rolls the visit data back with it.
 - The portal is the first web face for people who are not administrators. It can only request sites, and every release still passes inspection.
