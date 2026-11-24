@@ -47,7 +47,7 @@ def fake(path, ttl=3600):
     return (NOW, [{"x": "", "y": 50}])
 
 
-def render(sites, counting=(), admin=False, user="ann", backups=None, cached=fake, verdicts=None):
+def render(sites, counting=(), admin=False, user="ann", backups=None, cached=fake, verdicts=None, query=None):
     for s in sites:
         s["analytics"] = s["name"] in counting
     wj(f"{WORK}/portal/sites.json", sites)
@@ -62,7 +62,7 @@ def render(sites, counting=(), admin=False, user="ann", backups=None, cached=fak
     h.server = type("S", (), {"conf": {"templates": [{"name": "static", "label": "Static files"}]}})
     h.send = lambda code, body, *a, **k: got.update(code=code, body=body)
     who = {"user": user, "groups": ["installer" if admin else "webhost"], "admin": admin, "csrf": "c"}
-    h.home(who)
+    h.home(who, query)
     return got["body"]
 
 
@@ -146,6 +146,20 @@ check("deleted-sites-restore-link", "/deleted/old-landing/restore" in page and "
 page = render([], backups=gone)
 t = text(page)
 check("empty-state", "No sites yet." in t and "Create your first site" in t and "A site made of files" in t and "Needs a person" not in t)
+
+# the world map: one path per country, titles carry the count, regions change the viewBox
+import portal_geo
+html = portal_home.world_map({"DK": 3915, "DE": 10}, 3925, query={"period": ["30d"]})
+check("map-one-path-per-country", html.count("<path ") == len(portal_geo.PATHS) > 200)
+check("map-dk-title", re.search(r'<title>[^<]*: 3,915 visitors \(100%\)</title>', html) is not None and ": no visitors</title>" in html)
+check("map-region-link-keeps-query", 'href="?period=30d&amp;map=europe"' in html and html.count("aria-current") == 1)
+vb = lambda h: re.search(r'viewBox="([^"]+)"', h).group(1)
+check("map-europe-viewbox", vb(portal_home.world_map({}, 1, "europe")) != vb(html) and vb(portal_home.world_map({}, 1, "europe")) == " ".join(map(str, portal_geo.REGIONS["europe"])))
+check("map-unknown-region-is-world", vb(portal_home.world_map({}, 1, "mars")) == vb(html) == " ".join(map(str, portal_geo.REGIONS["world"])))
+check("map-no-script", "<script" not in html and re.search(r"\son[a-z]+=", html) is None)
+
+page = render(mine, counting=["alpha"], query={"map": ["europe"]})
+check("home-map-param-reaches-map", f'viewBox="{" ".join(map(str, portal_geo.REGIONS["europe"]))}"' in page and "Where visitors come from" in page)
 
 print("")
 sys.exit(1 if fails else 0)

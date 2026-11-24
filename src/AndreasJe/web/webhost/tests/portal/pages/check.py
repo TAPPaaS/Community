@@ -5,7 +5,7 @@ usage: check.py <chromium-binary> <rendered-dir> [page-glob]
 - CSP: each page is served with the portal's real Content-Security-Policy header and loaded;
   any CSP violation in the console is reported.
 - Width: each page is served without CSP and with a measuring script appended (local check
-  only), at 390 and 1440 px; it reports horizontal page overflow and the widest offenders.
+  only), at 390, 1100 and 1440 px; it reports horizontal page overflow and the widest offenders.
 - Screenshots of every page at both widths go to <rendered-dir>/shots/.
 """
 import glob, http.server, json, os, re, subprocess, sys, threading
@@ -13,7 +13,7 @@ import glob, http.server, json, os, re, subprocess, sys, threading
 CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 MEASURE = """<script>
 addEventListener('load',()=>{const w=innerWidth,d=document.documentElement;const bad=[];
-for(const e of document.querySelectorAll('body *')){const r=e.getBoundingClientRect();
+for(const e of document.querySelectorAll('body *')){if(e.ownerSVGElement)continue;const r=e.getBoundingClientRect();
  if(r.right>w+1&&r.width>0){bad.push((e.className||e.tagName)+':'+Math.round(r.right));}
  if(e.scrollWidth>e.clientWidth+1&&getComputedStyle(e).overflowX.match(/auto|scroll/)){bad.push('SCROLLS:'+(e.className||e.tagName));}}
 const o=document.createElement('pre');o.id='__m';o.textContent=JSON.stringify({w,sw:d.scrollWidth,bad:[...new Set(bad)].slice(0,8)});
@@ -55,7 +55,7 @@ for p in pages:
                         "--dump-dom", f"{base}/{rel}"], capture_output=True, text=True, timeout=60)
     csp = sorted({m.strip()[:160] for m in re.findall(r"(Refused to [^\n]*|violates the following Content Security Policy[^\n]*)", r.stderr)})
     line = []
-    for w in (390, 1440):
+    for w in (390, 1100, 1440):
         r = subprocess.run([chrome, *flags, f"--window-size={max(w, 520)},1200", "--dump-dom", f"{base}/w/{w}/m/{rel}"], capture_output=True, text=True, timeout=60)
         m = re.search(r'<pre id="__m">(.*?)</pre>', r.stdout, re.S)
         info = json.loads(m.group(1).replace("&quot;", '"')) if m else {"sw": "?", "bad": ["no measurement"]}

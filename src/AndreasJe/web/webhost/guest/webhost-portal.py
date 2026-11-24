@@ -194,7 +194,7 @@ class Portal(BaseHTTPRequestHandler):
         if not who:
             return
         if path == "/":
-            return self.home(who)
+            return self.home(who, parse_qs(url.query))
         m = re.fullmatch(r"/sites/([a-z][a-z0-9-]{0,30})/analytics", path)
         if m:
             return self.site_analytics(who, m.group(1), parse_qs(urlparse(self.path).query))
@@ -234,8 +234,8 @@ class Portal(BaseHTTPRequestHandler):
         self.fail(404, "No such page.")
 
     # ── pages (bodies in portal_*.py) ──
-    def home(self, who):
-        return portal_home.home(self, who)
+    def home(self, who, query=None):
+        return portal_home.home(self, who, query)
 
     def new(self, who, error="", values=None, query=None):
         return portal_new.new(self, who, error, values, query)

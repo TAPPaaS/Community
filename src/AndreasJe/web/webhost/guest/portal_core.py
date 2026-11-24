@@ -175,9 +175,6 @@ form:has(input:invalid) .guarded,form:has(input:invalid) .guarded:hover{backgrou
 @container (min-width:560px){.heat.h24{display:grid}.heat.h3{display:none}}
 .s0{background:var(--s0)}.s1{background:var(--s1)}.s2{background:var(--s2)}.s3{background:var(--s3);color:#fff}.s4{background:var(--s4);color:#fff}
 .legend{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px;color:var(--mute)}.legend i{display:inline-block;width:18px;height:12px;border-radius:3px}
-.tmap{--g:1px;display:grid;grid-template-columns:repeat(20,minmax(0,1fr));grid-template-rows:repeat(10,calc((100cqw - 19 * var(--g)) / 20));gap:var(--g);max-width:676px}
-.tmap span{border-radius:3px;display:flex;align-items:center;justify-content:center;overflow:hidden;font:600 7px var(--mono)}
-@container (min-width:520px){.tmap{--g:4px}.tmap span{border-radius:6px;font-size:10px}}
 /* the sites list: one set of markup, cards below 760 px of the list's own width, a table from there */
 .frame{container-type:inline-size}
 .tbl{display:flex;flex-direction:column;gap:12px}.ttl{margin:0}.hd{display:none}
@@ -189,10 +186,10 @@ form:has(input:invalid) .guarded,form:has(input:invalid) .guarded:hover{backgrou
 .c-fold summary{min-height:44px;display:flex;align-items:center;padding:0;cursor:pointer;color:var(--acc);font-weight:600;font-size:13px}
 .c-act .btn{width:100%}.c-act .btn:not(.pri){background:var(--card);color:var(--ink);border-color:var(--field)}
 .wide-label{display:none}.off{font-size:13px;color:var(--mute)}
-@container (min-width:760px){
+@container (min-width:1000px){
 .tbl{gap:0;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}.ttl{padding:16px 20px 8px}
 .hd,.rw{display:grid;grid-template-columns:minmax(180px,1.5fr) 70px minmax(160px,1.4fr) minmax(210px,1.6fr) 44px 140px 80px;grid-template-areas:"name state rel vis now bk act";gap:12px;align-items:center;padding:12px 20px}
-.tbl.inst .hd,.tbl.inst .rw{grid-template-columns:minmax(160px,1.4fr) 70px 70px minmax(150px,1.3fr) minmax(200px,1.5fr) 44px 130px 80px;grid-template-areas:"name own state rel vis now bk act"}
+.tbl.inst .hd,.tbl.inst .rw{grid-template-columns:minmax(150px,1.4fr) 70px 70px minmax(140px,1.3fr) minmax(180px,1.5fr) 44px 120px 80px;grid-template-areas:"name own state rel vis now bk act"}
 .hd{font-size:12px;color:var(--mute);border-bottom:1px solid var(--line)}
 .rw{border:0;border-radius:0;border-bottom:1px solid var(--div)}.rw.attn{order:0}.rw:last-child{border-bottom:0}
 .c-say,.c-fold,.own-inline{display:none}.c-rel,.c-now,.c-bk{display:block}

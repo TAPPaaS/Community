@@ -19,11 +19,12 @@ def run(api):
 
     def page(name, title, counting, **kw):
         setup(counting, kw.pop("extra", ()), kw.pop("backups", None))
-        return api.render(name, title, "home", **kw)
+        return api.render(name, title, "home", *kw.pop("args", ()), **kw)
 
     every = ["portfolio", "shop", "blog", "api", "docs"]
     page("50-home-analytics-all", "Sites dashboard: every site counts (owner)", every)
     page("51-home-analytics-some", "Sites dashboard: one site counts (owner)", ["portfolio"])
+    page("50b-home-map-europe", "Sites dashboard: map zoomed to Europe", every, args=({"map": ["europe"]},))
     page("52-home-analytics-two", "Sites dashboard: two of five count (owner)", ["portfolio", "shop"])
     page("53-home-analytics-none", "Sites dashboard: no site counts (owner)", [])
     page("54-home-analytics-all-installer", "Sites dashboard: every site counts (installer, Owner column)", every + ["notes"], admin=True,

@@ -4,21 +4,23 @@ import re
 import time
 import urllib.error
 import portal_core
+from urllib.parse import urlencode
+from portal_geo import H as MAP_H, PATHS, REGIONS, W as MAP_W
 from portal_core import (DAYS, INSPECT, LIVE_STATES, Umami, attn_row, backups, blocked_rules, change, country, day, duration, esc, hour_window,
                          load, meter_list, mono, page, parse_ts, pill, plural, rule_title, sparkline, stamp, stamp_text, ago, tile)
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 STALE_BACKUP = 48 * 3600
-# One square per country: (code, column, row) on a 20 by 10 grid.
-GEO = [("IS", 8, 1), ("NO", 11, 1), ("SE", 12, 1), ("FI", 13, 1), ("CA", 3, 2), ("IE", 9, 2), ("GB", 10, 2), ("DK", 11, 2), ("EE", 13, 2), ("RU", 15, 2),
-       ("US", 3, 3), ("BE", 9, 3), ("NL", 10, 3), ("DE", 11, 3), ("PL", 12, 3), ("LT", 13, 3), ("UA", 14, 3), ("MX", 3, 4), ("FR", 10, 4), ("CH", 11, 4),
-       ("AT", 12, 4), ("CZ", 13, 4), ("CN", 17, 4), ("KR", 18, 4), ("JP", 19, 4), ("CO", 4, 5), ("PT", 9, 5), ("ES", 10, 5), ("IT", 11, 5), ("GR", 12, 5),
-       ("TR", 13, 5), ("IN", 16, 5), ("BR", 5, 6), ("MA", 10, 6), ("EG", 12, 6), ("IL", 13, 6), ("AE", 14, 6), ("SG", 17, 6), ("AR", 5, 7), ("NG", 10, 7),
-       ("KE", 12, 7), ("ID", 18, 7), ("ZA", 11, 9), ("AU", 19, 9), ("NZ", 20, 10)]
 DOING_NOW = {"create": "Creating", "restore": "Restoring", "delete": "Deleting", "analytics": "Changing analytics for", "dbinit": "Loading the database file for",
              "token": "Saving the access token for"}
 DOING = {"create": "Creating the site", "restore": "Restoring from a backup", "delete": "Deleting the site", "analytics": "Changing analytics",
          "dbinit": "Loading the database file", "token": "Saving the access token"}
+
+MAP_CSS = (".mapcols>.mapwrap{max-width:900px}.wmap{display:block;width:100%;height:auto;max-height:480px}.wmap path{stroke:var(--card);stroke-width:.6px;vector-effect:non-scaling-stroke}"
+           ".wmap .s0{fill:var(--s0)}.wmap .s1{fill:var(--s1)}.wmap .s2{fill:var(--s2)}.wmap .s3{fill:var(--s3)}.wmap .s4{fill:var(--s4)}"
+           ".wmap path:hover{stroke:var(--ink);stroke-width:1.2px}.regions{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}"
+           ".regions a{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;border-radius:99px;font-size:13px;font-weight:600;background:var(--div);color:var(--notetx);text-decoration:none}"
+           ".regions a[aria-current]{background:var(--acc);color:#fff}")
 
 CSS = """<style>
 .hhead{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:flex-end}.hhead>div{flex:1 1 420px;min-width:0}
@@ -26,14 +28,14 @@ CSS = """<style>
 .live-row{display:grid;grid-template-columns:minmax(70px,30%) minmax(0,1fr) 28px;gap:10px;align-items:center}.live-row .mono{font-size:13px;overflow-wrap:anywhere}.live-row b{text-align:right;font-weight:600}
 .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}.pair>div{padding:12px 14px;border-radius:12px;background:var(--soft)}
 .scope{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px}.scope>div{flex:1 1 360px;min-width:0}
-.mapcols{display:flex;flex-wrap:wrap;gap:20px 24px;align-items:flex-start}.mapcols>.tmapwrap{flex:999 1 400px;min-width:0}.mapcols>div:last-child{flex:1 1 260px;min-width:0}
+.mapcols{display:flex;flex-wrap:wrap;gap:20px 24px;align-items:flex-start}.mapcols>.mapwrap{flex:999 1 400px;min-width:0}.mapcols>div:last-child{flex:1 1 260px;min-width:0}
 .between{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px}
 .delrow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;padding:12px 14px;border-radius:12px;background:var(--soft)}.delrow>div{min-width:0}
 .howto{font-size:13px;color:var(--mute)}.howto summary{font-weight:400}
 ul.kinds{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
 ul.kinds li{padding:16px;border-radius:12px;background:var(--soft);border:1px solid var(--div);display:flex;flex-direction:column;gap:6px;min-width:0}
 ul.kinds b{font-weight:600;font-size:16px}
-</style>"""
+""" + MAP_CSS + "</style>"
 
 KINDS = (
     ('<path d="M7 3h10l5 5v17H7z" fill="none" stroke="#1f6b4f" stroke-width="1.8" stroke-linejoin="round"/><path d="M17 3v5h5M11 14h7M11 18h7" fill="none" stroke="#1f6b4f" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -216,7 +218,7 @@ def sites_list(h, who, sites, insp, flagged, state, nums):
         last = newest_backup(name)
         stale = last is None or time.time() - last > STALE_BACKUP
         bk = f'<span class="{"down" if stale else ""}" style="font-size:13px">{ago(last) if last else "None yet"}</span>'
-        owner = esc(s.get("owner") or "None")
+        owner = esc(s["owner"]) if s.get("owner") else '<span class="off">Not set</span>'
         rows += (f'<div class="rw{" attn" if kind else ""}" role="row"><div class="c-name" role="cell"><a class="mono" href="{link}" style="color:var(--ink);font-weight:500;font-size:15px">{esc(name)}</a>'
                  f'<div class="src">{esc(s.get("domain", ""))} · {esc(template_name(h, s))}' + (f'<span class="own-inline"> · {owner}</span>' if inst else "") + "</div></div>"
                  + (f'<div class="c-own" role="cell">{owner}</div>' if inst else "")
@@ -274,17 +276,26 @@ def hour_grid(counts):
     return f'<div class="heatwrap" aria-hidden="true">{h24}{h3}</div>', busy
 
 
-def tile_map(countries, total):
+REGION_NAMES = {"world": "World", "europe": "Europe", "north-america": "North America", "south-america": "South America", "africa": "Africa", "asia": "Asia", "oceania": "Oceania"}
+
+
+def world_map(countries, total, region="world", query=None):
+    region = region if region in REGIONS else "world"
     top = max(countries.values(), default=0)
-    squares = ""
-    for code, col, row in GEO:
+    paths = ""
+    for code, d in PATHS.items():
         n = countries.get(code, 0)
-        squares += f'<span class="s{shade(n, top)}" title="{esc(country(code))}: {n:,} visitors" style="grid-column:{col};grid-row:{row}">{code}</span>'
+        tip = f"{n:,} visitors ({round(100 * n / total)}%)" if n else "no visitors"
+        paths += f'<path d="{d}" class="s{shade(n, top)}"><title>{esc(country(code))}: {tip}</title></path>'
+    cur = ' aria-current="true"'
+    keep = [(k, v) for k, v in (query or {}).items() if k != "map"]
+    links = "".join(f'<a href="?{esc(urlencode(keep + [("map", r)], doseq=True))}"{cur if r == region else ""}>{label}</a>' for r, label in REGION_NAMES.items())
+    svg = (f'<svg class="wmap" viewBox="{" ".join(map(str, REGIONS[region]))}" role="img" aria-label="World map shaded by visitors per country, showing {REGION_NAMES[region]}">{paths}</svg>')
     legend = '<div class="legend">Fewer ' + "".join(f'<i class="s{k}"></i>' for k in range(5)) + " More</div>"
-    return f'<div class="tmapwrap"><div class="tmap" aria-hidden="true">{squares}</div>{legend}</div>'
+    return f'<div class="mapwrap"><nav class="regions" aria-label="Map region">{links}</nav>{svg}{legend}</div>'
 
 
-def dashboard(counting, others, total_sites, nums, start, end):
+def dashboard(counting, others, total_sites, nums, start, end, query=None):
     """The blocks that sum over counting sites. nums: name -> numbers (sites that could not be read are left out)."""
     read = [s for s in counting if s["name"] in nums]
     names = [s["name"] for s in read]
@@ -353,8 +364,8 @@ def dashboard(counting, others, total_sites, nums, start, end):
     countries = merge((str(r.get("x", "")).upper(), int(r.get("y", 0) or 0)) for n in names for r in nums[n]["countries"])
     ctotal = sum(countries.values()) or 1
     crows = [{"x": c, "y": n, "value": f"{n:,} · {round(100 * n / ctotal)}%"} for c, n in countries.items()]
-    out += (f'<section class="card" aria-labelledby="map">{head_row("Where visitors come from", f"This week, {scope}. One square per country.", "map")}'
-            f'<div class="mapcols">{tile_map(countries, ctotal)}<div>{meter_list(crows, top=6, label=country, empty="No visits from a known country yet.")}</div></div></section>')
+    out += (f'<section class="card" aria-labelledby="map">{head_row("Where visitors come from", f"This week, {scope}.", "map")}'
+            f'<div class="mapcols">{world_map(countries, ctotal, ((query or {}).get('map') or ['world'])[0], query)}<div>{meter_list(crows, top=6, label=country, empty="No visits from a known country yet.")}</div></div></section>')
 
     # downloads, products, sources
     files = {}
@@ -460,7 +471,7 @@ def empty_page(h, who, gone):
     h.send(200, page("Sites", who["user"], body, refresh=60, installer=who["admin"]))
 
 
-def home(h, who):
+def home(h, who, query=None):
     sites = h.sites(who)
     gone = deleted(h, who)
     if not sites:
@@ -501,7 +512,7 @@ def home(h, who):
         block = ("<section class='card' aria-labelledby='nodata'><h2 id='nodata'>The visitor numbers are not available right now</h2>"
                  "<p>Umami, the service that counts visitors, does not answer. Try again in a few minutes. Everything else on this page is unaffected.</p></section>")
     else:
-        block = dashboard(counting, others, len(sites), nums, start, end)
+        block = dashboard(counting, others, len(sites), nums, start, end, query)
         if len(counting) < len(sites):
             who_list = [s["name"] for s in counting]
             block = (f"<section class='card scope' aria-labelledby='scope'><div><h2 id='scope'>The numbers below cover {mono(' and '.join(who_list)) if len(who_list) <= 2 else esc(plural(len(who_list), 'site'))} only</h2>"

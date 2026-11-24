@@ -91,6 +91,7 @@ In the site's declaration:
 | `node-app`, `mern`, `pern`, `python-app`, `django` | the owner: the site page shows how (turn on, add the line, release) |
 
 - The site's analytics page (`/sites/<name>/analytics`) shows 24 hours, 7, 30 or 90 days: five tiles with the change on the previous period, a visitors and pageviews chart, top pages, referrers, countries, devices, browsers and events. Until the first visit it shows the setup (automatic sites: nothing to do; apps: the line to add). Numbers are cached for one hour. Umami's own UI is not exposed.
+- The home page shows where visitors come from on a world map, with views for the world and each continent; hovering a country shows its visitors.
 - Nothing runs until a site turns analytics on. When the last one turns it off the service stops; the data is kept.
 - The webhost container's memory limit is 2 GB (a limit, not a reservation).
 
