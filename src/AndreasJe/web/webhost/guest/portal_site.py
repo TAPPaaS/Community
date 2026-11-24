@@ -330,7 +330,7 @@ def detail(h, who, name):
               f"<label class='f' style='max-width:320px'>Type {esc(name)} to confirm<input type='text' name='confirm' required pattern='{esc(name)}' autocomplete='off'></label>"
               f"<div class='actions'><button class='btn danger guarded' type='submit'>Delete {esc(name)}</button></div></form>")
     body = f"{CSS}{head}<div class='cols'><div class='wide'>{main}</div><aside class='aside'>{side}</aside></div>{danger}"
-    h.send(200, page(name, who["user"], body, crumbs=[("Sites", "/"), (name, None)]))
+    h.send(200, page(name, who["user"], body, crumbs=[("Sites", "/"), (name, None)], admin=who.get("admin")))
 
 
 def backup_list(h, who, name):

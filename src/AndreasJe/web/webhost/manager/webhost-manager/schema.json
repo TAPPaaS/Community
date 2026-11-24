@@ -47,6 +47,60 @@
       "default": 20,
       "description": "Hours after which a runtime's lock is due for a new candidate."
     },
+    "portal": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Limits the site portal enforces.",
+      "properties": {
+        "siteLimit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 10,
+          "description": "Sites one portal user may create; installers have no limit."
+        },
+        "maxUploadMb": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 2000,
+          "default": 100,
+          "description": "The largest package the portal accepts, in MB."
+        }
+      }
+    },
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How long things are kept.",
+      "properties": {
+        "siteBackups": {
+          "type": "string",
+          "pattern": "^[0-9]+[dwmy]$",
+          "description": "Nightly backups of every site, as a PBS period (5w, 3m, 1y); absent leaves each site's own value."
+        },
+        "deletedSiteBackups": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365,
+          "default": 30,
+          "description": "Days the portal offers a deleted site for restore."
+        },
+        "analyticsMonths": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0,
+          "description": "Visits older than this many months are deleted from analytics; 0 keeps them forever."
+        },
+        "siteLogDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 7,
+          "description": "Days of logs kept in each site container; all logs are also kept centrally."
+        }
+      }
+    },
     "siteDefaults": {
       "type": "object",
       "additionalProperties": false,
@@ -590,7 +644,7 @@
               "accept": {
                 "type": "array",
                 "uniqueItems": true,
-                "description": "Findings accepted on purpose: a rule name (web-shell, secret, server-code-in-static…) or an advisory id (CVE-…, GHSA-…).",
+                "description": "Findings accepted on purpose: a rule name (web-shell, secret, server-code-in-static\u2026) or an advisory id (CVE-\u2026, GHSA-\u2026).",
                 "items": {
                   "type": "string",
                   "pattern": "^[A-Za-z0-9._:-]{1,64}$"

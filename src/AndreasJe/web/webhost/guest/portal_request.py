@@ -56,6 +56,10 @@ REFUSALS = (
     (r"^Unknown user", "Your account was not recognised.", "Sign in again. If it keeps happening, ask whoever installed webhost."),
     (r"^The (access )?token is not valid", "The access token was not accepted.", "Give the token again: a single line, without spaces."),
     (r"^The request does not validate", "Some of the settings were not accepted.", "Change the settings and try again. If it keeps happening, give the technical log to whoever installed webhost."),
+    (r"^Only an installer", "Only an installer may change the settings.", "Ask an installer to make the change."),
+    (r"^(.+ must be .+\.)$", "{0}", "Change the value and try again."),
+    (r"^Unknown setting (.+)\.$", "The setting {0} is not known.", "Reload the settings page and try again."),
+    (r"^The settings do not validate", "The settings were not accepted.", "Change them and try again. If it keeps happening, give the technical log to whoever installed webhost."),
     (r"^(.+) is not yours\.$", "{0} belongs to someone else.", "Only its owner or an installer can change it."),
     (r"^No site (.+?)( to restore)?\.$", "There is no site named {0}.", "Check the name on your sites page."),
     (r"^(.+) is not running yet\.$", "{0} is not running yet.", "Wait until it is live, then try again."),
@@ -169,6 +173,8 @@ def _log_entries(r, has_db):
         return [saved, (f"Reloading the web server {'with' if r.get('enabled') else 'without'} the analytics route", "applying"), ("The change is live", "done")]
     if kind == "crawlers":
         return [saved, ("Reloading the web server with the new crawler rules", "applying"), ("The new crawler policy is live", "done")]
+    if kind == "webhost-settings":
+        return [saved, ("Checking and writing the settings", "applying"), ("The new settings are in force", "done")]
     if kind == "dbinit":
         what = f"Loading {r['file']} into the database" if r.get("file") else "Changing the database file"
         return [saved, (what, "applying"), ("The database is ready", "done")]
@@ -278,6 +284,12 @@ def asked_card(h, r, site):
     elif kind == "dbinit":
         rows = f"<dt>Database file</dt><dd class='mono'>{esc(r['file'])}</dd>" if r.get("file") else "<dt>Database file</dt><dd>None</dd>"
         head = "Database"
+    elif kind == "webhost-settings":
+        names = {"siteLimit": "Sites per owner", "maxUploadMb": "Largest upload, MB", "snapshotRefresh": "Package snapshot refresh, hours",
+                 "analytics": "Analytics default", "crawlers": "Crawler policy default", "prune": "Remove sites no longer listed"}
+        fmt = lambda v: ("on" if v else "off") if isinstance(v, bool) else str(v)
+        rows = "".join(f"<dt>{esc(names.get(k, k))}</dt><dd>{esc(fmt(v))}</dd>" for k, v in (r.get("settings") or {}).items())
+        return f"<section class='card' aria-labelledby='asked'><div><div class='src'>Settings</div><h2 id='asked' style='font-size:16px'>Asked for</h2></div><dl class='kv'>{rows}</dl></section>"
     elif kind == "analytics":
         return ("<section class='card'><h2>About analytics</h2><dl class='kv'><dt>Service</dt><dd>Umami</dd>"
                 "<dt>Address</dt><dd>your own site, under <code>/_a/</code></dd><dt>Cookies</dt><dd>none</dd><dt>Refresh</dt><dd>every hour</dd></dl></section>")
@@ -513,6 +525,19 @@ def _dbinit(c):
              "Nothing to do. You can leave this page.")
 
 
+def _settings(c):
+    back = _a("/admin/settings", "Back to the settings", True)
+    if c.status == "failed":
+        return R(pill("failed"), "The settings are only partly in force.", esc(c.msg) or "The change did not finish.",
+                 "Open the technical log for what failed, then save again.", foot=_foot("", back))
+    if c.status == "rejected":
+        out, nxt = refusal(c.msg)
+        return R(pill("failed"), "The settings are unchanged.", out, nxt, foot=_foot("Nothing was changed.", back))
+    if c.status in OK:
+        return R(pill("done"), "The settings are saved.", esc(c.msg) or "The new settings are in force.", "Nothing else to do.", foot=_foot("", back))
+    return R(c.step(), "Saving the settings", "The settings are checked and written. Nothing is restarted and no visitor is interrupted.", "Nothing to do. You can leave this page.")
+
+
 def _other(c):
     if c.status in OK:
         return R(pill("done"), f"{c.n}: done.", "The request is done.", foot=_foot("", c.back()))
@@ -526,6 +551,7 @@ WHAT = {
     "delete": ("Deleting {site}", "Deleting the site"), "token": ("Saving the access token", "Saving the access token"),
     "analytics": ("Turning analytics {on} for {site}", "Turning analytics {on}"), "dbinit": ("Loading the database file", "Loading the database file"),
     "crawlers": ("Changing the crawler policy of {site}", "Crawler policy"),
+    "webhost-settings": ("Changing the settings", "Changing the settings"),
 }
 
 
@@ -543,7 +569,8 @@ def request_page(h, who, rid):
     c = Ctx(h, who, rid, r)
     status, kind, site, msg = c.status, c.kind, c.site, c.msg
     running = not c.finished
-    d = {"create": _create, "restore": _restore, "delete": _delete, "token": _token, "analytics": _analytics, "crawlers": _crawlers, "dbinit": _dbinit}.get(kind, _other)(c)
+    d = {"create": _create, "restore": _restore, "delete": _delete, "token": _token, "analytics": _analytics, "crawlers": _crawlers, "dbinit": _dbinit,
+         "webhost-settings": _settings}.get(kind, _other)(c)
 
     insp = None
     if kind == "create" and c.src and (status in ("creating", "live", "done", "failed") or c.blocked):
@@ -613,7 +640,7 @@ def request_page(h, who, rid):
     what_full, what_short = (s.format(site=site, on="on" if c.on else "off") for s in WHAT.get(kind, ("The request", "The request")))
     crumbs = [("Sites", "/")] + ([(site, f"/sites/{site}"), (what_short, None)] if c.exists else [(what_full, None)])
     body = CSS + top + f'<div class="cols"><div class="wide">{wide}</div><aside class="aside">{aside}</aside></div>'
-    h.send(200, page(what_full, who["user"], body, crumbs=crumbs, refresh=8 if running else None))
+    h.send(200, page(what_full, who["user"], body, crumbs=crumbs, refresh=8 if running else None, admin=who.get("admin")))
 
 
 def retryable(r):

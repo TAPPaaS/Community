@@ -41,17 +41,39 @@ portal_gate_key() {
                  | select(.client_id and .secret and .slug)'
 }
 
-# portal_settings — what the portal shows and enforces.
+# portal_site_limit, portal_max_upload — the declaration's portal limits; the constants are the fallbacks.
+portal_site_limit() { jq -r --argjson d "${PORTAL_SITE_LIMIT}" '.portal.siteLimit // $d' "${HM_DECL}"; }
+portal_max_upload() { jq -r --argjson d "${PORTAL_MAX_UPLOAD_MB}" '.portal.maxUploadMb // $d' "${HM_DECL}"; }
+
+# portal_retention_get <key> <default> — a retention value of the declaration.
+portal_retention_get() { jq -r --arg k "$1" --arg d "$2" '.retention[$k] // $d' "${HM_DECL}"; }
+
+# portal_settings — what the portal shows and enforces. retention_enforced.siteBackups is false: pbs-controller
+# only records a per-guest retention; the datastore's own prune job applies retention.
 portal_settings() {
-    local fw base tj
+    local fw base tj decl
     fw="$(jq -r '.dmz.ip // empty' "${WEBHOST_CONFIG_DIR}/zones.json" | sed 's#\.[0-9]*/.*#.1#')"
     base="$(jq -r '.tappaas.domain // empty' "${WEBHOST_CONFIG_DIR}/configuration.json")"
+    decl="$(jq -c --argjson lim "$(portal_site_limit)" --argjson mb "$(portal_max_upload)" \
+        '{site_limit: $lim, max_upload_mb: $mb, snapshot_refresh: (.snapshotRefresh // 20),
+          defaults: {analytics: (.siteDefaults.options.analytics // false), crawlers: (.siteDefaults.options.crawlers // "allow")},
+          prune: (.prune // false), vmid_range: (.siteVmidRange // null), runtimes: (.runtimes // []),
+          retention: {siteBackups: (.retention.siteBackups // ""), deletedSiteBackups: (.retention.deletedSiteBackups // 30),
+                      analyticsMonths: (.retention.analyticsMonths // 0), siteLogDays: (.retention.siteLogDays // 7)},
+          retention_enforced: {siteBackups: false},
+          template_sources: [(.templateSources // [])[] | {name, commit}]}' "${HM_DECL}")"
     for tj in "${WEBHOST_ROOT}"/templates/*/template.json "${CUSTOM_TEMPLATE_DIR}"/*/template.json; do
         [[ -f "${tj}" ]] || continue; jq -c '{name: .template, runtime, summary, group, label, guide: (.guide // []), hint: (.hint // null), database: (.database // "none"), app: (.app // null)}' "${tj}"
-    done | jq -sc --arg fw "${fw}" --arg base "${base}" --arg addr "$(portal_domain)" --argjson g "${PORTAL_GROUPS}" --argjson a "${PORTAL_ADMIN_GROUPS}" \
-        --argjson lim "${PORTAL_SITE_LIMIT}" --argjson mb "${PORTAL_MAX_UPLOAD_MB}" \
-        '{listen: "0.0.0.0:8080", firewall: $fw, base_domain: $base, address: ("https://" + $addr), groups: $g, admin_groups: $a,
-          site_limit: $lim, max_upload_mb: $mb, templates: .}'
+    done | jq -sc --arg fw "${fw}" --arg base "${base}" --arg addr "$(portal_domain)" --argjson g "${PORTAL_GROUPS}" --argjson a "${PORTAL_ADMIN_GROUPS}" --argjson d "${decl}" \
+        '{listen: "0.0.0.0:8080", firewall: $fw, base_domain: $base, address: ("https://" + $addr), groups: $g, admin_groups: $a, templates: .} + $d'
+}
+
+# portal_push_conf — hand the portal its settings now, ahead of the next sync.
+portal_push_conf() {
+    webhost_sh "$(portal_settings)" <<'EOF'
+install -d -m 0755 /etc/webhost
+printf '%s\n' "$1" > /etc/webhost/portal.json.new && mv /etc/webhost/portal.json.new /etc/webhost/portal.json
+EOF
 }
 
 # portal_sites — every declared site, as the portal lists it.
@@ -215,9 +237,9 @@ portal_crawlers() {
     req_set "${id}" failed "$(log_error "${log}" "Changing the crawler policy of ${site} failed; nothing was changed.")"
 }
 
-# _crawlers_set_entry <site> <policy> — the declaration entry keeps no key for allow.
+# _crawlers_set_entry <site> <policy> — the declaration entry keeps no key for allow, unless the defaults say otherwise.
 _crawlers_set_entry() {
-    if [[ "$2" == allow ]]; then set_entry "$1" 'del(.options.crawlers)'
+    if [[ "$2" == allow && "$(hm_get '.siteDefaults.options.crawlers // "allow"')" == allow ]]; then set_entry "$1" 'del(.options.crawlers)'
     else set_entry "$1" '.options.crawlers = $p' --arg p "$2"; fi
 }
 
@@ -328,7 +350,7 @@ portal_token() {
 }
 
 portal_create() {
-    local id="$1" req="$2" site user tpl tj rt domain entry n tmp insp rules msg line v log pid
+    local id="$1" req="$2" site user tpl tj rt domain entry n lim tmp insp rules msg line v log pid
     site="$(jq -r .site <<<"${req}")"; user="$(jq -r .user <<<"${req}")"
     tpl="$(jq -r .template <<<"${req}")"; domain="$(jq -r .domain <<<"${req}")"
     req_set "${id}" checking "Checking the request."
@@ -346,7 +368,8 @@ portal_create() {
     fi
     if ! jq -e '.groups | index("installer")' <<<"${req}" >/dev/null; then
         n="$(jq --arg u "${user}" '[.sites[] | select(.owner == $u)] | length' "${HM_DECL}")"
-        (( n < PORTAL_SITE_LIMIT )) || { portal_reject "${id}" "${site}" "The limit of ${PORTAL_SITE_LIMIT} sites is reached."; return; }
+        lim="$(portal_site_limit)"
+        (( n < lim )) || { portal_reject "${id}" "${site}" "The limit of ${lim} sites is reached."; return; }
     fi
     entry="$(jq -c --arg n "${site}" --arg u "${user}" --arg t "${tpl}" --arg rt "${rt}" --arg d "${domain}" \
         '{name: $n, owner: $u, template: $t, runtime: $rt, public: ({domain: $d} + (if .public then {zones: ["internet"]} else {} end))}
@@ -387,7 +410,7 @@ portal_create() {
     wait "${pid}" 2>/dev/null || true
     portal_log "${id}" "${log}"
     case "${line}" in
-        *": created") req_set "${id}" live "Your site is live." ;;
+        *": created") portal_retention_apply "${site}" >/dev/null 2>&1 || true; req_set "${id}" live "Your site is live." ;;
         *)  # no container came of it: forget the site, so the name is free again
             v="$(jq -r '.vmid // empty' "${WEBHOST_CONFIG_DIR}/${site}.json" 2>/dev/null || true)"
             if [[ -z "${v}" ]] || ! resolve_lxc_node "${v}" >/dev/null 2>&1; then
@@ -435,8 +458,10 @@ portal_backups() {
         [[ -n "${v}" ]] || continue
         out="$(jq --arg s "${s}" --argjson b "$(site_backups "${v}" | jq -c '.[:10]')" '.sites[$s] = $b' <<<"${out}")"
     done
+    local keep; keep="$(portal_retention_get deletedSiteBackups 30)"
     for rec in "${WEBHOST_DELETED}"/*.json; do
         [[ -f "${rec}" ]] || continue
+        jq -e --argjson d "${keep}" '(.deleted | fromdateiso8601) > (now - $d * 86400)' "${rec}" >/dev/null 2>&1 || continue
         out="$(jq --slurpfile r "${rec}" --argjson b "$(site_backups "$(jq -r .vmid "${rec}")" | jq -c '.[:10]')" \
             '.deleted += [$r[0] | {name: .entry.name, owner: (.entry.owner // null), template: .entry.template,
                                    domain: .entry.public.domain, deleted, backups: $b}]' <<<"${out}")"
@@ -458,6 +483,9 @@ portal_restore() {
     if [[ "${owner}" != "${user}" ]] && ! jq -e '.groups | index("installer")' <<<"${req}" >/dev/null; then
         req_set "${id}" rejected "${site} is not yours."; return
     fi
+    if [[ -z "$(site_entry "${site}")" ]] && ! jq -e --argjson d "$(portal_retention_get deletedSiteBackups 30)" '(.deleted | fromdateiso8601) > (now - $d * 86400)' "${WEBHOST_DELETED}/${site}.json" >/dev/null 2>&1; then
+        req_set "${id}" rejected "${site} was deleted more than $(portal_retention_get deletedSiteBackups 30) days ago; the portal no longer offers it."; return
+    fi
     if [[ -n "${backup}" && ! "${backup}" =~ ^[A-Za-z0-9_.-]+:backup/ct/[0-9]+/[0-9TZ:-]+$ ]]; then
         req_set "${id}" rejected "Unknown backup."; return
     fi
@@ -474,6 +502,181 @@ portal_restore() {
     kill "${pid}" 2>/dev/null || true
     wait "${pid}" 2>/dev/null || true
     portal_log "${id}" "${log}"
+}
+
+# portal_defaults_apply <analytics 0|1> <crawlers 0|1> — render again the sites that follow a changed default; prints the sites that could not be updated.
+portal_defaults_apply() {
+    local s cfg
+    for s in $(declared_sites); do
+        cfg="${WEBHOST_CONFIG_DIR}/${s}.json"
+        [[ -f "${cfg}" && "$(jq -r '.suspended // false' "${cfg}")" != true ]] || continue
+        local own_a own_c a=0 c=0
+        own_a="$(jq -r --arg n "${s}" '.sites[] | select(.name == $n) | .options.analytics // empty' "${HM_DECL}")"
+        own_c="$(jq -r --arg n "${s}" '.sites[] | select(.name == $n) | .options.crawlers // empty' "${HM_DECL}")"
+        [[ "$1" -eq 1 && -z "${own_a}" ]] && a=1
+        [[ "$2" -eq 1 && -z "${own_c}" ]] && c=1
+        [[ $((a + c)) -gt 0 ]] || continue
+        if ! { website_decl "${s}" >"$(decl_path "${s}")" && site_caddy "${s}" \
+            && { [[ "${a}" -eq 0 ]] || site_analytics_pages "${s}"; } \
+            && { [[ "${c}" -eq 0 ]] || site_robots "${s}"; }; } >>"${PORTAL_APPLY_LOG:-/dev/null}" 2>&1; then
+            printf '%s ' "${s}"
+        fi
+    done
+}
+
+# portal_retention_apply [site] — put retention.siteBackups on the sites' backup policy (backup-manager modify);
+# prints the sites that could not take it. The backup server records it; per-guest pruning is not wired yet.
+portal_retention_apply() {
+    local want s
+    want="$(portal_retention_get siteBackups "")"
+    [[ -n "${want}" ]] || return 0
+    for s in ${1:-$(declared_sites)}; do
+        [[ -f "${WEBHOST_CONFIG_DIR}/${s}.json" ]] || continue
+        backup-manager modify "${s}" --retention "${want}" >>"${PORTAL_APPLY_LOG:-/dev/null}" 2>&1 || printf '%s ' "${s}"
+    done
+}
+
+# portal_webhost_settings — an installer's change to the settings: the manager declaration is rewritten
+# (checked like any other write to it), the portal gets its settings at once, and sites that follow a
+# changed default are rendered again. Web servers reload; nothing restarts.
+portal_webhost_settings() {
+    local id="$1" req="$2" s bad key tmp backup line log oa oc na nc failed="" msg
+    if ! jq -e --argjson a "${PORTAL_ADMIN_GROUPS}" '[.groups[]?] | any(. as $g | $a | index($g) != null)' <<<"${req}" >/dev/null; then
+        req_set "${id}" rejected "Only an installer may change the settings."; return
+    fi
+    s="$(jq -c '.settings // {}' <<<"${req}")"
+    jq -e 'type == "object" and length > 0' <<<"${s}" >/dev/null || { req_set "${id}" rejected "The request does not validate: no setting was given."; return; }
+    key="$(jq -r '[keys[] | select(. as $k | ["siteLimit", "maxUploadMb", "snapshotRefresh", "analytics", "crawlers", "prune", "siteBackups", "deletedSiteBackups", "analyticsMonths", "siteLogDays"] | index($k) | not)] | first // empty' <<<"${s}")"
+    [[ -z "${key}" ]] || { req_set "${id}" rejected "Unknown setting ${key:0:40}."; return; }
+    bad="$(jq -r '
+        def whole($k; $lo; $hi; $n): if has($k) and ((.[$k] | type) != "number" or .[$k] != (.[$k] | floor) or .[$k] < $lo or .[$k] > $hi)
+            then "\($n) must be a whole number from \($lo) to \($hi)." else empty end;
+        def period: type == "string" and test("^[0-9]{1,4}[dwmy]$") and (((.[:-1] | tonumber) * ({d: 1, w: 7, m: 30, y: 365}[.[-1:]])) | . >= 7 and . <= 3650);
+        (if has("siteBackups") and (.siteBackups | (. == "" or period) | not) then "Backup retention must be a period such as 5w, 3m or 1y, from 1w to 10y." else empty end),
+        whole("deletedSiteBackups"; 1; 365; "Deleted-site restore window"), whole("analyticsMonths"; 0; 60; "Analytics retention"), whole("siteLogDays"; 1; 30; "Site log retention"),
+        whole("siteLimit"; 1; 100; "Sites per owner"), whole("maxUploadMb"; 10; 2000; "Largest upload"), whole("snapshotRefresh"; 1; 720; "Package snapshot refresh"),
+        (if has("analytics") and (.analytics | type) != "boolean" then "Analytics default must be on or off." else empty end),
+        (if has("crawlers") and ((.crawlers | type) != "string" or ((["allow", "no-training", "no-ai"] | index(.crawlers)) == null)) then "Crawler policy must be allow, no-training or no-ai." else empty end),
+        (if has("prune") and (.prune | type) != "boolean" then "Removing unlisted sites must be on or off." else empty end)' <<<"${s}" | head -n 1)"
+    [[ -z "${bad}" ]] || { req_set "${id}" rejected "${bad}"; return; }
+
+    req_set "${id}" applying "Checking and writing the settings."
+    log="/home/tappaas/logs/webhost-settings-${id}.log"
+    : >"${log}"
+    oa="$(hm_get '.siteDefaults.options.analytics // false')"; oc="$(hm_get '.siteDefaults.options.crawlers // "allow"')"
+    backup="$(mktemp)"; tmp="$(mktemp)"
+    cp -p "${HM_DECL}" "${backup}"
+    jq --argjson s "${s}" '
+        (if $s | has("siteLimit") then .portal.siteLimit = $s.siteLimit else . end)
+        | (if $s | has("maxUploadMb") then .portal.maxUploadMb = $s.maxUploadMb else . end)
+        | (if $s | has("snapshotRefresh") then .snapshotRefresh = $s.snapshotRefresh else . end)
+        | (if $s | has("prune") then .prune = $s.prune else . end)
+        | (if $s | has("analytics") then (if $s.analytics then .siteDefaults.options.analytics = true else del(.siteDefaults.options.analytics) end) else . end)
+        | (if $s | has("crawlers") then (if $s.crawlers == "allow" then del(.siteDefaults.options.crawlers) else .siteDefaults.options.crawlers = $s.crawlers end) else . end)
+        | (if $s | has("siteBackups") then (if $s.siteBackups == "" then del(.retention.siteBackups) else .retention.siteBackups = $s.siteBackups end) else . end)
+        | (if $s | has("deletedSiteBackups") then .retention.deletedSiteBackups = $s.deletedSiteBackups else . end)
+        | (if $s | has("analyticsMonths") then .retention.analyticsMonths = $s.analyticsMonths else . end)
+        | (if $s | has("siteLogDays") then .retention.siteLogDays = $s.siteLogDays else . end)
+        | (if ((.siteDefaults.options // {}) == {}) then del(.siteDefaults.options) else . end)' "${HM_DECL}" >"${tmp}"
+    if ! line="$(hm_write "${tmp}" 2>&1)"; then
+        [[ -f "${HM_DECL}" ]] && cmp -s "${backup}" "${HM_DECL}" || install -m 0644 "${backup}" "${HM_DECL}"
+        printf '[Error] %s\n' "${line}" >>"${log}"; portal_log "${id}" "${log}"
+        rm -f "${tmp}" "${backup}"
+        req_set "${id}" rejected "The settings do not validate: ${line//$'\n'/; }"; return
+    fi
+    jq -r -n --argjson s "${s}" --slurpfile a "${backup}" --slurpfile b "${HM_DECL}" '
+        def v($d): {siteLimit: ($d.portal.siteLimit // 10), maxUploadMb: ($d.portal.maxUploadMb // 100), snapshotRefresh: ($d.snapshotRefresh // 20),
+                    analytics: ($d.siteDefaults.options.analytics // false), crawlers: ($d.siteDefaults.options.crawlers // "allow"), prune: ($d.prune // false),
+                    siteBackups: ($d.retention.siteBackups // ""), deletedSiteBackups: ($d.retention.deletedSiteBackups // 30),
+                    analyticsMonths: ($d.retention.analyticsMonths // 0), siteLogDays: ($d.retention.siteLogDays // 7)};
+        v($a[0]) as $x | v($b[0]) as $y | $s | keys[] | "[Info] \(.): \($x[.]) -> \($y[.])"' >>"${log}"
+    rm -f "${tmp}" "${backup}"
+    na="$(hm_get '.siteDefaults.options.analytics // false')"; nc="$(hm_get '.siteDefaults.options.crawlers // "allow"')"
+    portal_push_conf >>"${log}" 2>&1 || printf '[Warn] the portal will take the settings with the next sync\n' >>"${log}"
+    if [[ "${oa}" != "${na}" || "${oc}" != "${nc}" ]]; then
+        PORTAL_APPLY_LOG="${log}"
+        failed="$(portal_defaults_apply "$([[ "${oa}" != "${na}" ]] && echo 1 || echo 0)" "$([[ "${oc}" != "${nc}" ]] && echo 1 || echo 0)")"
+        [[ "${oa}" == "${na}" ]] || analytics_sync >>"${log}" 2>&1 || true
+        [[ "${oc}" == "${nc}" ]] || portal_crawler_stats force >>"${log}" 2>&1 || true
+    fi
+    if jq -e 'has("siteBackups") and .siteBackups != ""' <<<"${s}" >/dev/null; then
+        failed+="$(PORTAL_APPLY_LOG="${log}" portal_retention_apply)"
+    fi
+    portal_log "${id}" "${log}"
+    if [[ -n "${failed// /}" ]]; then
+        req_set "${id}" failed "The settings are saved, but these sites could not take the new default now: ${failed% }. They take it with their next update."; return
+    fi
+    msg="$(jq -r -n --argjson s "${s}" '$s | to_entries | map(
+        (if .key == "siteLimit" then "sites per owner \(.value)" elif .key == "maxUploadMb" then "largest upload \(.value) MB"
+         elif .key == "snapshotRefresh" then "snapshot refresh \(.value) h" elif .key == "analytics" then "analytics default \(if .value then "on" else "off" end)"
+         elif .key == "crawlers" then "crawler default \(.value)" elif .key == "siteBackups" then "backups kept \(if .value == "" then "per site" else .value end)"
+         elif .key == "deletedSiteBackups" then "deleted sites restorable \(.value) days" elif .key == "analyticsMonths" then "analytics \(if .value == 0 then "kept forever" else "kept \(.value) months" end)"
+         elif .key == "siteLogDays" then "site logs \(.value) days" else "remove unlisted sites \(if .value then "on" else "off" end)" end)) | join(", ")')"
+    req_set "${id}" "done" "Saved: ${msg}."
+}
+
+# portal_health — write the health report the portal's Health page shows; the slow part (journal) is kept for 10 minutes.
+portal_health() {
+    local now old slow rts wanted fast out ranges mt ops
+    now="$(date +%s)"
+    old="$(webhost_sh <<<'cat /srv/webhost/portal/health.json 2>/dev/null || true')"
+    slow="$(jq -c --argjson now "${now}" 'select(.slow_checked != null and ($now - .slow_checked) < 600) | {slow_checked, snapshots}' <<<"${old:-null}" 2>/dev/null || true)"
+    if [[ -z "${slow}" ]]; then
+        rts="$(jq -r '. as $d | [$d.sites[].runtime] | unique | map(select(. as $r | ($d.runtimes // []) | index($r))) | join(" ")' "${HM_DECL}")"
+        slow="$(webhost_sh "${rts}" <<'EOF' | jq -sc --argjson now "${now}" '{slow_checked: $now, snapshots: .}' || true
+D=/srv/webhost/www/snapshots
+ev="$(journalctl -t tappaas-webhost --since -7d -o short-unix --no-pager 2>/dev/null | grep -E 'canary-failed|snapshot-promoted' || true)"
+for rt in $1; do
+    f="${D}/${rt}.lock"; lock=""; age=""
+    if [[ -f "${f}" ]]; then lock="$(sed -n 's/^SNAPSHOT=//p' "${f}")"; age=$(( ($(date +%s) - $(stat -Lc %Y "${f}")) / 3600 )); fi
+    prev="$(ls -1t "${D}/${rt}-"*.lock 2>/dev/null | sed -n '2s/.*-\([0-9TZ]*\)\.lock$/\1/p')"
+    halt="$(cat "${D}/${rt}.halt" 2>/dev/null || true)"
+    last="$(grep -E "(canary-failed|snapshot-promoted) runtime=${rt}( |\$)" <<<"${ev}" | tail -n 1 || true)"
+    jq -n -c --arg rt "${rt}" --arg lock "${lock}" --arg age "${age}" --arg prev "${prev}" --arg halt "${halt}" --arg last "${last}" '
+        {runtime: $rt, lock: $lock, age_hours: ($age | tonumber? // null), previous: $prev,
+         halted: (if $halt == "" then null else ($halt | split(" ")) as $h | {snapshot: $h[0], site: ($h[1] // "")} end),
+         canary: (if $last == "" then {state: "none"} else {state: (if ($last | test("canary-failed")) then "failed" else "promoted" end),
+                  snapshot: ($last | capture("snapshot=(?<s>[0-9TZ]+)").s? // ""), at: (($last | split(" ")[0] | tonumber? // 0) | floor)} end)}'
+done
+EOF
+)" || slow=""
+        [[ -n "${slow}" ]] || slow='{"slow_checked": null, "snapshots": []}'
+    fi
+    wanted="$(jq '.siteDefaults as $d | [.sites[] | ($d * .) | .options.analytics // false] | any' "${HM_DECL}")"
+    fast="$(webhost_sh "${wanted}" <<'EOF' || true
+timer="$(systemctl is-active tappaas-webhost-mirror.timer 2>/dev/null || true)"
+sv="$(systemctl show tappaas-webhost-mirror.service -p Result -p ExecMainExitTimestamp 2>/dev/null || true)"
+result="$(sed -n 's/^Result=//p' <<<"${sv}")"; ts="$(sed -n 's/^ExecMainExitTimestamp=//p' <<<"${sv}")"
+last=""; [[ -n "${ts}" ]] && last="$(date -d "${ts}" +%s 2>/dev/null || true)"
+sources="$(grep -c . /etc/webhost/mirrors.list 2>/dev/null || true)"
+blocked="$(ls /srv/webhost/inspect/*.json >/dev/null 2>&1 && jq -rs '[.[] | select(.verdict == "block")] | length' /srv/webhost/inspect/*.json 2>/dev/null || echo 0)"
+svc="$(systemctl is-active webhost-analytics.service 2>/dev/null || true)"
+hb=false; curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:3000/api/heartbeat 2>/dev/null && hb=true
+reqs="$(find /srv/webhost/portal/requests -maxdepth 1 -name '*.json' -mtime -7 -print0 2>/dev/null | xargs -0 -r jq -c '{s: .status, c: .created}' 2>/dev/null \
+    | jq -sc '{waiting: [.[] | select(.s == "new")] | length, failed: [.[] | select(.s == "failed")] | length, waiting_oldest: ([.[] | select(.s == "new") | .c] | min)}')"
+up="$(du -sk /srv/webhost/portal/uploads 2>/dev/null | cut -f1 || true)"
+read -r dt da < <(df -Pk / | awk 'NR == 2 {print $2, $4}')
+jq -n -c --arg timer "${timer}" --arg result "${result}" --arg last "${last}" --arg sources "${sources:-0}" --arg blocked "${blocked:-0}" \
+    --arg svc "${svc}" --argjson hb "${hb}" --argjson wanted "$1" --argjson reqs "${reqs:-null}" --arg up "${up:-0}" --arg dt "${dt:-0}" --arg da "${da:-0}" '
+    {mirror: {timer: $timer, result: (if $result == "" then null else $result end), last_run: ($last | tonumber? // null), sources: ($sources | tonumber? // 0), blocked: ($blocked | tonumber? // 0)},
+     analytics: {wanted: $wanted, service: $svc, heartbeat: $hb},
+     portal: (($reqs // {waiting: 0, failed: 0, waiting_oldest: null}) + {uploads_kb: ($up | tonumber? // 0), disk: {total_kb: ($dt | tonumber? // 0), avail_kb: ($da | tonumber? // 0)}})}'
+EOF
+)"
+    [[ -n "${fast}" ]] || fast='{}'
+    ranges="${CRAWLER_RANGES:-}"
+    mt=null; ops=0
+    if [[ -f "${ranges}" ]]; then
+        mt="$(stat -c %Y "${ranges}")"
+        ops="$(jq '[(.ranges // {}) | to_entries[] | select(.value | length > 0)] | length' "${ranges}" 2>/dev/null || echo 0)"
+    fi
+    out="$(jq -c -n --argjson now "${now}" --argjson slow "${slow}" --argjson fast "${fast}" --argjson mt "${mt}" --argjson ops "${ops}" \
+        --argjson refresh "$(hm_get '.snapshotRefresh // 20')" \
+        '$slow + $fast + {checked: $now, refresh_hours: $refresh, crawlers: {file_mtime: $mt, operators: $ops}}')"
+    webhost_sh "${out}" <<'EOF'
+f=/srv/webhost/portal/health.json
+printf '%s\n' "$1" > "${f}.new" && chmod 0644 "${f}.new" && mv "${f}.new" "${f}"
+EOF
 }
 
 portal_sync() {
@@ -518,6 +721,7 @@ EOF
             crawlers) portal_crawlers "${id}" "${req}" ;;
             dbinit) portal_dbinit "${id}" "${req}" ;;
             restore) portal_restore "${id}" "${req}" ;;
+            webhost-settings) portal_webhost_settings "${id}" "${req}" ;;
             *) req_set "${id}" rejected "Unknown request." ;;
         esac
     done <<<"${reqs}"
@@ -528,4 +732,5 @@ EOF
 printf '%s\n' "$1" > /srv/webhost/portal/sites.json.new && chmod 0644 /srv/webhost/portal/sites.json.new \
     && mv /srv/webhost/portal/sites.json.new /srv/webhost/portal/sites.json
 EOF
+    portal_health || warn "portal: the health report could not be written"
 }

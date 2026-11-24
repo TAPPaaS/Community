@@ -132,7 +132,7 @@ def new(h, who, error="", values=None, query=None):
 <div class="decision"><p>Takes two to three minutes. webhost checks your content before it goes live.<span class="src" style="display:block">You can follow each step on the next page.</span></p>
 <div class="actions"><a class="btn ghost" href="/">Cancel</a><button class="btn" type="submit">Create site</button></div></div>
 </form>"""
-    h.send(400 if errors else 200, page("New site", who["user"], body, crumbs=[("Sites", "/"), ("New site", None)]))
+    h.send(400 if errors else 200, page("New site", who["user"], body, crumbs=[("Sites", "/"), ("New site", None)], admin=who.get("admin")))
 
 
 def create(h, who, fields, files):

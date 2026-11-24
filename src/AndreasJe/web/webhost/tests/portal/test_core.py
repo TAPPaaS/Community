@@ -59,6 +59,11 @@ check("menu-details", "<details class=\"menu\"><summary>Menu</summary>" in doc)
 check("current-nav", 'href="/" class="on" aria-current="page"' in C.page("t", "ann", "x", nav="sites") or 'aria-current="page"' in C.page("t", "ann", "x", nav="sites"))
 check("no-script-or-web-font", "<script" not in doc and "googleapis" not in doc and "Instrument" not in doc and "DM Mono" not in doc)
 check("escapes-user", "<b>x" not in C.page("t", "<b>x", "y") and "&lt;b&gt;x" in C.page("t", "<b>x", "y"))
+_pg = C.page("t", "ann", "x")
+check("log-out", _pg.count('href="/outpost.goauthentik.io/sign_out">Log out</a>') == 2 and "Log out" not in C.page("t", "", "x")
+      and all("Log out" not in n for n in re.findall(r'<nav aria-label="webhost".*?</nav>', _pg, re.S))
+      and all("Log out" in d for d in re.findall(r'<details class="user">.*?</details>', _pg, re.S)) and _pg.count('<details class="user">') == 2)
+check("user-menu", 'aria-label="Signed in as ann"' in _pg and "Site owner" in _pg and "Installer" in C.page("t", "root", "x", admin=True))
 
 # builders
 check("tile", C.tile("Visitors", "3,912", "14% more", True) == '<div class="tile">Visitors<b>3,912</b><small class="up">14% more</small></div>')

@@ -25,7 +25,7 @@ Websites on TAPPaaS: each site in its own locked-down container, published by pu
 
 People who are not administrators can create their own sites at `https://webhost.<domain>`.
 
-- They log in, pick a template, name the site and give a git repository and branch, or upload a package (`.zip`, `.tgz`, `.tar.gz`, up to 100 MB).
+- They log in, pick a template, name the site and give a git repository and branch, or upload a package (`.zip`, `.tgz`, `.tar.gz`, up to 100 MB by default).
 - A status page follows the request as a stepper: new, checking, inspecting, creating, live. It says in plain words what stopped a request and what to do next. A failed create can be tried again.
 - While a site is created or restored, the request page shows the last lines of the progress log and, on failure, the error; "Show the log" opens the whole log (colour codes stripped, values after password, secret, token and api_key hidden).
 - When a site goes live, the page lists "What your site gets": what the template provides and how to use it. The site page shows it too.
@@ -37,7 +37,9 @@ People who are not administrators can create their own sites at `https://webhost
 - The site page has a Crawlers card: a policy choice (`options.crawlers`) and the crawlers seen in the last 7 days, each verified, not who it says or not verifiable, with requests, refusals, top pages and whether it read `robots.txt`. See Crawlers.
 - The site page has a Database card for templates with a database (not WordPress): the schema file to load (`options.dbInit`). The New site form has the same optional field.
 - All times are relative ("3 h ago") with the exact UTC time on hover. Technical detail is only under "Show technical log". The pages use no scripts and no web fonts.
-- Members of the `webhost` group see only their own sites, at most 10. Members of `installer` see and manage all.
+- Installers also get an Administration group in the menu: Settings (sites per owner, largest upload, snapshot refresh, defaults for sites that set none, removal of unlisted sites; saved as a `webhost-settings` request) and Health (snapshots, mirrors, analytics, crawler ranges, portal and backups; read-only).
+- Your name (or avatar, on a phone) at the top right opens a menu with your role and Log out.
+- Members of the `webhost` group see only their own sites, at most 10 (Settings changes the limit). Members of `installer` see and manage all.
 - The portal is reached only from your own zones and the admin VPN, behind the Authentik login. It is not on the internet, and it can only ask for sites: every request is checked and every release inspected.
 
 Setup is in [INSTALL.md](./INSTALL.md).

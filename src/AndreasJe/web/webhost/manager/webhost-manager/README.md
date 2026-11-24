@@ -7,10 +7,11 @@ Its declaration is `config/declarations/<instance>/webhost-manager.json` (ADR-03
 | Key | Meaning |
 |---|---|
 | `sites` | One entry per site, keyed by `name`: the website declaration (`template`, `runtime`, `source`, `public`, `size`, `options`, `csp`) plus `state` (`active` or `quarantined`). |
-| `siteDefaults` | Merged under every site's own values. |
+| `siteDefaults` | Merged under every site's own values: existing sites that set no value of their own follow a change. |
 | `siteVmidRange` | VMIDs new sites take. |
 | `runtimes` | Runtimes that get snapshots and a canary. |
 | `snapshotRefresh` | Hours after which a lock is due for a new candidate. |
+| `portal` | `siteLimit` (sites per owner, default 10) and `maxUploadMb` (largest upload, default 100) of the site portal. Installers change them, `snapshotRefresh`, `prune` and two `siteDefaults` options on the portal's Settings page. |
 | `prune` | Archive deployed sites that are no longer listed. Off: they are reported as orphaned. |
 
 On first use the copy is seeded from the release file (`webhost-manager.json`), and every deployed site is adopted. Keys a later release adds are merged in.

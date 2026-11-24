@@ -109,7 +109,7 @@ time[title]{text-decoration:underline dotted var(--mute);text-underline-offset:3
 .menu{position:relative}.menu summary{list-style:none;display:flex;align-items:center;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--field);background:var(--card);font-weight:600;color:var(--ink);cursor:pointer}
 .menu summary::-webkit-details-marker{display:none}
 .menu nav{position:absolute;right:0;top:48px;width:220px;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:2px;box-shadow:0 6px 20px rgba(30,31,27,.12)}
-.nav{display:flex;flex-direction:column;gap:2px}.navh{font-size:12px;color:var(--mute);padding:0 10px 4px}
+.nav{display:flex;flex-direction:column;gap:2px}.navh{font-size:12px;color:var(--mute);padding:0 10px 4px}.navh.grp{padding-top:14px}
 .nav a{display:flex;align-items:center;min-height:44px;padding:0 10px;border-radius:10px;color:var(--ink);text-decoration:none}.nav a:hover{background:var(--div)}
 .nav a[aria-current],.nav a.on{background:var(--acc);color:#fff;font-weight:600}
 .avatar{flex:0 0 32px;width:32px;height:32px;border-radius:99px;background:var(--note);display:flex;align-items:center;justify-content:center;font-weight:600}
@@ -117,7 +117,14 @@ time[title]{text-decoration:underline dotted var(--mute);text-underline-offset:3
 .body{flex:1 1 auto;min-width:0}
 .top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 16px;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--soft);font-size:13px;color:var(--mute)}
 .top a{color:var(--mute)}.top b{color:var(--ink);font-weight:600}.top .sep{margin:0 4px}
-.who{display:none;align-items:center;gap:10px;font-weight:600;font-size:13px;color:var(--ink);overflow-wrap:anywhere}.who .avatar{flex-basis:30px;width:30px;height:30px}
+.who{display:none;align-items:center;font-weight:600;font-size:13px;color:var(--ink)}
+.user{position:relative}.user summary{list-style:none;display:flex;align-items:center;gap:10px;min-height:44px;padding:0 6px;border-radius:10px;cursor:pointer;color:var(--ink);font-weight:600;font-size:13px}
+.user summary::-webkit-details-marker{display:none}.user summary:hover{background:var(--div)}.user .caret{font-size:10px;color:var(--mute)}.user .nm{overflow-wrap:anywhere}
+.user[open]>summary{background:var(--div)}.user .avatar{flex-basis:30px;width:30px;height:30px}
+.user .nm,.user .caret,.user .pill{display:none}.who .user .nm,.who .user .caret,.who .user .pill{display:inline-block}
+.upanel{position:absolute;right:0;top:48px;z-index:5;min-width:200px;max-width:calc(100vw - 24px);background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:2px;box-shadow:0 6px 20px rgba(30,31,27,.12);font-weight:400;font-size:14px}
+.upanel .meta{padding:6px 10px;overflow-wrap:anywhere}.upanel hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+.upanel ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}.upanel li a{display:flex;align-items:center;min-height:44px;padding:0 10px;border-radius:10px;color:var(--ink);text-decoration:none}.upanel li a:hover{background:var(--div)}
 main{max-width:1200px;padding:20px 12px 40px;display:flex;flex-direction:column;gap:16px}
 @media(min-width:1000px){
 .shell{flex-direction:row}.topbar{display:none}
@@ -284,6 +291,9 @@ STEPS = {
     "dbinit": [("new", "New", "Your request is saved. webhost picks it up within a minute."),
                ("applying", "Loading", "The file is loaded into the database, but only while the database has no tables."),
                ("done", "Done", "The database is ready.")],
+    "webhost-settings": [("new", "New", "Your request is saved. webhost picks it up within a minute."),
+                         ("applying", "Applying", "The settings are checked and written. Nothing is restarted and no visitor is interrupted."),
+                         ("done", "Done", "The new settings are in force.")],
     "token": [("new", "New", "Your request is saved. webhost picks it up within a minute."),
               ("done", "Done", "The next fetch uses the new token.")],
 }
@@ -518,8 +528,13 @@ def details_log(text, summary="Show technical log"):
             f'<pre class="log">{esc(text)}</pre></details>')
 
 
-def page(title, who, body, *, crumbs=(), nav="sites", refresh=None, installer=False, crumb=""):
+SIGN_OUT = "/outpost.goauthentik.io/sign_out"  # Authentik's outpost ends the session
+
+
+def page(title, who, body, *, crumbs=(), nav="sites", refresh=None, installer=False, crumb="", admin=False):
     """The shell: side menu from 1000 px, top bar with a Menu below; crumbs=[(label, href), ...] link all but the last; refresh=seconds for <meta refresh>.
+
+    admin=True (or installer=True) adds the Administration group (Settings, Health); nav="settings"|"health" marks the current one.
 
     Without crumbs the page shows the current menu item. Legacy: crumb="x" means Sites / x, refresh=True means 8 seconds.
     """
@@ -533,10 +548,20 @@ def page(title, who, body, *, crumbs=(), nav="sites", refresh=None, installer=Fa
         for i, (label, href) in enumerate(crumbs))
     inst = ' <span class="pill">installer</span>' if installer else ""
     initial = esc(who[:1].upper()) if who else ""
-    me = f'<div class="who"><span class="avatar" aria-hidden="true">{initial}</span>{esc(who)}{inst}</div>' if who else ""
-    avatar = f'<span class="avatar" role="img" aria-label="Signed in as {esc(who)}">{initial}</span>' if who else ""
+    role = "Installer" if (admin or installer) else "Site owner"
+
+    def user_menu():
+        return (f'<details class="user"><summary aria-label="Signed in as {esc(who)}"><span class="avatar" aria-hidden="true">{initial}</span>'
+                f'<span class="nm">{esc(who)}</span>{inst}<span class="caret" aria-hidden="true">&#9662;</span></summary>'
+                f'<div class="upanel"><div class="meta">Signed in as <b>{esc(who)}</b><div class="src">{role}</div></div><hr>'
+                f'<ul><li><a href="{SIGN_OUT}">Log out</a></li></ul></div></details>')
+    me = f'<div class="who">{user_menu()}</div>' if who else ""
+    avatar = user_menu() if who else ""
     cur = lambda k: ' aria-current="page"' if k == nav else ""
     links = f'<a href="/"{cur("sites")}>Sites</a>'
+    if admin or installer:
+        links += (f'<div class="navh grp">Administration</div><a href="/admin/settings"{cur("settings")}>Settings</a>'
+                  f'<a href="/admin/health"{cur("health")}>Health</a>')
     brand = f'<a class="brand" href="/">{MARK}<span><b>webhost</b><small>Self-hosted websites</small></span></a>'
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}<title>{esc(title)} · webhost</title>

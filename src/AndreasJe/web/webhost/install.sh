@@ -79,10 +79,11 @@ pct_push "${NODE}" "${VMID}" "${SCRIPT_DIR}/guest/webhost-mirror.sh" /usr/local/
 pct_push "${NODE}" "${VMID}" "${SCRIPT_DIR}/guest/webhost-inspect.py" /usr/local/sbin/webhost-inspect 0755
 pct_push "${NODE}" "${VMID}" "${SCRIPT_DIR}/guest/webhost-ingest.py" /usr/local/sbin/webhost-ingest 0755
 pct_push "${NODE}" "${VMID}" "${SCRIPT_DIR}/guest/webhost-portal.py" /usr/local/sbin/webhost-portal 0755
+pct_push "${NODE}" "${VMID}" "${SCRIPT_DIR}/guest/webhost-analytics-prune.py" /usr/local/sbin/webhost-analytics-prune 0755
 for f in "${SCRIPT_DIR}"/guest/portal_*.py; do
     pct_push "${NODE}" "${VMID}" "${f}" "/usr/local/lib/webhost-portal/${f##*/}" 0644
 done
-for f in tappaas-webhost-mirror.service tappaas-webhost-mirror.timer tappaas-webhost-portal.service; do
+for f in tappaas-webhost-mirror.service tappaas-webhost-mirror.timer tappaas-webhost-portal.service tappaas-webhost-analytics-prune.service tappaas-webhost-analytics-prune.timer; do
     pct_push "${NODE}" "${VMID}" "${SCRIPT_DIR}/guest/${f}" "/etc/systemd/system/${f}"
 done
 webhost_sh <<'EOF'
@@ -92,7 +93,7 @@ systemctl daemon-reload
 systemctl enable caddy apt-cacher-ng >/dev/null 2>&1
 systemctl reload-or-restart caddy
 systemctl restart apt-cacher-ng
-systemctl enable --now tappaas-webhost-mirror.timer >/dev/null
+systemctl enable --now tappaas-webhost-mirror.timer tappaas-webhost-analytics-prune.timer >/dev/null
 systemctl enable tappaas-webhost-portal.service >/dev/null 2>&1
 systemctl restart tappaas-webhost-portal.service
 EOF

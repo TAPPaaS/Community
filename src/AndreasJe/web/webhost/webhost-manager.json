@@ -10,6 +10,15 @@
     "python"
   ],
   "snapshotRefresh": 20,
+  "portal": {
+    "siteLimit": 10,
+    "maxUploadMb": 100
+  },
+  "retention": {
+    "deletedSiteBackups": 30,
+    "analyticsMonths": 0,
+    "siteLogDays": 7
+  },
   "siteDefaults": {},
   "prune": false,
   "sites": []

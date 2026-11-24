@@ -62,7 +62,7 @@ def analytics(h, who, query):
 def _unavailable(h, who, name, hint="Umami does not answer. Try again in a few minutes; if it stays like this, ask an administrator to check the analytics service."):
     body = (f"<h1>{mono(name)} <b>The numbers are not available right now.</b></h1>"
             + empty_state("Not available", esc(hint), f'<a class="btn ghost" href="/sites/{esc(name)}">Back to {esc(name)}</a>'))
-    return h.send(503, page(f"{name} analytics", who["user"], body, crumbs=_crumbs(name)))
+    return h.send(503, page(f"{name} analytics", who["user"], body, crumbs=_crumbs(name), admin=who.get("admin")))
 
 
 def _tile(label, value, ch):
@@ -161,7 +161,7 @@ def site_analytics(h, who, name, query):
     if not wid:
         body = (f"<h1><b>Analytics are being set up</b> for {mono(name)}.</h1><div class='panel'><div class='acts'>{pill('applying')}"
                 "<b>This takes a minute or two the first time.</b></div><p>This page shows the next step when it is ready.</p></div>")
-        return h.send(200, page(f"{name} analytics", who["user"], body, crumbs=_crumbs(name), refresh=8))
+        return h.send(200, page(f"{name} analytics", who["user"], body, crumbs=_crumbs(name), refresh=8, admin=who.get("admin")))
     key = query.get("period", ["7d"])[0]
     key = key if key in PERIODS else "7d"
     days, words, unit, _head, gap, every = PERIODS[key]
@@ -233,7 +233,7 @@ def site_analytics(h, who, name, query):
             f'{source_line(f"Changes compare with {prev_words}. A lower bounce rate is better.")}</section>'
             f"{chart}{grid}"
             + source_line("Umami sets no cookies and stores no names or IP addresses. Visitors are counted per day per site."))
-    h.send(200, page(f"{name} analytics", who["user"], body, crumbs=_crumbs(name), refresh=60))
+    h.send(200, page(f"{name} analytics", who["user"], body, crumbs=_crumbs(name), refresh=60, admin=who.get("admin")))
 
 
 def _form(who, name, on, button, ghost=False, note="", back=None):
@@ -281,7 +281,7 @@ def analytics_setup(h, who, s, wid, crumb):
                 + _check("Visitors. No cookies, no names, no IP addresses stored. Nobody is interrupted.", False) + "</ul></div></div>"
                 + _form(who, name, True, "Turn analytics on", note="Your site reloads with analytics. You can turn it off again at any time.", back=back) + "</section>")
         return h.send(200, page(f"{name} analytics", who["user"], CSS + head + f'<div class="sa-cols"><div class="sa-main">{main}</div></div>',
-                                crumbs=_crumbs(name)))
+                                crumbs=_crumbs(name), admin=who.get("admin")))
     waiting = f'<p>{pill("waiting")} No visits recorded yet. This page shows the first ones within an hour.</p>'
     off_note = ("Stops counting and takes the line out of your pages in a new release. Numbers collected so far are kept." if auto else
                 "Stops counting and removes /_a/ from your site. The script tag left on your pages then does nothing. Numbers collected so far are kept.")
@@ -301,7 +301,7 @@ def analytics_setup(h, who, s, wid, crumb):
                 f'<p class="src" style="margin-top:8px">Products:</p><pre class="line">{esc(PRODUCT_TAG)}</pre></details></div>'
                 f'<div class="card"><details><summary>Options you can add to the script tag</summary><dl class="kv">{opts}</dl></details></div>' + turn_off)
         return h.send(200, page(f"{name} analytics", who["user"], CSS + head
-                                + f'<div class="sa-cols"><div class="sa-main">{main}</div><aside class="sa-side">{about}</aside></div>', crumbs=_crumbs(name)))
+                                + f'<div class="sa-cols"><div class="sa-main">{main}</div><aside class="sa-side">{about}</aside></div>', crumbs=_crumbs(name), admin=who.get("admin")))
     line = tracker_line(wid or "…", domain)
     s1 = ("Analytics are on" if on else "Turn analytics on")
     step1 = ("<p>The analytics route is on your site and it has its own id. Your site keeps serving; visitors are not interrupted.</p>" if on else
@@ -317,4 +317,4 @@ def analytics_setup(h, who, s, wid, crumb):
             f'<p class="src">Visitors keep seeing the current release until the new one passes inspection.</p>{waiting if on else ""}</section></div>'
             + (turn_off if on else ""))
     h.send(200, page(f"{name} analytics", who["user"], CSS + head + f'<div class="sa-cols"><div class="sa-main">{main}</div>'
-                     + f'<aside class="sa-side">{about}</aside>' + "</div>", crumbs=_crumbs(name)))
+                     + f'<aside class="sa-side">{about}</aside>' + "</div>", crumbs=_crumbs(name), admin=who.get("admin")))

@@ -28,6 +28,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import portal_admin
 import portal_analytics
 import portal_home
 import portal_new
@@ -89,7 +90,8 @@ class Portal(BaseHTTPRequestHandler):
                 f'text-decoration:none;color:var(--ink);border-radius:8px}}.siterow:hover{{background:var(--soft);color:var(--ink)}}</style>'
                 f'<div style="max-width:760px;display:flex;flex-direction:column;gap:20px"><div><div class="src" style="margin-bottom:4px">Error {code}</div>'
                 f'<h1><b>{esc(titles.get(code, "Something went wrong."))}</b></h1><p class="sub" style="font-size:14px;color:var(--ink)">{esc(msg)}{esc(note)}</p></div>{yours}</div>')
-        self.send(code, page("Not found" if code == 404 else "Error", name, body, crumbs=[("Sites", "/"), ("Not found" if code == 404 else "Error", None)]))
+        self.send(code, page("Not found" if code == 404 else "Error", name, body, crumbs=[("Sites", "/"), ("Not found" if code == 404 else "Error", None)],
+                             admin=bool(who and who.get("admin"))))
 
     def identify(self):
         conf = self.server.conf
@@ -198,6 +200,8 @@ class Portal(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/sites/([a-z][a-z0-9-]{0,30})/analytics", path)
         if m:
             return self.site_analytics(who, m.group(1), parse_qs(urlparse(self.path).query))
+        if path in ("/admin/settings", "/admin/health"):
+            return self.admin_settings(who) if path == "/admin/settings" else self.admin_health(who)
         if path == "/analytics":
             return self.analytics(who, parse_qs(urlparse(self.path).query))
         if path == "/new":
@@ -219,6 +223,8 @@ class Portal(BaseHTTPRequestHandler):
         if not got:
             return
         fields, files = got
+        if path == "/admin/settings":
+            return self.admin_settings_save(who, fields)
         if path == "/new":
             return self.create(who, fields, files)
         m = re.fullmatch(r"/sites/([a-z][a-z0-9-]{0,30})/(upload|delete|token|restore|analytics|dbinit|crawlers)", path)
@@ -300,6 +306,15 @@ class Portal(BaseHTTPRequestHandler):
 
     def delete(self, who, name, fields, files):
         return portal_site.delete(self, who, name, fields, files)
+
+    def admin_settings(self, who, error=None, values=None):
+        return portal_admin.settings(self, who, error, values)
+
+    def admin_settings_save(self, who, fields):
+        return portal_admin.settings_save(self, who, fields)
+
+    def admin_health(self, who):
+        return portal_admin.health(self, who)
 
 
 def main():

@@ -1,0 +1,10 @@
+[Unit]
+Description=TAPPaaS webhost: delete visitor analytics older than the retention setting
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+ExecStart=/usr/local/sbin/webhost-analytics-prune
+NoNewPrivileges=yes
+PrivateTmp=yes

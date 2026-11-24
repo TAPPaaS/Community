@@ -381,6 +381,59 @@ for t in "${ROOT}"/tests/portal/test_*.py; do
     expect "portal pages: $(basename "${t}")" "python3 '${t}' >'${WORK}/$(basename "${t}").out' 2>&1 || { cat '${WORK}/$(basename "${t}").out' >&2; false; }"
 done
 
+echo "portal settings request"
+MGR="${ROOT}/manager/webhost-manager/webhost-manager"
+(
+    S="${WORK}/settings"; mkdir -p "${S}/logs"
+    HM_DECL="${S}/decl.json"; HM_SCHEMA="${ROOT}/manager/webhost-manager/schema.json"; WEBHOST_ROOT="${ROOT}"
+    eval "$(sed -n '/^hm_findings() /p; /^hm_write() {/,/^}/p; /^hm_get() /p' "${MGR}")"
+    # shellcheck source=../lib/portal.sh
+    . "${ROOT}/lib/portal.sh"
+    req_set() { printf '%s|%s\n' "$2" "$3" >"${S}/status"; }
+    backup-manager() { :; }; portal_log() { :; }; portal_push_conf() { :; }; declared_sites() { :; }; analytics_sync() { :; }; portal_crawler_stats() { :; }
+    portal_webhost_settings_t() { # <groups json> <settings json>
+        jq -n -c --argjson g "$1" --argjson s "$2" '{kind: "webhost-settings", user: "u", groups: $g, settings: $s}'
+    }
+    run() { rm -f "${S}/status"; cp "${ROOT}/webhost-manager.json" "${HM_DECL}"; portal_webhost_settings x "$(portal_webhost_settings_t "$1" "$2")" 2>/dev/null; cat "${S}/status"; }
+    LOGS="${S}/logs"
+    # the function writes its log under /home/tappaas/logs: point it at the scratch folder
+    eval "$(declare -f portal_webhost_settings | sed "s#/home/tappaas/logs#${LOGS}#")"
+    r="$(run '["webhost"]' '{"siteLimit": 50}')"
+    echo "non-admin|${r%%|*}|$(jq -r .portal.siteLimit "${HM_DECL}")" >"${S}/o1"
+    r="$(run '["installer"]' '{"siteLimit": 500}')"; echo "range|${r%%|*}|${r#*|}|$(jq -r .portal.siteLimit "${HM_DECL}")" >"${S}/o2"
+    r="$(run '["installer"]' '{"maxUploadMb": 5}')"; echo "upload|${r%%|*}" >"${S}/o3"
+    r="$(run '["installer"]' '{"crawlers": "everything"}')"; echo "enum|${r%%|*}" >"${S}/o4"
+    r="$(run '["installer"]' '{"evil": 1}')"; echo "unknown|${r%%|*}|${r#*|}" >"${S}/o5"
+    r="$(run '["installer"]' '{"siteLimit": 25, "maxUploadMb": 300, "snapshotRefresh": 12, "prune": true, "analytics": true, "crawlers": "no-ai"}')"
+    echo "valid|${r%%|*}|$(jq -c '[.portal, .snapshotRefresh, .prune, .siteDefaults]' "${HM_DECL}")" >"${S}/o6"
+    run '["installer"]' '{"analytics": true}' >/dev/null
+    r="$(run '["installer"]' '{"siteBackups": "9y", "deletedSiteBackups": 14, "analyticsMonths": 13, "siteLogDays": 3}')"
+    echo "ret|${r%%|*}|$(jq -c .retention "${HM_DECL}")" >"${S}/o9"
+    for bad in '{"siteBackups": "3d"}' '{"siteBackups": "11y"}' '{"siteBackups": "forever"}' '{"deletedSiteBackups": 0}' '{"analyticsMonths": 61}' '{"siteLogDays": 31}' '{"analyticsMonths": 1.5}'; do
+        r="$(run '["installer"]' "${bad}")"; echo "${r%%|*}"
+    done >"${S}/o10"
+    r="$(run '["installer"]' '{"siteBackups": "5w"}')"; echo "${r%%|*}" >"${S}/o11"
+    r="$(run '["installer"]' '{"siteBackups": ""}')"; echo "${r%%|*}|$(jq -c '.retention | has("siteBackups")' "${HM_DECL}")" >"${S}/o12"
+    portal_webhost_settings x "$(portal_webhost_settings_t '["installer"]' '{"analytics": false, "crawlers": "allow"}')" 2>/dev/null
+    echo "reset|$(jq -c '.siteDefaults' "${HM_DECL}")" >"${S}/o7"
+    run '["installer"]' '{"siteLimit": 30}' >/dev/null; before="$(jq -c . "${HM_DECL}")"
+    hm_write() { return 1; }
+    portal_webhost_settings x "$(portal_webhost_settings_t '["installer"]' '{"siteLimit": 40}')" 2>/dev/null
+    echo "invalid|${before}|$(jq -c . "${HM_DECL}")|$(cat "${S}/status")" >"${S}/o8"
+)
+expect "settings: a non-installer is refused, nothing written" "[[ \$(cat '${WORK}/settings/o1') == 'non-admin|rejected|10' ]]"
+expect "settings: a site limit out of range is refused" "[[ \$(cat '${WORK}/settings/o2') == 'range|rejected|Sites per owner must be a whole number from 1 to 100.|10' ]]"
+expect "settings: an upload limit out of range is refused" "[[ \$(cat '${WORK}/settings/o3') == 'upload|rejected' ]]"
+expect "settings: an unknown crawler policy is refused" "[[ \$(cat '${WORK}/settings/o4') == 'enum|rejected' ]]"
+expect "settings: an unknown field is refused" "[[ \$(cat '${WORK}/settings/o5') == 'unknown|rejected|Unknown setting evil.' ]]"
+expect "settings: a valid change is written to the declaration" "[[ \$(cat '${WORK}/settings/o6') == 'valid|done|[{\"siteLimit\":25,\"maxUploadMb\":300},12,true,{\"options\":{\"analytics\":true,\"crawlers\":\"no-ai\"}}]' ]]"
+expect "settings: defaults set back leave no empty options" "[[ \$(cat '${WORK}/settings/o7') == 'reset|{}' ]]"
+expect "settings: retention values are written" "[[ \$(cat '${WORK}/settings/o9') == 'ret|done|{\"deletedSiteBackups\":14,\"analyticsMonths\":13,\"siteLogDays\":3,\"siteBackups\":\"9y\"}' ]]"
+expect "settings: out-of-range retention values are refused" "[[ \$(sort -u '${WORK}/settings/o10') == rejected ]] && [[ \$(wc -l <'${WORK}/settings/o10') -eq 7 ]]"
+expect "settings: a backup period is accepted and a clear removes it" "[[ \$(cat '${WORK}/settings/o11') == done && \$(cat '${WORK}/settings/o12') == 'done|false' ]]"
+IFS='|' read -r _ before after st _ <"${WORK}/settings/o8"
+expect "settings: a declaration that does not validate is left as it was and refused" "[[ '${before}' == '${after}' && '${st}' == rejected ]]"
+
 echo "crawlers"
 if bash "${ROOT}/tests/crawlers.sh" >"${WORK}/crawlers.out" 2>&1; then ok "crawler list, rules and statistics ($(tail -n 1 "${WORK}/crawlers.out"))"; else bad "crawler list, rules and statistics"; grep FAIL "${WORK}/crawlers.out" | head -5; fi
 
