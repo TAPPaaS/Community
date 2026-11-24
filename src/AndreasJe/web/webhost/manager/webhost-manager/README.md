@@ -44,6 +44,10 @@ Per site, `owner` names the portal user who created it, `source.upload: true` ma
 - `webhost-manager site restore <name> [--backup ID]`: a deployed site is restored in place, then updated. A deleted (archived) site gets its backup back in its own VMID and returns to the declaration from `~/config/webhost-deleted/<name>.json`. Changes after the backup are lost.
 - Deleted sites keep their private mirror, inspection result and deploy token.
 
+## Backup clean-up
+
+`webhost-manager backups prune [--apply] [--json]` lists the restore points past their retention (the declaration's `retention.siteBackups`, else the site's backup policy; the newest of each guest is never listed) and the deleted sites whose `deletedSiteBackups` window is over, with totals. Without `--apply` nothing is deleted. `--apply` deletes (`pvesm free` per restore point, `backup-manager purge <vmid> --yes` per deleted site) while `retention.prune` is true; when it is false `--apply` only previews. Only guests of the webhost VMID range that belong to a declared site, a canary or a deleted-site record are touched. A user timer, `webhost-backups-prune.timer`, runs it with `--apply` at 04:15.
+
 ## Portal sync
 
 `webhost-manager portal sync` serves the site portal. A user timer, `webhost-portal-sync.timer`, runs it every minute. It:

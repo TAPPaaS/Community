@@ -78,7 +78,7 @@ check("form-says-nothing-interrupted", body.count("interrupted") >= 3 or text(bo
 check("readonly-info", all(x in body for x in ("Portal groups", "6300 to 6499", "acme", "0123456789ab")) and "0123456789abcdef0123456789abcdef01234567" not in body)
 
 # saving
-same = {"site_backups": "", "deleted_days": "30", "site_log_days": "7", "analytics_mode": "forever", "csrf": "c", "site_limit": "12", "max_upload_mb": "250", "snapshot_refresh": "24", "analytics": "on", "crawlers": "no-training", "prune": "1"}
+same = {"site_backups": "", "deleted_days": "30", "site_log_days": "7", "analytics_mode": "forever", "csrf": "c", "site_limit": "12", "max_upload_mb": "250", "snapshot_refresh": "24", "analytics": "on", "crawlers": "no-training", "prune": "1", "backup_prune": "1"}
 o = run(h.admin_settings_save, root, dict(same, site_limit="20", prune="", analytics="off", crawlers="no-ai", evil="x", max_upload_mb="250"))
 check("post-requests-only-changes", o["req"] == {"kind": "webhost-settings", "user": "root", "groups": ["installer"],
                                                "settings": {"siteLimit": 20, "analytics": False, "crawlers": "no-ai", "prune": False}} and o["to"] == "/requests/rid-1")
@@ -107,9 +107,14 @@ check("limit-needs-change", o["req"]["settings"] == {"analyticsMonths": 6})
 CONF["retention"] = {"siteBackups": "5w", "deletedSiteBackups": 14, "analyticsMonths": 0, "siteLogDays": 3}
 body = run(h.admin_settings, root)["body"]
 check("retention-card", "Retention" in body and "name='site_backups' value='5w'" in body and re.search(r'name=.analytics_mode. value=.forever. checked', body) and "Keep forever" in body
-      and "Site logs kept locally" in body and "Recorded only" in body and 'name="deleted_days" value="14"' in body)
+      and "Site logs kept locally" in body and "newest backup of a site always stays" in body and 'name="deleted_days" value="14"' in body)
 o = run(h.admin_settings_save, root, dict(same, site_backups="5w", deleted_days="14", site_log_days="3"))
 check("retention-unchanged-is-no-request", "req" not in o)
+check("prune-checkbox-defaults-on", "name='backup_prune' value='1' checked" in body and "Delete backups when they pass their retention" in body and "Deleted backups cannot be restored." in body)
+o = run(h.admin_settings_save, root, {k: v for k, v in dict(same, site_backups="5w", deleted_days="14", site_log_days="3").items() if k != "backup_prune"})
+check("prune-off-is-requested", o["req"]["settings"] == {"backupPrune": False})
+CONF["retention"]["prune"] = False
+check("prune-checkbox-off", "name='backup_prune' value='1' checked" not in run(h.admin_settings, root)["body"])
 CONF.pop("retention")
 
 # the request page
@@ -145,6 +150,15 @@ check("health-no-script", "<script" not in body)
 wj(f"{WORK}/health.json", dict(HL, snapshots=[HL["snapshots"][0]], checked=NOW - 30, mirror=dict(HL["mirror"]), portal=dict(HL["portal"])))
 wj(f"{WORK}/backups.json", {"sites": {"portfolio": [{"volid": "x", "time": NOW - 3600}], "old": [{"volid": "y", "time": NOW - 3600}]}, "deleted": []})
 CONF["retention_enforced"] = {"siteBackups": True}
+HP = {"enabled": True, "checked": NOW - 60, "backups": 12, "size": 3 * 1073741824, "sites": 2, "purges": 1}
+wj(f"{WORK}/health.json", dict(HL, snapshots=[HL["snapshots"][0]], checked=NOW - 30, mirror=dict(HL["mirror"]), portal=dict(HL["portal"]), prune=HP))
+t = text(run(h.admin_health, root)["body"])
+check("health-next-cleanup", "Next clean-up" in t and "12 backups (3.0 GB) from 2 sites, 1 deleted site purged" in t and "not enforce" not in t)
+CONF["retention_enforced"] = {"siteBackups": False}
+t = text(run(h.admin_health, root)["body"])
+check("health-prune-off-is-info", "Deleting backups past their retention is off" in t and "Next clean-up" not in t and "not enforced" in t)
+CONF["retention_enforced"] = {"siteBackups": True}
+wj(f"{WORK}/health.json", dict(HL, snapshots=[HL["snapshots"][0]], checked=NOW - 30, mirror=dict(HL["mirror"]), portal=dict(HL["portal"])))
 check("health-all-good", "Everything is in order." in text(run(h.admin_health, root)["body"]))
 wj(f"{WORK}/health.json", dict(HL, snapshots=[HL["snapshots"][0]], checked=NOW - 1800, crawlers={"file_mtime": NOW - 9 * 86400, "operators": 8},
                               mirror={"timer": "inactive", "result": "failed", "last_run": NOW - 3000, "sources": 5, "blocked": 0},

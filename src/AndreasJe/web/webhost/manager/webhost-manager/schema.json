@@ -76,14 +76,14 @@
         "siteBackups": {
           "type": "string",
           "pattern": "^[0-9]+[dwmy]$",
-          "description": "Nightly backups of every site, as a PBS period (5w, 3m, 1y); absent leaves each site's own value."
+          "description": "Nightly backups of every site, as a period (5w, 3m, 1y; m = 30 days, y = 365): older backups are deleted, the newest always stays. Absent: each site's own backup policy decides."
         },
         "deletedSiteBackups": {
           "type": "integer",
           "minimum": 1,
           "maximum": 365,
           "default": 30,
-          "description": "Days the portal offers a deleted site for restore."
+          "description": "Days the portal offers a deleted site for restore; after that its backups are purged (while retention.prune is on)."
         },
         "analyticsMonths": {
           "type": "integer",
@@ -98,6 +98,11 @@
           "maximum": 30,
           "default": 7,
           "description": "Days of logs kept in each site container; all logs are also kept centrally."
+        },
+        "prune": {
+          "type": "boolean",
+          "default": true,
+          "description": "Delete backups of webhost's own guests that pass their retention (nightly), and purge a deleted site's backups after deletedSiteBackups days. Off: the nightly run only previews."
         }
       }
     },

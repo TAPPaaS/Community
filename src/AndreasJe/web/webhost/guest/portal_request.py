@@ -56,6 +56,8 @@ REFUSALS = (
     (r"^Unknown user", "Your account was not recognised.", "Sign in again. If it keeps happening, ask whoever installed webhost."),
     (r"^The (access )?token is not valid", "The access token was not accepted.", "Give the token again: a single line, without spaces."),
     (r"^The request does not validate", "Some of the settings were not accepted.", "Change the settings and try again. If it keeps happening, give the technical log to whoever installed webhost."),
+    (r"^Only an installer may delete a backup", "Only an installer may delete a backup.", "Ask an installer to do it."),
+    (r"^The newest backup", "The newest backup of a site is always kept.", "Choose an older backup."),
     (r"^Only an installer", "Only an installer may change the settings.", "Ask an installer to make the change."),
     (r"^(.+ must be .+\.)$", "{0}", "Change the value and try again."),
     (r"^Unknown setting (.+)\.$", "The setting {0} is not known.", "Reload the settings page and try again."),
@@ -178,6 +180,8 @@ def _log_entries(r, has_db):
     if kind == "dbinit":
         what = f"Loading {r['file']} into the database" if r.get("file") else "Changing the database file"
         return [saved, (what, "applying"), ("The database is ready", "done")]
+    if kind == "backup-delete":
+        return [saved, ("Deleting the backup from the backup server", "deleting"), ("The backup is gone", "done")]
     if kind == "token":
         return [saved, ("Saving the access token for the next fetch", "done")]
     return [saved, ("Working on the request", "done")]
@@ -281,12 +285,19 @@ def asked_card(h, r, site):
         when = parse_ts(vol.rsplit("/", 1)[-1]) if vol else None
         rows = f"<dt>Backup</dt><dd>{stamp(when) if when is not None else 'The newest one'}</dd>"
         head = "Restore"
+    elif kind == "backup-delete":
+        vol = str(r.get("volid") or "")
+        when = parse_ts(vol.rsplit("/", 1)[-1]) if vol else None
+        rows = f"<dt>Backup</dt><dd>{stamp(when) if when is not None else 'Unknown'}</dd>"
+        head = "Delete a backup"
     elif kind == "dbinit":
         rows = f"<dt>Database file</dt><dd class='mono'>{esc(r['file'])}</dd>" if r.get("file") else "<dt>Database file</dt><dd>None</dd>"
         head = "Database"
     elif kind == "webhost-settings":
         names = {"siteLimit": "Sites per owner", "maxUploadMb": "Largest upload, MB", "snapshotRefresh": "Package snapshot refresh, hours",
-                 "analytics": "Analytics default", "crawlers": "Crawler policy default", "prune": "Remove sites no longer listed"}
+                 "analytics": "Analytics default", "crawlers": "Crawler policy default", "prune": "Remove sites no longer listed",
+                 "backupPrune": "Delete backups past their retention", "siteBackups": "Keep nightly backups for", "deletedSiteBackups": "Deleted sites restorable, days",
+                 "analyticsMonths": "Analytics kept, months", "siteLogDays": "Site logs kept locally, days"}
         fmt = lambda v: ("on" if v else "off") if isinstance(v, bool) else str(v)
         rows = "".join(f"<dt>{esc(names.get(k, k))}</dt><dd>{esc(fmt(v))}</dd>" for k, v in (r.get("settings") or {}).items())
         return f"<section class='card' aria-labelledby='asked'><div><div class='src'>Settings</div><h2 id='asked' style='font-size:16px'>Asked for</h2></div><dl class='kv'>{rows}</dl></section>"
@@ -414,7 +425,7 @@ def _restore(c):
 def _delete(c):
     n = c.n
     if c.status in OK:
-        return R(pill("done"), f"{n} is deleted.", "The site no longer answers. Its backups are kept.", "You can bring it back under Deleted sites on your sites page.", foot=_foot("", _a("/", "Back to your sites", True)))
+        return R(pill("done"), f"{n} is deleted.", f"The site no longer answers. {core.kept_for(c.h.server.conf)}.", "You can bring it back under Deleted sites on your sites page.", foot=_foot("", _a("/", "Back to your sites", True)))
     if c.status == "failed":
         return R(pill("failed"), f"{n} was not deleted.", "Something stopped the delete. An administrator has been told.",
                  "The site may still answer. Check it on your sites page, and try again if it is still there.", foot=_foot("", c.back()))
@@ -422,6 +433,18 @@ def _delete(c):
         out, nxt = refusal(c.msg)
         return R(pill("failed"), f"{n} was not deleted.", out, nxt, foot=_foot("Nothing was changed.", c.back()))
     return R(c.step(), f"Deleting {n}", "The container is removed. The backup stays.", "Nothing to do. The site can come back from its backup under Deleted sites.")
+
+
+def _backup_delete(c):
+    n = c.n
+    if c.status in OK:
+        return R(pill("done", "deleted"), "The backup is deleted.", f"The restore point of {n} is gone. The site itself is untouched.", "The backup server frees its space at its next nightly clean-up.", foot=_foot("", c.back()))
+    if c.status == "failed":
+        return R(pill("failed"), "The backup was not deleted.", "Something stopped the delete. An administrator has been told.", "Look at the backups of the site and try again.", foot=_foot("", c.back()))
+    if c.status == "rejected":
+        out, nxt = refusal(c.msg)
+        return R(pill("failed"), "The backup was not deleted.", out, nxt, foot=_foot("Nothing was changed.", c.back()))
+    return R(c.step(), "Deleting the backup", "The backup is removed from the backup server. The site is not touched.", "Nothing to do. You can leave this page.")
 
 
 def _token(c):
@@ -552,6 +575,7 @@ WHAT = {
     "analytics": ("Turning analytics {on} for {site}", "Turning analytics {on}"), "dbinit": ("Loading the database file", "Loading the database file"),
     "crawlers": ("Changing the crawler policy of {site}", "Crawler policy"),
     "webhost-settings": ("Changing the settings", "Changing the settings"),
+    "backup-delete": ("Deleting a backup of {site}", "Deleting a backup"),
 }
 
 
@@ -570,7 +594,7 @@ def request_page(h, who, rid):
     status, kind, site, msg = c.status, c.kind, c.site, c.msg
     running = not c.finished
     d = {"create": _create, "restore": _restore, "delete": _delete, "token": _token, "analytics": _analytics, "crawlers": _crawlers, "dbinit": _dbinit,
-         "webhost-settings": _settings}.get(kind, _other)(c)
+         "webhost-settings": _settings, "backup-delete": _backup_delete}.get(kind, _other)(c)
 
     insp = None
     if kind == "create" and c.src and (status in ("creating", "live", "done", "failed") or c.blocked):

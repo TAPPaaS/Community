@@ -15,6 +15,7 @@
     "maxUploadMb": 100
   },
   "retention": {
+    "prune": true,
     "deletedSiteBackups": 30,
     "analyticsMonths": 0,
     "siteLogDays": 7

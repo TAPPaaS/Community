@@ -7,7 +7,7 @@ def run(api):
     conf.update({"site_limit": 10, "max_upload_mb": 100, "snapshot_refresh": 20, "prune": False, "defaults": {"analytics": False, "crawlers": "allow"},
                  "groups": ["webhost", "installer"], "admin_groups": ["installer"], "vmid_range": {"min": 6300, "max": 6499},
                  "runtimes": ["static", "php", "node", "python"],
-                 "retention": {"siteBackups": "5w", "deletedSiteBackups": 30, "analyticsMonths": 0, "siteLogDays": 7}, "retention_enforced": {"siteBackups": False},
+                 "retention": {"siteBackups": "5w", "deletedSiteBackups": 30, "analyticsMonths": 0, "siteLogDays": 7, "prune": True}, "retention_enforced": {"siteBackups": True},
                  "template_sources": [{"name": "acme", "commit": "0123456789abcdef0123456789abcdef01234567"}]})
     api.render("70-admin-settings", "Administration: settings", "admin_settings", admin=True, path="/admin/settings")
     api.render("71-admin-settings-error", "Administration: settings with errors", "admin_settings",
@@ -22,7 +22,8 @@ def run(api):
             "mirror": {"timer": "active", "result": "success", "last_run": now - 14, "sources": 5, "blocked": 0},
             "analytics": {"wanted": True, "service": "active", "heartbeat": True},
             "crawlers": {"file_mtime": now - 86400 * 2, "operators": 9},
-            "portal": {"waiting": 0, "failed": 1, "waiting_oldest": None, "uploads_kb": 148480, "disk": {"total_kb": 8388608, "avail_kb": 5452595}}}
+            "portal": {"waiting": 0, "failed": 1, "waiting_oldest": None, "uploads_kb": 148480, "disk": {"total_kb": 8388608, "avail_kb": 5452595}},
+            "prune": {"enabled": True, "checked": now - 3600, "backups": 14, "size": 19327352832, "sites": 3, "purges": 1}}
     api.wj(f"{W}/health.json", good)
     api.render("74-admin-health-ok", "Administration: health, all in order", "admin_health", admin=True, path="/admin/health")
     bad = dict(good, checked=now - 1500,
@@ -37,6 +38,11 @@ def run(api):
     api.wj(f"{W}/backups.json", {"sites": {"portfolio": [{"volid": "s:backup/ct/1/2026-11-03T01:30:00Z", "time": now - 3600 * 8}], "docs": [{"volid": "s:backup/ct/2/x", "time": now - 86400 * 4}]}, "deleted": []})
     os.utime(f"{W}/backups.json", (now - 600, now - 600))
     api.render("75-admin-health-problems", "Administration: health, with problems", "admin_health", admin=True, path="/admin/health")
+    conf["retention"]["prune"] = False; conf["retention_enforced"] = {"siteBackups": False}
+    api.render("78-admin-settings-prune-off", "Administration: settings, deleting backups off", "admin_settings", admin=True, path="/admin/settings")
+    api.wj(f"{W}/health.json", good)
+    api.render("79-admin-health-prune-off", "Administration: health, deleting backups off", "admin_health", admin=True, path="/admin/health")
+    conf["retention"]["prune"] = True; conf["retention_enforced"] = {"siteBackups": True}
     os.remove(f"{W}/health.json")
     api.req("20261103T095500Z-cccc01", kind="webhost-settings", user="akadmin", groups=["installer"], status="done",
             settings={"siteLimit": 20, "analytics": True, "crawlers": "no-ai"}, message="Saved: sites per owner 20, analytics default on, crawler default no-ai.",
@@ -45,3 +51,6 @@ def run(api):
     api.req("20261103T095600Z-cccc02", kind="webhost-settings", user="akadmin", groups=["installer"], status="rejected", settings={"maxUploadMb": 5},
             message="Largest upload must be a whole number from 10 to 2000.", created="2026-11-03T09:56:00Z", updated="2026-11-03T09:56:10Z")
     api.render("77-admin-request-refused", "Request: settings refused", "request_page", "20261103T095600Z-cccc02", admin=True)
+    api.req("20261103T095700Z-cccc03", kind="backup-delete", site="portfolio", user="akadmin", groups=["installer"], status="done", volid="tappaas_backup:backup/ct/6300/2026-10-01T01:30:00Z",
+            message="The backup is deleted.", created="2026-11-03T09:57:00Z", updated="2026-11-03T09:57:40Z")
+    api.render("7a-admin-request-backup-delete", "Request: a backup deleted", "request_page", "20261103T095700Z-cccc03", admin=True)

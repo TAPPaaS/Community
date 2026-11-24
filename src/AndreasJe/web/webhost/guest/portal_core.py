@@ -294,6 +294,9 @@ STEPS = {
     "webhost-settings": [("new", "New", "Your request is saved. webhost picks it up within a minute."),
                          ("applying", "Applying", "The settings are checked and written. Nothing is restarted and no visitor is interrupted."),
                          ("done", "Done", "The new settings are in force.")],
+    "backup-delete": [("new", "New", "Your request is saved. webhost picks it up within a minute."),
+                      ("deleting", "Deleting", "The backup is removed from the backup server. The site is not touched."),
+                      ("done", "Done", "The backup is gone. Its space is freed at the next nightly clean-up of the backup server.")],
     "token": [("new", "New", "Your request is saved. webhost picks it up within a minute."),
               ("done", "Done", "The next fetch uses the new token.")],
 }
@@ -526,6 +529,14 @@ def details_log(text, summary="Show technical log"):
     """Folded raw log marked "For the installer"; the only place log text, paths or ids may appear."""
     return (f'<details class="logbox"><summary>{esc(summary)}</summary><p class="src">For the installer</p>'
             f'<pre class="log">{esc(text)}</pre></details>')
+
+
+def kept_for(conf):
+    """How long a deleted site's backups stay, per the Retention settings."""
+    r = (conf or {}).get("retention") or {}
+    if r.get("prune", True) is False:
+        return "Its backups are kept"
+    return f"Its backups are kept for {int(r.get('deletedSiteBackups') or 30)} days"
 
 
 SIGN_OUT = "/outpost.goauthentik.io/sign_out"  # Authentik's outpost ends the session

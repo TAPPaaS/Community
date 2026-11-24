@@ -164,6 +164,8 @@ cases = [("create", "live", "Your site is live."), ("create", "failed", nasty), 
          ("dbinit", "done", "Saved. db/schema.sql is loaded with the next release while the database is empty."), ("dbinit", "done", "No schema file is set any more."),
          ("dbinit", "failed", "The database refused db/schema.sql: " + nasty), ("dbinit", "failed", "There is no db/schema.sql in the live release. Push or upload it, then set it again."),
          ("dbinit", "failed", "The site's container cannot be reached."), ("dbinit", "rejected", "The file must be inside your site."),
+         ("backup-delete", "done", "The backup is deleted."), ("backup-delete", "failed", nasty), ("backup-delete", "rejected", "The newest backup of shop is always kept."),
+         ("backup-delete", "rejected", "Only an installer may delete a backup."),
          ("mystery", "failed", nasty), ("mystery", "done", "ok")]
 bad = []
 for kind, status, msg in cases:
@@ -173,6 +175,9 @@ for kind, status, msg in cases:
             if re.search(r"\d{4}-\d\d-\d\dT\d\d:\d\d|VMID|/home/tappaas|webhost-\w+-(create|restore)\.log|\.log\b", re.sub(r"<style>.*?</style>", "", d, flags=re.S)):
                 bad.append((kind, status, msg[:30]))
 check("no-iso-vmid-or-log-path-outside-technical-log", not bad)
+d = render(make("backup-delete", "rejected", "The newest backup of shop is always kept.", volid="t:backup/ct/630/2026-11-02T01:30:00Z"))
+check("backup-delete-refusal-and-steps", "The newest backup of a site is always kept." in d and "Delete a backup" in d)
+check("backup-delete-done-text", "The backup is deleted." in render(make("backup-delete", "done", "The backup is deleted.")))
 if bad:
     print("   ", bad[:5])
 d = render(make("restore", "live", "shop is restored (2026-11-02T01:30:00Z)."))

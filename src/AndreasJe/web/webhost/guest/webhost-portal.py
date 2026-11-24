@@ -227,10 +227,11 @@ class Portal(BaseHTTPRequestHandler):
             return self.admin_settings_save(who, fields)
         if path == "/new":
             return self.create(who, fields, files)
-        m = re.fullmatch(r"/sites/([a-z][a-z0-9-]{0,30})/(upload|delete|token|restore|analytics|dbinit|crawlers)", path)
+        m = re.fullmatch(r"/sites/([a-z][a-z0-9-]{0,30})/(upload|delete|token|restore|analytics|dbinit|crawlers|backup-delete)", path)
         if m:
             return {"upload": self.upload, "delete": self.delete, "token": self.token, "restore": self.restore,
-                    "analytics": self.analytics_toggle, "dbinit": self.dbinit, "crawlers": self.crawlers}[m.group(2)](who, m.group(1), fields, files)
+                    "analytics": self.analytics_toggle, "dbinit": self.dbinit, "crawlers": self.crawlers,
+                    "backup-delete": self.backup_delete}[m.group(2)](who, m.group(1), fields, files)
         m = re.fullmatch(r"/requests/([0-9TZ]+-[0-9a-f]{6})/retry", path)
         if m:
             return self.retry(who, m.group(1))
@@ -270,6 +271,9 @@ class Portal(BaseHTTPRequestHandler):
 
     def restore(self, who, name, fields, files, deleted=False):
         return portal_site.restore(self, who, name, fields, files, deleted)
+
+    def backup_delete(self, who, name, fields, files):
+        return portal_site.backup_delete(self, who, name, fields, files)
 
     def upload(self, who, name, fields, files):
         return portal_site.upload(self, who, name, fields, files)

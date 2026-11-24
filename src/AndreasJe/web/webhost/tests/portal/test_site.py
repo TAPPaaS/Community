@@ -130,6 +130,24 @@ h.restore(ann, "portfolio", {"backup": good}, {}); check("restore-needs-the-tick
 h.restore(bob, "portfolio", {"backup": good, "confirm": "1"}, {}); check("restore-needs-owner", out["code"] == 404)
 check("restore-time-from-volid", S.restore_time(bk[0]) == calendar.timegm((2026, 11, 3, 1, 30, 0)) and S.restore_time({"volid": "x", "time": 5}) == 5)
 
+# manual clean-up: installers only, never the newest, only this site's listed backups
+ordered = sorted(bk, key=lambda b: -S.restore_time(b))
+code, body = page("portfolio", ann)
+check("cleanup-hidden-from-owner", "backup-delete" not in body and "Delete a backup" not in body)
+code, body = page("portfolio", root)
+dform = re.search(r"<form class='card site-bk' method='post' action='/sites/portfolio/backup-delete'.*?</form>", body, re.S)
+check("cleanup-shown-to-installer", dform is not None and "type='checkbox'" in dform.group(0) and "btn danger guarded" in dform.group(0) and "cannot be restored" in dform.group(0))
+vols = re.findall(r"name='volid' value='([^']+)'", body)
+check("cleanup-lists-all-but-newest", vols == [b["volid"] for b in ordered[1:]] and ordered[0]["volid"] not in vols)
+out.clear(); h.backup_delete(root, "portfolio", {"volid": ordered[1]["volid"], "confirm": "1"}, {})
+check("cleanup-request-filed", out.get("to") == "/requests/rid-1" and out["req"]["kind"] == "backup-delete" and out["req"]["volid"] == ordered[1]["volid"] and out["req"]["site"] == "portfolio")
+out.clear(); h.fail = lambda code, msg, who=None: out.update(code=code, msg=msg)
+h.backup_delete(ann, "portfolio", {"volid": ordered[1]["volid"], "confirm": "1"}, {}); check("cleanup-refused-for-owner", out["code"] == 403 and "req" not in out)
+out.clear(); h.backup_delete(root, "portfolio", {"volid": ordered[0]["volid"], "confirm": "1"}, {}); check("cleanup-refused-for-newest", out["code"] == 400 and "req" not in out)
+out.clear(); h.backup_delete(root, "portfolio", {"volid": "store:backup/ct/999/2026-01-01T00:00:00Z", "confirm": "1"}, {}); check("cleanup-refused-for-other-volid", out["code"] == 400 and "req" not in out)
+out.clear(); h.backup_delete(root, "portfolio", {"volid": ordered[1]["volid"]}, {}); check("cleanup-needs-the-tick", out["code"] == 400 and "req" not in out)
+check("cleanup-post-route", "backup-delete" in open(os.path.join(ROOT, "guest", "webhost-portal.py")).read())
+
 # ownership
 out.clear(); h.detail(bob, "portfolio"); check("other-owner-gets-404", out["code"] == 404 and "body" not in out and "portfolio" not in out["msg"])
 out.clear(); h.detail(root, "portfolio"); check("installer-sees-any-site", out.get("code") == 200)

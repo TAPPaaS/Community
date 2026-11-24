@@ -383,6 +383,37 @@
       "options": []
     },
     {
+      "verb": "backups prune",
+      "keys": [
+        [
+          "backups",
+          "prune"
+        ]
+      ],
+      "usage": "backups prune [--apply] [--json]",
+      "note": "Backups past their retention and deleted sites past their window: preview, or delete with --apply (only while retention.prune is on).",
+      "details": null,
+      "positionals": [],
+      "options": [
+        {
+          "flag": "--apply",
+          "takesValue": false,
+          "arg": null,
+          "choices": null,
+          "repeatable": false,
+          "description": "Delete, not just report."
+        },
+        {
+          "flag": "--json",
+          "takesValue": false,
+          "arg": null,
+          "choices": null,
+          "repeatable": false,
+          "description": "Print JSON instead of a table."
+        }
+      ]
+    },
+    {
       "verb": "snapshots list",
       "keys": [
         [

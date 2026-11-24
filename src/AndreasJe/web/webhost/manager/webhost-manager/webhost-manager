@@ -32,6 +32,8 @@ WEBHOST_ROOT="$(cd "${HERE}/../.." && pwd)"
 . "${WEBHOST_ROOT}/lib/portal.sh"
 # shellcheck source=../../lib/templates.sh
 . "${WEBHOST_ROOT}/lib/templates.sh"
+# shellcheck source=../../lib/backups.sh
+. "${WEBHOST_ROOT}/lib/backups.sh"
 
 INSTANCE="${WEBHOST_INSTANCE:-webhost}"
 HM_DECL="${WEBHOST_DECL_DIR}/${INSTANCE}/webhost-manager.json"
@@ -60,6 +62,7 @@ Usage:
   webhost-manager template sync                     fetch templateSources at their commits
   webhost-manager analytics sync                    start visitor analytics while a site has it on, register those sites; stop it otherwise
   webhost-manager portal sync                       take the site portal's requests (the timer runs it every minute)
+  webhost-manager backups prune [--apply] [--json]  delete backups past their retention and purge deleted sites past their window (preview unless --apply)
   webhost-manager snapshots list [--json]           each runtime's lock, previous lock and halted wave
   webhost-manager snapshots build [--runtime R]     test a new snapshot on the canaries now
   webhost-manager reconcile [--apply]               compare the declaration with what is deployed
@@ -87,6 +90,7 @@ template validate:
 template sync:
 portal sync:
 analytics sync:
+backups prune: --apply --json
 snapshots list: --json
 snapshots build: --runtime=
 reconcile: --apply
@@ -525,6 +529,22 @@ cmd_template_list() {
     } | column -t -s $'\t'
 }
 
+# cmd_backups_prune — preview, or with --apply carry out, the retention clean-up; --apply only acts while retention.prune is on.
+cmd_backups_prune() {
+    local plan applied=0 res
+    plan="$(backups_plan)"
+    if [[ "${OPT_APPLY}" -eq 1 ]]; then
+        if [[ "$(backups_prune_enabled)" == true ]]; then
+            applied=1
+            res="$(backups_apply "${plan}")" || warn "backups prune: ${res#* } action(s) failed"
+            info "backups prune: ${res% *} done, ${res#* } failed" >&2
+        else
+            info "backups prune: retention.prune is off; preview only, nothing deleted" >&2
+        fi
+    fi
+    backups_report "${plan}" "${OPT_JSON}" "${applied}"
+}
+
 # ── Main ─────────────────────────────────────────────────────────────
 
 if [[ "${1:-}" == --help && "${2:-}" == --json ]]; then cat "${HERE}/help.json"; exit 0; fi
@@ -534,7 +554,7 @@ cli_gate usage "${CLI_SPEC}" "$@"
 OPT_JSON=0; OPT_REMOVE=0; OPT_APPLY=0; OPT_KEY=""; OPT_RUNTIME=""; OPT_BACKUP=""
 declare -a POS=() REST=()
 verb="$1"; shift
-[[ "${verb}" =~ ^(site|media|snapshots|template|portal)$ && $# -gt 0 ]] && { verb+=" $1"; shift; }
+[[ "${verb}" =~ ^(site|media|snapshots|template|portal|backups)$ && $# -gt 0 ]] && { verb+=" $1"; shift; }
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --json) OPT_JSON=1; shift ;;
@@ -575,6 +595,7 @@ case "${verb}" in
     "template sync")   templates_sync ;;
     "portal sync")     portal_sync ;;
     "analytics sync")  analytics_sync ;;
+    "backups prune")   cmd_backups_prune ;;
     "snapshots list")  cmd_snapshots_list ;;
     "snapshots build") cmd_snapshots_build ;;
     reconcile)         reconcile "${OPT_APPLY}" ;;

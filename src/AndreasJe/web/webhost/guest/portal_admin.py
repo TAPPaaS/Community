@@ -11,7 +11,7 @@ PERIOD_DAYS = {"d": 1, "w": 7, "m": 30, "y": 365}
 FIELDS = (("siteLimit", "site_limit", "Sites per owner"), ("maxUploadMb", "max_upload_mb", "Largest upload"),
           ("snapshotRefresh", "snapshot_refresh", "Package snapshot refresh"))
 DEFAULTS = {"site_limit": 10, "max_upload_mb": 100, "snapshot_refresh": 20, "prune": False, "defaults": {"analytics": False, "crawlers": "allow"},
-            "retention": {"siteBackups": "", "deletedSiteBackups": 30, "analyticsMonths": 0, "siteLogDays": 7}}
+            "retention": {"siteBackups": "", "deletedSiteBackups": 30, "analyticsMonths": 0, "siteLogDays": 7, "prune": True}}
 STALE_BACKUP = 48 * 3600  # as the sites list
 STALE_RANGES = 7 * 86400
 STALE_CHECK = 600
@@ -92,6 +92,9 @@ def parse_form(fields, cur):
     prune = bool(fields.get("prune"))
     if prune != bool(cur["prune"]):
         want["prune"] = prune
+    backup_prune = bool(fields.get("backup_prune"))
+    if backup_prune != bool(ret["prune"]):
+        want["backupPrune"] = backup_prune
     return want, errors
 
 
@@ -166,14 +169,18 @@ def settings(h, who, error=None, values=None):
                  f"maxlength='5' autocomplete='off' aria-describedby='site_backups-msg'{' aria-invalid=\"true\"' if at.get('site_backups') else ''}>"
                  + (f"<small id='site_backups-msg' class='err'>{esc(at['site_backups'])}</small>" if at.get("site_backups") else
                     "<small id='site_backups-msg'>A period such as 5w, 3m or 1y (1 week to 10 years), put on every site. Leave it empty to leave each site as it is. "
-                    "Recorded only: the backup server applies it once the platform supports per-guest pruning.</small>") + "</label>"
+                    "Older backups are deleted once \u201cDelete backups when they pass their retention\u201d below is on; the newest backup of a site always stays.</small>") + "</label>"
                  "<div class='fields'>"
-                 + _num("deleted_days", "Deleted sites stay restorable for, days", "How long the portal offers a deleted site for restore. The backups themselves are not erased here.",
+                 + _num("deleted_days", "Deleted sites stay restorable for, days", "How long the portal offers a deleted site for restore. After this its backups are deleted, while deleting backups past their retention is on.",
                         v.get("deleted_days", ret["deletedSiteBackups"]), *LIMITS["deletedSiteBackups"], at.get("deleted_days"))
                  + _num("site_log_days", "Site logs kept locally, days", "All logs are also kept centrally. The next update of a site applies it.",
                         v.get("site_log_days", ret["siteLogDays"]), *LIMITS["siteLogDays"], at.get("site_log_days")) + "</div>"
                  + keep
                  + _num("analytics_months", "Months to keep when there is a limit", "Used only with a limit.", months, *LIMITS["analyticsMonths"], at.get("analytics_months"))
+                 + "<label class='tick'><input type='checkbox' name='backup_prune' value='1'" + (" checked" if v.get("backup_prune", ret["prune"]) else "") + "><span><b>Delete backups when they pass their retention</b>"
+                 "<span class='src' style='display:block'>A nightly job at 04:15 deletes the backups of webhost sites that are older than the period above, except the newest one of each site, "
+                 "and the backups of deleted sites after their restore window. Off: the job only looks and reports.</span></span></label>"
+                 "<div class='panel'><div class='acts'>" + pill("applying", "careful") + "<span class='small'>Deleted backups cannot be restored.</span></div></div>"
                  + "</section>")
     prune = ("<section class='card attn' aria-labelledby='pr'><h2 id='pr'>Sites that are no longer listed</h2>"
              f"<label class='tick'><input type='checkbox' name='prune' value='1'{' checked' if v['prune'] else ''}><span><b>Remove sites that are no longer listed</b>"
@@ -193,9 +200,9 @@ def settings_save(h, who, fields):
         return
     want, errors = parse_form(fields, current(h.server.conf))
     if errors:
-        return h.admin_settings(who, errors, dict(fields, prune=bool(fields.get("prune"))))
+        return h.admin_settings(who, errors, dict(fields, prune=bool(fields.get("prune")), backup_prune=bool(fields.get("backup_prune"))))
     if not want:
-        return h.admin_settings(who, {"_": "Nothing is different from what is set now."}, dict(fields, prune=bool(fields.get("prune"))))
+        return h.admin_settings(who, {"_": "Nothing is different from what is set now."}, dict(fields, prune=bool(fields.get("prune")), backup_prune=bool(fields.get("backup_prune"))))
     rid = h.write_request({"kind": "webhost-settings", "user": who["user"], "groups": who["groups"], "settings": want})
     h.redirect(f"/requests/{rid}")
 
@@ -333,15 +340,27 @@ def _backups(h, now):
     return _card("Backups", False, rows, f"<p class='small'>{plural(len(stale), 'site')} without a restore point from the last 48 hours.</p>", checked)
 
 
-def _retention(conf):
+def _next_cleanup(pr):
+    n, size, sites, purges = int(pr.get("backups") or 0), pr.get("size") or 0, int(pr.get("sites") or 0), int(pr.get("purges") or 0)
+    if not n and not purges:
+        return "Nothing is past its retention."
+    gb = f"{size / 1073741824:.1f} GB"
+    return f"{plural(n, 'backup')} ({gb}) from {plural(sites, 'site')}, {plural(purges, 'deleted site')} purged"
+
+
+def _retention(conf, hl=None):
     r = current(conf)["retention"]
     enforced = (conf.get("retention_enforced") or {}).get("siteBackups", False)
+    pr = (hl or {}).get("prune")
     months = int(r["analyticsMonths"])
-    rows = _kv([("Nightly backups", esc(r["siteBackups"] or "each site's own setting")), ("Deleted sites restorable", f"{int(r['deletedSiteBackups'])} days"),
-                ("Visitor analytics", f"{months} months" if months else "kept forever"), ("Site logs kept locally", f"{int(r['siteLogDays'])} days")])
-    note = "" if enforced else ("<p class='small'>Backup retention is recorded on each site, but the backup server does not prune per guest yet. "
-                                "It applies the value once the platform supports it; until then the datastore's own prune job decides.</p>")
-    return _card("Retention", True, rows, note, label=None if enforced else "platform pending")
+    pairs = [("Nightly backups", esc(r["siteBackups"] or "each site's own setting")), ("Deleted sites restorable", f"{int(r['deletedSiteBackups'])} days"),
+             ("Visitor analytics", f"{months} months" if months else "kept forever"), ("Site logs kept locally", f"{int(r['siteLogDays'])} days")]
+    if enforced and isinstance(pr, dict):
+        pairs.append(("Next clean-up", esc(_next_cleanup(pr))))
+    rows = _kv(pairs)
+    note = "" if enforced else ("<p class='small'>Deleting backups past their retention is off. The retention is recorded on each site, and the backup server's own prune job decides what is kept; "
+                                "the nightly run only reports what it would delete.</p>")
+    return _card("Retention", True, rows, note, label=None if enforced else "not enforced")
 
 
 def health(h, who):
@@ -355,7 +374,7 @@ def health(h, who):
             "Not checked yet", "The mothership has not written its health report yet. It does so on every sync; look again in a minute or two.") + "</section></div>"
         return h.send(200, page("Health", who["user"], body, nav="health", crumbs=[("Administration", "/admin/settings"), ("Health", None)], admin=True))
     now = time.time()
-    cards = [_snapshots(hl, h.server.conf), _mirror(hl, now), _analytics(hl), _crawlers(hl, now), _portal(hl, now), _backups(h, now), _retention(h.server.conf)]
+    cards = [_snapshots(hl, h.server.conf), _mirror(hl, now), _analytics(hl), _crawlers(hl, now), _portal(hl, now), _backups(h, now), _retention(h.server.conf, hl)]
     bad = sum("card attn" in c for c in cards)
     call = ('<div class="call calm"><h2>Everything is in order.</h2></div>' if not bad else
             f'<div class="call note"><h2>{plural(bad, "area")} need{"s" if bad == 1 else ""} attention.</h2></div>')

@@ -52,6 +52,7 @@ Add each person:
 - Members of `installer` see and manage every site.
 - A new site's address defaults to `<name>.<domain>`; the person may tick "public on the internet".
 - The mothership picks up requests every minute (`webhost-portal-sync.timer`, a user timer). Check it with `systemctl --user status webhost-portal-sync.timer`; run it by hand with `webhost-manager portal sync`.
+- Backups past their retention are deleted once a day at 04:15 (`webhost-backups-prune.timer`, a user timer; `systemctl --user status webhost-backups-prune.timer`). Preview with `webhost-manager backups prune`; switch it off with `retention.prune: false` (Settings, Retention), after which the run only previews.
 
 - The site page has a Backups card and the home page lists deleted sites; restoring needs a confirm checkbox. Both use `webhost-manager site backups` and `site restore`.
 - The request page shows the result, the steps, a plain-language log and, only under "Show technical log", the full log. A failed create can be tried again from there; if it used an access token or a package, the form opens instead and asks for them again.

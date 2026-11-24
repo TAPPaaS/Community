@@ -428,11 +428,104 @@ expect "settings: an unknown crawler policy is refused" "[[ \$(cat '${WORK}/sett
 expect "settings: an unknown field is refused" "[[ \$(cat '${WORK}/settings/o5') == 'unknown|rejected|Unknown setting evil.' ]]"
 expect "settings: a valid change is written to the declaration" "[[ \$(cat '${WORK}/settings/o6') == 'valid|done|[{\"siteLimit\":25,\"maxUploadMb\":300},12,true,{\"options\":{\"analytics\":true,\"crawlers\":\"no-ai\"}}]' ]]"
 expect "settings: defaults set back leave no empty options" "[[ \$(cat '${WORK}/settings/o7') == 'reset|{}' ]]"
-expect "settings: retention values are written" "[[ \$(cat '${WORK}/settings/o9') == 'ret|done|{\"deletedSiteBackups\":14,\"analyticsMonths\":13,\"siteLogDays\":3,\"siteBackups\":\"9y\"}' ]]"
+expect "settings: retention values are written" "[[ \$(cat '${WORK}/settings/o9') == 'ret|done|{\"prune\":true,\"deletedSiteBackups\":14,\"analyticsMonths\":13,\"siteLogDays\":3,\"siteBackups\":\"9y\"}' ]]"
 expect "settings: out-of-range retention values are refused" "[[ \$(sort -u '${WORK}/settings/o10') == rejected ]] && [[ \$(wc -l <'${WORK}/settings/o10') -eq 7 ]]"
 expect "settings: a backup period is accepted and a clear removes it" "[[ \$(cat '${WORK}/settings/o11') == done && \$(cat '${WORK}/settings/o12') == 'done|false' ]]"
 IFS='|' read -r _ before after st _ <"${WORK}/settings/o8"
 expect "settings: a declaration that does not validate is left as it was and refused" "[[ '${before}' == '${after}' && '${st}' == rejected ]]"
+
+echo "backup clean-up"
+(
+    S="${WORK}/bk"; mkdir -p "${S}/fx" "${WORK}/webhost-deleted"
+    HM_DECL="${S}/decl.json"; WEBHOST_ROOT="${ROOT}"; WEBHOST_NODE=n1; WEBHOST_DELETED="${WORK}/webhost-deleted"
+    NOW=1800000000; BACKUPS_NOW="${NOW}"; BACKUPS_CACHE="${S}/cache.json"; WEBHOST_BACKUP_STORE=st
+    # shellcheck source=../lib/backups.sh
+    . "${ROOT}/lib/backups.sh"
+    # shellcheck source=../lib/portal.sh
+    . "${ROOT}/lib/portal.sh"
+    MGR="${ROOT}/manager/webhost-manager/webhost-manager"
+    eval "$(sed -n '/^cmd_backups_prune() {/,/^}/p' "${MGR}")"
+    day=86400
+    vol() { echo "st:backup/ct/$1/$(date -u -d "@$2" +%Y-%m-%dT%H:%M:%SZ)"; }
+    fx() { # <vmid> <age days>... : the guest's backups, as site_backups prints them
+        local v="$1" a; shift
+        for a in "$@"; do jq -n -c --arg id "$(vol "${v}" $((NOW - a * day)))" --argjson t $((NOW - a * day)) '{volid: $id, time: $t, size: 1073741824}'; done | jq -sc 'sort_by(-.time)' >"${S}/fx/${v}.json"
+    }
+    fx 6301 1 10 40 50 100; fx 6302 400; fx 6303 2 3; fx 7000 5000 6000; fx 110 5000 6000; fx 6310 41 42 43; fx 6311 1; fx 6312 100; fx 6320 400 500
+    echo '{"vmid": 6301}' >"${WORK}/shop.json"; echo '{"vmid": 6302}' >"${WORK}/blog.json"; echo '{"vmid": 6303}' >"${WORK}/canary-php.json"; echo '{"vmid": 7000}' >"${WORK}/rogue.json"
+    rec() { jq -n -c --arg n "$1" --argjson v "$2" --arg t "$(date -u -d "@$((NOW - $3 * day))" +%FT%TZ)" '{entry: {name: $n}, vmid: $v, deleted: $t}' >"${WEBHOST_DELETED}/$1.json"; }
+    rec old 6310 40; rec fresh 6311 5; rec busy 6312 60; rec reused 6301 60; rec outside 7777 90; rec late 6320 40
+    echo '[110, 6312, 6320]' >"${S}/cluster.json"
+    declared_sites() { printf '%s\n' shop blog rogue; }
+    site_backups() { cat "${S}/fx/$1.json" 2>/dev/null || echo '[]'; }
+    backup_store() { echo st; }
+    backup-manager() { case "$1" in resolve) echo '{"retention": "7y"}' ;; purge) echo "$*" >>"${S}/purges" ;; esac; }
+    logger() { echo "$*" >>"${S}/journal"; }
+    ssh() { case "$*" in *"pvesm free"*) echo "$*" | sed -E "s/.*pvesm free '([^']+)'.*/\1/" >>"${S}/freed" ;; *"cluster/resources"*) jq -c '[.[] | {vmid: .}]' "${S}/cluster.json" ;; esac; }
+    mirrors_sync() { :; }
+    printf '{"retention": {"siteBackups": "5w", "deletedSiteBackups": 30}}' >"${HM_DECL}"
+    {
+        for p in 5w 3m 1y 14d 400d; do backups_period_days "${p}"; done | tr '\n' ' '
+        for p in 0d 5x "" 5 w 99999d -3w; do backups_period_days "${p}" >/dev/null 2>&1 && echo "bad:${p}"; done
+    } >"${S}/o1"
+    plan="$(backups_plan)"
+    jq -r '[.[] | select(.action == "delete") | "\(.vmid):\(.age_days)"] | join(",")' <<<"${plan}" >"${S}/o2"
+    jq -r '[.[] | select(.action == "delete") | .vmid] | unique | join(",")' <<<"${plan}" >"${S}/o3"
+    jq -r '[.[] | select(.action == "purge") | .site] | sort | join(",")' <<<"${plan}" >"${S}/o4"
+    # prune off: preview only
+    printf '{"retention": {"siteBackups": "5w", "deletedSiteBackups": 30, "prune": false}}' >"${HM_DECL}"
+    OPT_APPLY=1 OPT_JSON=1 cmd_backups_prune >"${S}/o5.json" 2>/dev/null
+    echo "$(jq -c '[.prune, .applied]' "${S}/o5.json")|$(cat "${S}/freed" 2>/dev/null | wc -l)|$(cat "${S}/purges" 2>/dev/null | wc -l)" >"${S}/o5"
+    # the declaration's period, else the backup policy's
+    printf '{"retention": {"deletedSiteBackups": 30}}' >"${HM_DECL}"
+    backups_plan | jq -r '[.[] | select(.action == "delete")] | length' >"${S}/o6"
+    printf '{"retention": {"siteBackups": "5w", "deletedSiteBackups": 30}}' >"${HM_DECL}"
+    # apply
+    OPT_APPLY=1 OPT_JSON=0 cmd_backups_prune >"${S}/o7.txt" 2>/dev/null
+    sort "${S}/freed" | tr '\n' ' ' >"${S}/o7"
+    cat "${S}/purges" >"${S}/o8"; ls "${WEBHOST_DELETED}" | tr '\n' ' ' >>"${S}/o8"
+    grep -c "^-t tappaas-webhost -p user.notice backup-pruned site=shop vmid=6301 volid=st:backup/ct/6301/.* age=[0-9]*d$" "${S}/journal" >"${S}/o9"
+    # a hand-made plan is checked again
+    : >"${S}/freed"
+    newest="$(jq -r '.[0].volid' "${S}/fx/6301.json")"; other="$(jq -r '.[2].volid' "${S}/fx/6302.json" 2>/dev/null || true)"; only="$(jq -r '.[0].volid' "${S}/fx/6302.json")"
+    a() { jq -c -n --arg s "$1" --argjson v "$2" --arg o "$3" '[{action: "delete", site: $s, vmid: $v, volid: $o}]'; }
+    { backups_apply "$(a shop 6301 "${newest}")"; backups_apply "$(a blog 6302 "${only}")"
+      backups_apply "$(a rogue 7000 "$(jq -r '.[1].volid' "${S}/fx/7000.json")")"; backups_apply "$(a x 110 "$(jq -r '.[1].volid' "${S}/fx/110.json")")"
+      backups_apply "$(a shop 6301 "$(jq -r '.[2].volid' "${S}/fx/6320.json")")"; backups_apply "$(a shop 6301 "other:backup/ct/6301/2026-01-01T00:00:00Z")"
+      backups_apply "$(a shop 6301 "$(jq -r '.[3].volid' "${S}/fx/6301.json")")"; } >/dev/null 2>&1
+    wc -l <"${S}/freed" >"${S}/o10"
+    # a purge needs its record, its window and a free VMID
+    : >"${S}/purges"; rec old 6310 40; rec busy 6312 60; rec fresh 6311 5
+    pa() { jq -c -n --arg s "$1" --argjson v "$2" '[{action: "purge", site: $s, vmid: $v}]'; }
+    { backups_apply "$(pa busy 6312)"; backups_apply "$(pa fresh 6311)"; backups_apply "$(pa nosuch 6310)"; backups_apply "$(pa old 6311)"; } >/dev/null 2>&1
+    wc -l <"${S}/purges" >"${S}/o11"
+    # the portal's request
+    export -f vol; req_set() { printf '%s|%s\n' "$2" "$3" >"${S}/status"; }; portal_log() { :; }; portal_backups() { :; }
+    site_entry() { [[ "$1" == shop ]] && echo '{"name": "shop"}'; true; }
+    eval "$(declare -f portal_backup_delete | sed "s#/home/tappaas/logs#${S}#")"
+    del() { : >"${S}/freed"; rm -f "${S}/status"; portal_backup_delete r "$(jq -c -n --argjson g "$1" --arg s shop --arg o "$2" '{kind: "backup-delete", user: "u", groups: $g, site: $s, volid: $o}')" 2>/dev/null; echo "$(cat "${S}/status")|$(wc -l <"${S}/freed")"; }
+    old1="$(jq -r '.[1].volid' "${S}/fx/6301.json")"
+    echo "$(del '["webhost"]' "${old1}")" >"${S}/o12"
+    echo "$(del '["installer"]' "${newest}")" >"${S}/o13"
+    echo "$(del '["installer"]' "$(jq -r '.[0].volid' "${S}/fx/6302.json")")" >"${S}/o14"
+    echo "$(del '["installer"]' "${old1}")" >"${S}/o15"
+)
+expect "backups: periods parse as days (m = 30, y = 365) and junk is refused" "[[ \$(cat '${WORK}/bk/o1') == '35 90 365 14 400 ' ]]"
+expect "backups: the plan deletes expired backups and keeps the newest ones" "[[ \$(cat '${WORK}/bk/o2') == '6301:40,6301:50,6301:100' ]]"
+expect "backups: a site whose only backup is expired keeps it" "! grep -q 6302 '${WORK}/bk/o3'"
+expect "backups: the plan never names a VMID outside the range or a foreign guest" "[[ \$(cat '${WORK}/bk/o3') == 6301 ]]"
+expect "backups: a deleted site is purged only after its window, with its VMID free" "[[ \$(cat '${WORK}/bk/o4') == old ]]"
+expect "backups: prune off only previews" "[[ \$(cat '${WORK}/bk/o5') == '[false,false]|0|0' ]]"
+expect "backups: without a declared period the backup policy decides" "[[ \$(cat '${WORK}/bk/o6') == 0 ]]"
+expect "backups: apply frees exactly the planned backups, over pvesm" "[[ \$(cat '${WORK}/bk/o7') =~ ^(st:backup/ct/6301/[0-9TZ:-]+\ ){3}\$ ]]"
+expect "backups: apply purges the deleted site and drops its record" "[[ \$(tr '\\n' ' ' <'${WORK}/bk/o8') == 'purge 6310 --yes busy.json fresh.json late.json outside.json reused.json ' ]]"
+expect "backups: every deletion is logged with site, VMID, volume and age" "[[ \$(cat '${WORK}/bk/o9') -eq 3 ]]"
+expect "backups: apply refuses the newest, foreign VMIDs, other storage and mismatched volumes" "[[ \$(tr -d ' ' <'${WORK}/bk/o10') -eq 1 ]]"
+expect "backups: a purge is refused without record, window or a free VMID" "[[ \$(tr -d ' ' <'${WORK}/bk/o11') -eq 0 ]]"
+expect "backup-delete: refused for an owner" "[[ \$(cat '${WORK}/bk/o12') == 'rejected|Only an installer may delete a backup.|0' ]]"
+expect "backup-delete: refused for the newest backup" "[[ \$(cat '${WORK}/bk/o13') == 'rejected|The newest backup of shop is always kept.|0' ]]"
+expect "backup-delete: refused for another site's volume" "[[ \$(cat '${WORK}/bk/o14') == 'rejected|Unknown backup.|0' ]]"
+expect "backup-delete: an installer deletes an older backup" "[[ \$(cat '${WORK}/bk/o15') == 'done|The backup is deleted.|1' ]]"
 
 echo "crawlers"
 if bash "${ROOT}/tests/crawlers.sh" >"${WORK}/crawlers.out" 2>&1; then ok "crawler list, rules and statistics ($(tail -n 1 "${WORK}/crawlers.out"))"; else bad "crawler list, rules and statistics"; grep FAIL "${WORK}/crawlers.out" | head -5; fi

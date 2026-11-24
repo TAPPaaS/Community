@@ -134,6 +134,8 @@ The list is `website/crawlers.json`.
 - `webhost-manager site restore <site> [--backup ID]` restores a deployed site in place; changes after the backup are lost.
 - A deleted site can be restored too: deleting archives it, so its backup goes back into its own container and it returns to the declaration from its saved record. Its private mirror and inspection result are kept for that, and its deploy token survives.
 - The same actions are in the portal, behind a confirm checkbox.
+- How long backups are kept: nightly backups older than the retention period (set under Settings, for example `5w`) are deleted by a daily clean-up, but the newest backup of a site always stays. The backups of a deleted site are kept for its restore window (30 days by default) and then deleted. Installers can turn the clean-up off under Settings, Retention, and can delete a single backup (not the newest) on the site's page. A deleted backup cannot be restored.
+- `webhost-manager backups prune` shows what the clean-up would delete; `--apply` deletes it.
 
 ## What runs on your cluster
 

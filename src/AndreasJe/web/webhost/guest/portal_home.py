@@ -439,7 +439,7 @@ def headline(h, who, sites, flagged):
     return f"<b>{lead}</b> {rest}"
 
 
-def deleted_card(who, gone):
+def deleted_card(who, gone, conf=None):
     items = ""
     for d in gone:
         pts = sorted(d["backups"], key=lambda b: restore_point(b) or 0)
@@ -449,7 +449,7 @@ def deleted_card(who, gone):
                   f"<input type='hidden' name='backup' value='{esc(newest['volid'])}'><input type='hidden' name='confirm' value='1'>"
                   f"<div><b class='mono' style='font-weight:500'>{name}</b><div class='src'>Deleted {esc(day(d['deleted'])) if parse_ts(d.get('deleted')) else 'earlier'} · newest backup {esc(stamp_text(restore_point(newest)))}</div></div>"
                   f"<button class='btn ghost' type='submit'>Restore {name}</button></form>")
-    return ("<section class='card' aria-labelledby='del'><h2 id='del'>Deleted sites</h2><p class='src'>Their backups are kept. A restored site comes back as it was at that backup.</p>"
+    return ("<section class='card' aria-labelledby='del'><h2 id='del'>Deleted sites</h2><p class='src'>" + portal_core.kept_for(conf).replace('Its', 'Their') + ". A restored site comes back as it was at that backup.</p>"
             f"<div style='display:flex;flex-direction:column;gap:10px'>{items}</div></section>") if items else ""
 
 
@@ -467,7 +467,7 @@ def empty_page(h, who, gone):
     body = (CSS + "<div><h1><b>No sites yet.</b> Start with your first one.</h1><p class='sub'>Each site runs in its own container. webhost inspects every release before it goes live.</p></div>"
             f"<section class='card' aria-label='Kinds of site you can create'><div class='src'>You can create three kinds of site</div><ul class='kinds'>{kinds}</ul>"
             "<div class='actions'><span class='src'>Takes two to three minutes</span><a class='btn' href='/new'>Create your first site</a></div></section>"
-            + deleted_card(who, gone))
+            + deleted_card(who, gone, h.server.conf))
     h.send(200, page("Sites", who["user"], body, refresh=60, installer=who["admin"]))
 
 
@@ -521,7 +521,7 @@ def home(h, who, query=None):
     sub = "You see every owner’s sites because you installed webhost." if who["admin"] else "Each site runs in its own container. webhost checks every release before it goes live."
     body = (CSS + f"<div class='hhead'><div><h1>{headline(h, who, sites, flagged)}</h1><p class='sub'>{sub}</p></div><a class='btn' href='/new'>New site</a></div>"
             + alert + block + sites_list(h, who, sites, insp, flagged, state, nums)
-            + (f"<div class='grid2' style='align-items:start'>{in_progress(h, who)}{deleted_card(who, gone)}</div>" if in_progress(h, who) or gone else "")
+            + (f"<div class='grid2' style='align-items:start'>{in_progress(h, who)}{deleted_card(who, gone, h.server.conf)}</div>" if in_progress(h, who) or gone else "")
             + "<p class='src'>Visitor numbers come from Umami on this server, read every hour. Umami sets no cookies and stores no names or IP addresses.</p>")
     h.send(200, page("Sites", who["user"], body, refresh=60, installer=who["admin"]))
 

@@ -323,10 +323,10 @@ def detail(h, who, name):
     db = h.database_card(who, s)
     main = (status_block(s, insp, src, running, stopped, is_wp) + (findings_view(insp, src) if stopped else "")
             + update_card(h, who, s, insp, src, is_wp) + db + h.analytics_card(who, s) + crawlers_card(h, who, s))
-    side = (inspection_side(insp) + h.backup_list(who, name) + guide_fold(h.server.conf, s.get("template")))
+    side = (inspection_side(insp) + h.backup_list(who, name) + backup_cleanup(who, name) + guide_fold(h.server.conf, s.get("template")))
     danger = (f"<form class='card dangerzone' method='post' action='/sites/{esc(name)}/delete' aria-labelledby='dz'><input type='hidden' name='csrf' value='{who['csrf']}'>"
               f"<h2 id='dz' style='color:var(--bad)'>Danger zone</h2>"
-              f"<p>Deleting {mono(name)} stops the site answering. Its backups are kept, and you can bring it back from Deleted sites on the Sites page.</p>"
+              f"<p>Deleting {mono(name)} stops the site answering. {portal_core.kept_for(h.server.conf)}, and you can bring it back from Deleted sites on the Sites page.</p>"
               f"<label class='f' style='max-width:320px'>Type {esc(name)} to confirm<input type='text' name='confirm' required pattern='{esc(name)}' autocomplete='off'></label>"
               f"<div class='actions'><button class='btn danger guarded' type='submit'>Delete {esc(name)}</button></div></form>")
     body = f"{CSS}{head}<div class='cols'><div class='wide'>{main}</div><aside class='aside'>{side}</aside></div>{danger}"
@@ -349,6 +349,36 @@ def backup_list(h, who, name):
             "<p class='site-warn'>Changes made since that backup are lost. This cannot be undone.</p>"
             "<label class='tick small'><input type='checkbox' name='confirm' value='1' required><span>I understand, and I want to restore this backup.</span></label>"
             "<div class='actions'><button class='btn guarded' type='submit'>Restore the chosen backup</button></div></form>")
+
+
+def backup_cleanup(who, name):
+    """Installers only: delete one restore point other than the newest; one tick, one button."""
+    if not who.get("admin"):
+        return ""
+    pts = sorted((b for b in backups().get("sites", {}).get(name, []) if restore_time(b) is not None), key=lambda b: -restore_time(b))[1:]
+    if not pts:
+        return ""
+    opts = "".join(f"<label><input type='radio' name='volid' value='{esc(b['volid'])}' required><span><b style='font-weight:600' title='{esc(exact(restore_time(b)))}'>{esc(restore_label(restore_time(b)))}</b>"
+                   + (f" <span class='src'>{esc(human_size(b['size']))}</span>" if b.get("size") else "") + "</span></label>" for b in pts)
+    return (f"<form class='card site-bk' method='post' action='/sites/{esc(name)}/backup-delete' aria-labelledby='bkd'>"
+            f"<input type='hidden' name='csrf' value='{who['csrf']}'>"
+            "<div><h2 id='bkd'>Delete a backup</h2><p class='src' style='margin-top:2px'>For installers. The newest backup is always kept.</p></div>"
+            f"<fieldset><legend>Backups that can go</legend><div class='opts'>{opts}</div></fieldset>"
+            "<p class='site-warn'>A deleted backup cannot be restored.</p>"
+            "<label class='tick small'><input type='checkbox' name='confirm' value='1' required><span>I understand, and I want to delete this backup.</span></label>"
+            "<div class='actions'><button class='btn danger guarded' type='submit'>Delete the chosen backup</button></div></form>")
+
+
+def backup_delete(h, who, name, fields, files):
+    if not who.get("admin"):
+        return h.fail(403, "Only an installer can delete a backup.", who=who)
+    pts = sorted((b for b in backups().get("sites", {}).get(name, []) if restore_time(b) is not None), key=lambda b: -restore_time(b)) if h.site(who, name) else []
+    if not pts:
+        return h.fail(404, "No such site with backups.")
+    if fields.get("confirm") != "1" or fields.get("volid") not in {b["volid"] for b in pts[1:]}:
+        return h.fail(400, "Pick a backup other than the newest, and confirm.")
+    rid = h.write_request({"kind": "backup-delete", "user": who["user"], "groups": who["groups"], "site": name, "volid": fields["volid"]})
+    h.redirect(f"/requests/{rid}")
 
 
 def restore(h, who, name, fields, files, deleted=False):
