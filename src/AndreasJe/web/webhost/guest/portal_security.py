@@ -4,7 +4,22 @@ import os
 import time
 from portal_core import DATA, INSPECT, LIVE_STATES, ago, attn_row, empty_state, esc, load, page, parse_ts, pill, plural
 
-STALE_SCAN = 36 * 3600  # nightly, with room for a late run
+SCHEDULES = (("6h", "Every 6 hours", "At 05:30, 11:30, 17:30 and 23:30."),
+             ("12h", "Every 12 hours", "At 05:30 and 17:30."),
+             ("daily", "Daily", "At 05:30. The default."),
+             ("weekly", "Weekly", "Mondays at 05:30."))
+EVERY_HOURS = {"6h": 6, "12h": 12, "daily": 24, "weekly": 168}
+WHEN = {"6h": "every 6 hours", "12h": "every 12 hours", "daily": "every night at 05:30", "weekly": "every Monday at 05:30"}
+
+
+def schedule(conf):
+    every = ((conf or {}).get("security") or {}).get("scan_every")
+    return every if every in EVERY_HOURS else "daily"
+
+
+def stale_after(conf):
+    """Seconds after which a live release counts as not scanned: one interval plus 12 hours for a late run."""
+    return (EVERY_HOURS[schedule(conf)] + 12) * 3600
 REASONS = {"static": "A static site runs no code on the server, so it has no dependencies to scan.",
            "no-lockfile": "The release has no lockfile (composer.lock, package-lock.json, requirements.txt…), so its dependencies are not known.",
            "no-scanner": "The scanner is not installed yet; the next webhost update installs it.",
@@ -68,7 +83,7 @@ def _sbom_link(name, v):
 def site_card(name, v):
     """The site page's Dependencies card."""
     if not v:
-        body = "<p class='small mute'>Not scanned yet. The live release is scanned every night and after each new release.</p>"
+        body = "<p class='small mute'>Not scanned yet. The live release is scanned on a schedule and after each new release.</p>"
     elif not v.get("scanned"):
         body = f"<p class='small'>{esc(REASONS.get(v.get('reason'), 'Not scanned.'))}</p>"
     elif v.get("critical"):
@@ -123,19 +138,20 @@ def health_card(h, now):
     vs = {s["name"]: vulns(s["name"]) for s in sites}
     done = [v for v in vs.values() if v]
     if not done:
-        return _card("Vulnerabilities", True, "<p class='small mute'>The first scan has not run yet. It runs every night at 05:30 and after each new release.</p>",
+        return _card("Vulnerabilities", True, f"<p class='small mute'>The first scan has not run yet. It runs {WHEN[schedule(h.server.conf)]} and after each new release.</p>",
                      label="not scanned yet")
-    stale = [n for n, v in vs.items() if not v or now - (parse_ts(v.get("checked")) or 0) > STALE_SCAN]
+    limit = stale_after(h.server.conf)
+    stale = [n for n, v in vs.items() if not v or now - (parse_ts(v.get("checked")) or 0) > limit]
     crit = [n for n, v in vs.items() if v and v.get("critical")]
     last = max(parse_ts(v.get("checked")) or 0 for v in done)
     why = []
     if crit:
         why.append(f"{plural(len(crit), 'live site')} with a known critical vulnerability: {', '.join(esc(n) for n in crit)}.")
     if stale:
-        why.append(f"{plural(len(stale), 'site')} not scanned in the last 36 hours: {', '.join(esc(n) for n in stale)}.")
+        why.append(f"{plural(len(stale), 'site')} not scanned in the last {limit // 3600} hours: {', '.join(esc(n) for n in stale)}.")
     rows = _kv([("Live releases checked", f"{len(done)} of {len(sites)}"), ("With dependencies scanned", esc(sum(1 for v in done if v.get("scanned")))),
                 ("Known critical", esc(sum(int(v.get("critical") or 0) for v in done))), ("High", esc(sum(int(v.get("high") or 0) for v in done))),
-                ("Last scan", ago(last))])
+                ("Last scan", ago(last)), ("Schedule", esc(WHEN[schedule(h.server.conf)]))])
     note = "".join(f"<p class='small'>{w}</p>" for w in why) + "<p class='small'><a href='/admin/security'>See Security</a></p>"
     return _card("Vulnerabilities", not why, rows, note)
 
@@ -149,7 +165,7 @@ def security(h, who):
     sites = _sites(h)
     owners = len({s.get("owner") for s in sites}) > 1
     head = ('<div><h1><b>Security.</b> What is known about what your sites run.</h1>'
-            '<p class="sub">Read-only. Every new release is inspected before it goes live, and every live release is scanned again each night against the OSV vulnerability database.</p></div>')
+            f'<p class="sub">Read-only. Every new release is inspected before it goes live, and every live release is scanned again {WHEN[schedule(h.server.conf)]} against the OSV vulnerability database.</p></div>')
     rows, crit = "", 0
     for s in sorted(sites, key=lambda s: (-int((vulns(s["name"]) or {}).get("critical") or 0), s["name"])):
         name, v = s["name"], vulns(s["name"])
@@ -175,7 +191,7 @@ def security(h, who):
                     f"{_age(x)}</dd>" for x in hl.get("snapshots") or [])
     covered = ("<section class='card' aria-labelledby='cov'><h2 id='cov'>What is covered</h2><ul class='plain'>"
                "<li><b>Dependencies of each release</b><span class='src'>From its lockfiles (composer.lock, package-lock.json, yarn.lock, requirements.txt, poetry.lock…). "
-               "Scanned when a release comes in and every night at 05:30.</span></li>"
+               f"Scanned when a release comes in and {WHEN[schedule(h.server.conf)]} (Settings).</span></li>"
                "<li><b>New releases</b><span class='src'>A dependency with CVSS 9 or higher blocks the release at inspection; the site keeps its last good one.</span></li>"
                "<li><b>Live releases</b><span class='src'>A critical vulnerability published later does not stop the site. It shows here, on the site&rsquo;s page and under Needs a person, and raises an alert.</span></li>"
                "<li><b>Operating system and runtimes</b><span class='src'>Debian packages, security updates included, come from a daily snapshot that is tried on a canary before any site gets it."

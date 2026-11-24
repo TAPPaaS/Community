@@ -99,6 +99,7 @@ systemctl start --no-block tappaas-webhost-rescan.service
 systemctl enable tappaas-webhost-portal.service >/dev/null 2>&1
 systemctl restart tappaas-webhost-portal.service
 EOF
+webhost_scan_schedule "$(jq -r '.security.scanEvery // "daily"' "${WEBHOST_MANAGER_DECL}" 2>/dev/null || echo daily)"
 
 # Portal users: the gate creates the Authentik group; declaring it lets
 # identity-manager add members (identity-manager user modify <u> --add-groups webhost).

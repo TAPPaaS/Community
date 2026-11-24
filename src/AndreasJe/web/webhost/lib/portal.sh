@@ -108,6 +108,7 @@ portal_settings() {
           retention: {siteBackups: (.retention.siteBackups // ""), deletedSiteBackups: (.retention.deletedSiteBackups // 30),
                       analyticsMonths: (.retention.analyticsMonths // 0), siteLogDays: (.retention.siteLogDays // 7),
                       prune: ((.retention // {}) | if has("prune") then .prune else true end)},
+          security: {scan_every: (.security.scanEvery // "daily")},
           retention_enforced: {siteBackups: ((.retention // {}) | if has("prune") then .prune else true end)},
           template_sources: [(.templateSources // [])[] | {name, commit}]}' "${HM_DECL}")"
     for tj in "${WEBHOST_ROOT}"/templates/*/template.json "${CUSTOM_TEMPLATE_DIR}"/*/template.json; do
@@ -628,7 +629,7 @@ portal_webhost_settings() {
     fi
     s="$(jq -c '.settings // {}' <<<"${req}")"
     jq -e 'type == "object" and length > 0' <<<"${s}" >/dev/null || { req_set "${id}" rejected "The request does not validate: no setting was given."; return; }
-    key="$(jq -r '[keys[] | select(. as $k | ["siteLimit", "maxUploadMb", "snapshotRefresh", "analytics", "crawlers", "prune", "backupPrune", "siteBackups", "deletedSiteBackups", "analyticsMonths", "siteLogDays", "environments"] | index($k) | not)] | first // empty' <<<"${s}")"
+    key="$(jq -r '[keys[] | select(. as $k | ["siteLimit", "maxUploadMb", "snapshotRefresh", "analytics", "crawlers", "prune", "backupPrune", "siteBackups", "deletedSiteBackups", "analyticsMonths", "siteLogDays", "environments", "scanEvery"] | index($k) | not)] | first // empty' <<<"${s}")"
     [[ -z "${key}" ]] || { req_set "${id}" rejected "Unknown setting ${key:0:40}."; return; }
     bad="$(jq -r --argjson envs "$(portal_environments)" '
         def whole($k; $lo; $hi; $n): if has($k) and ((.[$k] | type) != "number" or .[$k] != (.[$k] | floor) or .[$k] < $lo or .[$k] > $hi)
@@ -644,7 +645,8 @@ portal_webhost_settings() {
             or any($e.value[]; type != "string" or (test("^[A-Za-z0-9_.-]{1,64}$") | not))))
             then "Environment access is a list of group names per environment that has a domain." else empty end),
         (if has("prune") and (.prune | type) != "boolean" then "Removing unlisted sites must be on or off." else empty end),
-        (if has("backupPrune") and (.backupPrune | type) != "boolean" then "Deleting backups past their retention must be on or off." else empty end)' <<<"${s}" | head -n 1)"
+        (if has("backupPrune") and (.backupPrune | type) != "boolean" then "Deleting backups past their retention must be on or off." else empty end),
+        (if has("scanEvery") and ((.scanEvery | type) != "string" or ((["6h", "12h", "daily", "weekly"] | index(.scanEvery)) == null)) then "The vulnerability scan runs every 6h, 12h, daily or weekly." else empty end)' <<<"${s}" | head -n 1)"
     [[ -z "${bad}" ]] || { req_set "${id}" rejected "${bad}"; return; }
 
     req_set "${id}" applying "Checking and writing the settings."
@@ -665,6 +667,8 @@ portal_webhost_settings() {
         | (if $s | has("deletedSiteBackups") then .retention.deletedSiteBackups = $s.deletedSiteBackups else . end)
         | (if $s | has("analyticsMonths") then .retention.analyticsMonths = $s.analyticsMonths else . end)
         | (if $s | has("siteLogDays") then .retention.siteLogDays = $s.siteLogDays else . end)
+        | (if $s | has("scanEvery") then (if $s.scanEvery == "daily" then del(.security.scanEvery) else .security.scanEvery = $s.scanEvery end) else . end)
+        | (if ((.security // {}) == {}) then del(.security) else . end)
         | (if $s | has("environments") then reduce ($s.environments | to_entries[]) as $e (.; if ($e.value | length) == 0 then del(.environments[$e.key]) else .environments[$e.key].groups = ($e.value | unique) end) else . end)
         | (if ((.environments // {}) == {}) then del(.environments) else . end)
         | (if ((.siteDefaults.options // {}) == {}) then del(.siteDefaults.options) else . end)' "${HM_DECL}" >"${tmp}"
@@ -680,6 +684,7 @@ portal_webhost_settings() {
                     backupPrune: (($d.retention // {}) | if has("prune") then .prune else true end),
                     siteBackups: ($d.retention.siteBackups // ""), deletedSiteBackups: ($d.retention.deletedSiteBackups // 30),
                     analyticsMonths: ($d.retention.analyticsMonths // 0), siteLogDays: ($d.retention.siteLogDays // 7),
+                    scanEvery: ($d.security.scanEvery // "daily"),
                     environments: (($d.environments // {}) | map_values(.groups // []))};
         v($a[0]) as $x | v($b[0]) as $y | $s | keys[] | "[Info] \(.): \($x[.]) -> \($y[.])"' >>"${log}"
     rm -f "${tmp}" "${backup}"
@@ -690,6 +695,10 @@ portal_webhost_settings() {
         failed="$(portal_defaults_apply "$([[ "${oa}" != "${na}" ]] && echo 1 || echo 0)" "$([[ "${oc}" != "${nc}" ]] && echo 1 || echo 0)")"
         [[ "${oa}" == "${na}" ]] || analytics_sync >>"${log}" 2>&1 || true
         [[ "${oc}" == "${nc}" ]] || portal_crawler_stats force >>"${log}" 2>&1 || true
+    fi
+    if jq -e 'has("scanEvery")' <<<"${s}" >/dev/null; then
+        webhost_scan_schedule "$(hm_get '.security.scanEvery // "daily"')" >>"${log}" 2>&1 \
+            || printf '[Warn] the scan schedule is applied at the next webhost update\n' >>"${log}"
     fi
     if jq -e 'has("siteBackups") and .siteBackups != ""' <<<"${s}" >/dev/null; then
         failed+="$(PORTAL_APPLY_LOG="${log}" portal_retention_apply)"

@@ -36,7 +36,7 @@ The same is possible without the portal: `webhost-manager site add <site> <decla
 | A database per site (MariaDB, PostgreSQL or MongoDB) | the site itself, on loopback | `DATABASE_URL` in the site's environment |
 | Nightly updates, tested first | — | each night's packages are tried on a test site for each runtime you use before any real site gets them |
 | Every release inspected | — | a release with server code in a static site, a web shell, a leaked secret or a critical known vulnerability never goes live; the site keeps its last good release |
-| Nightly vulnerability scan and SBOM | the site portal | every live release is scanned again each night; a newly known critical vulnerability shows up and raises an alert; an SBOM per release; see Security |
+| Nightly vulnerability scan and SBOM | the site portal | every live release is scanned again on a schedule (daily by default); a newly known critical vulnerability shows up and raises an alert; an SBOM per release; see Security |
 | One place to manage every site | the TAPPaaS mothership | `webhost-manager site add / list / show / modify / quarantine / release / delete` |
 | Restore | the TAPPaaS mothership | `webhost-manager site backups <site>`, `site restore <site> [--backup ID]`; also for a deleted site |
 | Backup clean-up | the TAPPaaS mothership | old backups are deleted nightly; see Backup and restore |
@@ -82,7 +82,7 @@ People who are not administrators can create their own sites at `https://webhost
   - Visitors: analytics on or off behind a confirm checkbox, and a link to the site's analytics page (24h, 7d, 30d, 90d; `/analytics` redirects to the home page)
   - Crawlers: the policy (`options.crawlers`) and the crawlers seen in the last 7 days
   - Database, for templates with a database except WordPress: the schema file to load (`options.dbInit`; the New site form has the same field)
-  - Dependencies: known vulnerabilities in the live release, from the nightly scan, and its SBOM to download
+  - Dependencies: known vulnerabilities in the live release, from the scheduled scan, and its SBOM to download
   - Backups: nightly backups, one choice and one confirm to restore in place; installers can delete a single backup except the newest
   - What your site gets
   - Danger zone: delete the site
@@ -98,6 +98,7 @@ Installers get an Administration group in the menu.
 - **Settings** (saved as a `webhost-settings` request):
   - Limits: sites per owner, largest upload
   - Package snapshot refresh
+  - Vulnerability scan: how often live releases are scanned again (every 6 or 12 hours, daily, weekly)
   - Defaults for sites that set none: analytics, crawlers
   - Retention: how long backups, deleted sites' backups, analytics and site logs are kept; whether old backups are deleted
   - Removal of sites that are no longer listed
@@ -170,7 +171,7 @@ Three layers keep sites patched and their releases known:
 
 - **Operating system and runtimes.** Sites install Debian packages, security updates included, from a dated snapshot. Each night a newer snapshot is tried on a canary (a stopped test site on the heaviest template in use for its runtime) and promoted only if its tests pass; sites then take it in their own update. A security fix typically reaches sites within a day or two, and only after a test site ran it. A failed canary keeps the old snapshot and raises an alert.
 - **Every new release.** Inspected before it can go live: a dependency with a known critical vulnerability (CVSS 9 or higher, OSV-Scanner over the lockfiles) blocks it, as do web shells, leaked secrets and server code in a static site.
-- **Every live release, nightly.** At 05:30 each live release's dependencies are scanned again against current vulnerability data. A newly known critical vulnerability does not stop the site: it shows on the site's page, under Needs a person and on Administration, Security, and raises an alert (`vulnerability-found`). Owners update the dependency and release again, or accept the advisory with `inspection.accept`.
+- **Every live release, on a schedule.** Each live release's dependencies are scanned again against current vulnerability data: daily at 05:30 by default, or every 6 or 12 hours, or weekly (Settings, Vulnerability scan). A newly known critical vulnerability does not stop the site: it shows on the site's page, under Needs a person and on Administration, Security, and raises an alert (`vulnerability-found`). Owners update the dependency and release again, or accept the advisory with `inspection.accept`.
 
 Each live release with dependencies has an SBOM (CycloneDX 1.5) of them, downloadable from the site's page. It does not list the container's operating system packages; those follow the runtime's snapshot, whose age Health and Security show. Static sites (no server code) and WordPress (which updates its own code, plugins and themes) are not scanned.
 

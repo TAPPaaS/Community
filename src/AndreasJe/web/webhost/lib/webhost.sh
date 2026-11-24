@@ -25,6 +25,25 @@ webhost_locate() {
 # webhost_sh [arg...] — script on stdin, run in the webhost container.
 webhost_sh() { pct_exec_script "${WEBHOST_NODE}" "${WEBHOST_VMID}" "$@"; }
 
+# webhost_scan_schedule <6h|12h|daily|weekly> — when the webhost container scans live releases
+# for known vulnerabilities (security.scanEvery; guest/tappaas-webhost-rescan.timer).
+webhost_scan_schedule() {
+    local cal
+    case "$1" in
+        6h) cal='*-*-* 05/6:30:00' ;;
+        12h) cal='*-*-* 05/12:30:00' ;;
+        weekly) cal='Mon *-*-* 05:30:00' ;;
+        *) cal='*-*-* 05:30:00' ;;
+    esac
+    webhost_sh "${cal}" <<'EOF'
+set -euo pipefail
+install -d /etc/systemd/system/tappaas-webhost-rescan.timer.d
+printf '[Timer]\nOnCalendar=\nOnCalendar=%s\n' "$1" >/etc/systemd/system/tappaas-webhost-rescan.timer.d/schedule.conf
+systemctl daemon-reload
+systemctl restart tappaas-webhost-rescan.timer
+EOF
+}
+
 # ── Snapshots ────────────────────────────────────────────────────────
 
 # snapshot_lock <runtime> — prints the promoted snapshot timestamp, if any.

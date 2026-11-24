@@ -106,6 +106,12 @@ check("static-site-card-explains", "static site runs no code" in text(out["body"
 wj(f"{WORK}/inspect/app.vulns.json", vuln(checked=NOW - 3 * 86400))
 check("health-stale-scan", "not scanned in the last 36 hours" in text(S.health_card(h, NOW)))
 
+CONF["security"] = {"scan_every": "weekly"}
+check("health-stale-follows-schedule", "card attn" not in S.health_card(h, NOW) and "every Monday" in text(S.health_card(h, NOW)))
+wj(f"{WORK}/inspect/app.vulns.json", vuln(checked=NOW - 8 * 86400))
+check("health-stale-weekly", "not scanned in the last 180 hours" in text(S.health_card(h, NOW)))
+CONF.pop("security")
+
 # SBOM download
 o = run(S.sbom, h, ann, "app")
 check("sbom-owner-downloads", o["code"] == 200 and o["ctype"] == "application/vnd.cyclonedx+json"

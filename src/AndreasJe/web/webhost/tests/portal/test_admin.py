@@ -78,7 +78,7 @@ check("form-says-nothing-interrupted", body.count("interrupted") >= 3 or text(bo
 check("readonly-info", all(x in body for x in ("Portal groups", "6300 to 6499", "acme", "0123456789ab")) and "0123456789abcdef0123456789abcdef01234567" not in body)
 
 # saving
-same = {"site_backups": "", "deleted_days": "30", "site_log_days": "7", "analytics_mode": "forever", "csrf": "c", "site_limit": "12", "max_upload_mb": "250", "snapshot_refresh": "24", "analytics": "on", "crawlers": "no-training", "prune": "1", "backup_prune": "1"}
+same = {"site_backups": "", "deleted_days": "30", "site_log_days": "7", "analytics_mode": "forever", "csrf": "c", "site_limit": "12", "max_upload_mb": "250", "snapshot_refresh": "24", "analytics": "on", "crawlers": "no-training", "prune": "1", "backup_prune": "1", "scan_every": "daily"}
 o = run(h.admin_settings_save, root, dict(same, site_limit="20", prune="", analytics="off", crawlers="no-ai", evil="x", max_upload_mb="250"))
 check("post-requests-only-changes", o["req"] == {"kind": "webhost-settings", "user": "root", "groups": ["installer"],
                                                "settings": {"siteLimit": 20, "analytics": False, "crawlers": "no-ai", "prune": False}} and o["to"] == "/requests/rid-1")
@@ -183,6 +183,14 @@ o = run(h.admin_settings_save, root, dict(same, env_groups_labs="bad group!"))
 check("env-post-bad-group-refused", o["code"] == 400 and "req" not in o and 'aria-invalid="true"' in o["body"] and 'href="#env_groups_labs"' in o["body"])
 del conf_env["environments"]
 check("env-card-absent-without-environments", "Who may create sites here" not in run(h.admin_settings, root)["body"])
+
+# vulnerability scan schedule
+body = run(h.admin_settings, root)["body"]
+check("scan-card-default-daily", "Vulnerability scan" in body and re.search(r'name="scan_every" value="daily" checked', body))
+o = run(h.admin_settings_save, root, dict(same, scan_every="6h"))
+check("scan-post-requests-change", o["req"]["settings"] == {"scanEvery": "6h"})
+o = run(h.admin_settings_save, root, dict(same, scan_every="hourly"))
+check("scan-post-bad-value-refused", o["code"] == 400 and "req" not in o and 'href="#scan_every"' in o["body"])
 
 print(f"test_admin: {len(fails)} failed")
 sys.exit(1 if fails else 0)

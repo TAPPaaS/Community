@@ -13,7 +13,8 @@ PERIOD_DAYS = {"d": 1, "w": 7, "m": 30, "y": 365}
 FIELDS = (("siteLimit", "site_limit", "Sites per owner"), ("maxUploadMb", "max_upload_mb", "Largest upload"),
           ("snapshotRefresh", "snapshot_refresh", "Package snapshot refresh"))
 DEFAULTS = {"site_limit": 10, "max_upload_mb": 100, "snapshot_refresh": 20, "prune": False, "defaults": {"analytics": False, "crawlers": "allow"},
-            "retention": {"siteBackups": "", "deletedSiteBackups": 30, "analyticsMonths": 0, "siteLogDays": 7, "prune": True}}
+            "retention": {"siteBackups": "", "deletedSiteBackups": 30, "analyticsMonths": 0, "siteLogDays": 7, "prune": True},
+            "security": {"scan_every": "daily"}}
 STALE_BACKUP = 48 * 3600  # as the sites list
 STALE_RANGES = 7 * 86400
 STALE_CHECK = 600
@@ -39,6 +40,7 @@ def current(conf):
     d.update({k: conf[k] for k in ("site_limit", "max_upload_mb", "snapshot_refresh", "prune") if k in conf})
     d["defaults"] = {**DEFAULTS["defaults"], **(conf.get("defaults") or {})}
     d["retention"] = {**DEFAULTS["retention"], **(conf.get("retention") or {})}
+    d["security"] = {**DEFAULTS["security"], **(conf.get("security") or {})}
     d["environments"] = conf.get("environments") or []
     return d
 
@@ -105,6 +107,11 @@ def parse_form(fields, cur):
             envs[e["name"]] = groups
     if envs:
         want["environments"] = envs
+    scan = fields.get("scan_every")
+    if scan not in {s[0] for s in portal_security.SCHEDULES}:
+        errors["scan_every"] = "Choose how often live releases are scanned."
+    elif scan != cur["security"]["scan_every"]:
+        want["scanEvery"] = scan
     prune = bool(fields.get("prune"))
     if prune != bool(cur["prune"]):
         want["prune"] = prune
@@ -165,7 +172,7 @@ def settings(h, who, error=None, values=None):
     if not _allowed(h, who):
         return
     cur = current(h.server.conf)
-    v = {"site_limit": cur["site_limit"], "max_upload_mb": cur["max_upload_mb"], "snapshot_refresh": cur["snapshot_refresh"],
+    v = {"site_limit": cur["site_limit"], "max_upload_mb": cur["max_upload_mb"], "snapshot_refresh": cur["snapshot_refresh"], "scan_every": cur["security"]["scan_every"],
          "analytics": "on" if cur["defaults"]["analytics"] else "off", "crawlers": cur["defaults"]["crawlers"], "prune": cur["prune"]}
     v.update(values or {})
     at = error or {}
@@ -219,6 +226,11 @@ def settings(h, who, error=None, values=None):
                  "and the backups of deleted sites after their restore window. Off: the job only looks and reports.</span></span></label>"
                  "<div class='panel'><div class='acts'>" + pill("applying", "careful") + "<span class='small'>Deleted backups cannot be restored.</span></div></div>"
                  + "</section>")
+    security = ("<section class='card' aria-labelledby='sec'><div><h2 id='sec'>Vulnerability scan</h2>"
+                "<p class='src' style='margin-top:2px'>Every new release is scanned when it comes in. On top of that, every live release is scanned again on this schedule "
+                "against the latest vulnerability data, and its SBOM is rewritten. Applied to the webhost container at once.</p></div>"
+                "<fieldset id='scan_every' style='border:0;padding:0;margin:0'><legend><b>Scan live releases</b></legend><div class='opts'>"
+                + _radios("scan_every", portal_security.SCHEDULES, v["scan_every"]) + "</div></fieldset></section>")
     prune = ("<section class='card attn' aria-labelledby='pr'><h2 id='pr'>Sites that are no longer listed</h2>"
              f"<label class='tick'><input type='checkbox' name='prune' value='1'{' checked' if v['prune'] else ''}><span><b>Remove sites that are no longer listed</b>"
              "<span class='src' style='display:block'>A deployed site that is missing from the declaration is archived at the next reconcile. Backups are kept.</span></span></label>"
@@ -226,7 +238,7 @@ def settings(h, who, error=None, values=None):
     body = (CSS + '<div class="adm" style="display:contents"><div><h1><b>Settings.</b> What the portal and the platform follow.</h1>'
             '<p class="sub">Saving makes a request, like any other change. It is checked and applied within a minute, and you can follow it on the next page.</p></div>' + top
             + f'<div class="cols"><form class="wide" method="post" action="/admin/settings"><input type="hidden" name="csrf" value="{esc(who["csrf"])}">'
-            + limits + _environments(h.server.conf, v, at) + snaps + defaults + retention + prune
+            + limits + _environments(h.server.conf, v, at) + snaps + security + defaults + retention + prune
             + '<div class="actions"><button class="btn" type="submit">Save settings</button></div></form>'
             + f'<aside class="aside">{_readonly(h.server.conf)}</aside></div></div>')
     h.send(400 if at else 200, page("Settings", who["user"], body, nav="settings", crumbs=[("Administration", "/admin/settings"), ("Settings", None)], admin=True))

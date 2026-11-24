@@ -71,7 +71,9 @@
     "environments": {
       "type": "object",
       "description": "Who may create sites in each TAPPaaS environment (by environment name). An environment not listed here, or listed without groups, is open to every portal user; installers may always use every environment.",
-      "propertyNames": {"pattern": "^[a-z][a-z0-9-]{0,30}$"},
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
+      },
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
@@ -80,7 +82,10 @@
             "type": "array",
             "uniqueItems": true,
             "maxItems": 50,
-            "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$"},
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+            },
             "description": "Authentik groups whose members may create sites in this environment. Empty or absent: everyone with portal access."
           }
         }
@@ -121,6 +126,24 @@
           "type": "boolean",
           "default": true,
           "description": "Delete backups of webhost's own guests that pass their retention (nightly), and purge a deleted site's backups after deletedSiteBackups days. Off: the nightly run only previews."
+        }
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How live releases are checked for known vulnerabilities.",
+      "properties": {
+        "scanEvery": {
+          "type": "string",
+          "enum": [
+            "6h",
+            "12h",
+            "daily",
+            "weekly"
+          ],
+          "default": "daily",
+          "description": "How often every live release's dependencies are scanned again and its SBOM rewritten: every 6 or 12 hours, daily (05:30) or weekly (Monday 05:30). A new release is always scanned when it is published."
         }
       }
     },
@@ -674,7 +697,7 @@
               "accept": {
                 "type": "array",
                 "uniqueItems": true,
-                "description": "Findings accepted on purpose: a rule name (web-shell, secret, server-code-in-static\u2026) or an advisory id (CVE-\u2026, GHSA-\u2026).",
+                "description": "Findings accepted on purpose: a rule name (web-shell, secret, server-code-in-static…) or an advisory id (CVE-…, GHSA-…).",
                 "items": {
                   "type": "string",
                   "pattern": "^[A-Za-z0-9._:-]{1,64}$"
