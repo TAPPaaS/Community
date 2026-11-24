@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# webhost-rescan [site] — runs inside the webhost container (systemd timer,
-# nightly; the mirror calls it for one site after it publishes a revision).
+# webhost-rescan [site | --queue] — runs inside the webhost container: every site on the scan
+# schedule (systemd timer), or with --queue the sites the mirror queued after publishing a
+# revision (tappaas-webhost-rescan-queue.path), so a scan never holds up publishing.
 # Scans each site's live release, the revision sites pull, against the current
 # vulnerability data and writes its SBOM:
 #   /srv/webhost/inspect/<site>.vulns.json   what is known, for the portal
@@ -18,9 +19,18 @@ INSPECT=/srv/webhost/inspect
 log() { logger -t tappaas-webhost -p "${2:-daemon.info}" "$1"; }
 
 [[ -f "${LIST}" ]] || exit 0
+QUEUE="${INSPECT}/.rescan-queue"
+only=""
+if [[ "${1:-}" == --queue ]]; then
+    mv "${QUEUE}" "${QUEUE}.run" 2>/dev/null || exit 0
+    only=" $(tr '\n' ' ' <"${QUEUE}.run")"
+    rm -f "${QUEUE}.run"
+elif [[ -n "${1:-}" ]]; then
+    only=" $1 "
+fi
 while read -r site _source _ref _template runtime accepted; do
     [[ "${site}" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || continue
-    [[ -z "${1:-}" || "${site}" == "$1" ]] || continue
+    [[ -z "${only}" || "${only}" == *" ${site} "* ]] || continue
     rev="$(git -C "${GITDIR}/${site}.git" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || continue
     tree="$(mktemp -d)"
     git -C "${GITDIR}/${site}.git" archive "${rev}" | tar -x --no-same-owner -C "${tree}"

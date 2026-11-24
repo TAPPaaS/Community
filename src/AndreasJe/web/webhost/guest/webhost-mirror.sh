@@ -147,7 +147,7 @@ while read -r site source ref template runtime accepted; do
     if [[ "$(jq -r .verdict "${state}")" == pass ]]; then
         publish "${site}" "${ref}" "${rev}"
         log "inspection-passed site=${site} rev=${rev:0:12}"
-        /usr/local/sbin/webhost-rescan "${site}"
+        echo "${site}" >>"${INSPECT}/.rescan-queue"   # scanned by tappaas-webhost-rescan-queue, outside this loop
     else
         log "inspection-blocked site=${site} rev=${rev:0:12} rules=$(jq -r '[.findings[] | select(.level == "block") | .rule] | unique | join(",")' "${state}")" daemon.warning
     fi

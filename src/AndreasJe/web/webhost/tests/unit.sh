@@ -274,7 +274,7 @@ sed -e "s#LIST=/etc/webhost/mirrors.list#LIST=${M}/list#" -e "s#GITDIR=/srv/webh
 sed -e "s#LIST=/etc/webhost/mirrors.list#LIST=${M}/list#" -e "s#GITDIR=/srv/webhost/www/git#GITDIR=${M}/git#" \
     -e "s#INSPECT=/srv/webhost/inspect#INSPECT=${M}/inspect#" -e "s#/usr/local/sbin/#${M}/bin/#g" \
     "${ROOT}/guest/webhost-rescan.sh" >"${M}/bin/webhost-rescan"; chmod +x "${M}/bin/webhost-rescan"
-run_mirror() { PATH="${M}/bin:${PATH}" bash "${M}/mirror.sh" >/dev/null 2>&1; }
+run_mirror() { PATH="${M}/bin:${PATH}" bash "${M}/mirror.sh" >/dev/null 2>&1; PATH="${M}/bin:${PATH}" bash "${M}/bin/webhost-rescan" --queue >/dev/null 2>&1; }
 served() { git -C "${M}/git/$1.git" rev-parse -q --verify refs/heads/main 2>/dev/null; }
 run_mirror
 expect "a clean site is inspected and published" "[[ -n \$(served site1) && \$(jq -r .verdict '${M}/inspect/site1.json') == pass ]]"

@@ -96,7 +96,7 @@ pct_push "${NODE}" "${VMID}" "${SCRIPT_DIR}/guest/webhost-analytics-prune.py" /u
 for f in "${SCRIPT_DIR}"/guest/portal_*.py; do
     pct_push "${NODE}" "${VMID}" "${f}" "/usr/local/lib/webhost-portal/${f##*/}" 0644
 done
-for f in tappaas-webhost-mirror.service tappaas-webhost-mirror.timer tappaas-webhost-portal.service tappaas-webhost-analytics-prune.service tappaas-webhost-analytics-prune.timer tappaas-webhost-rescan.service tappaas-webhost-rescan.timer; do
+for f in tappaas-webhost-mirror.service tappaas-webhost-mirror.timer tappaas-webhost-portal.service tappaas-webhost-analytics-prune.service tappaas-webhost-analytics-prune.timer tappaas-webhost-rescan.service tappaas-webhost-rescan.timer tappaas-webhost-rescan-queue.service tappaas-webhost-rescan-queue.path; do
     pct_push "${NODE}" "${VMID}" "${SCRIPT_DIR}/guest/${f}" "/etc/systemd/system/${f}"
 done
 webhost_sh <<'EOF'
@@ -107,6 +107,7 @@ systemctl enable caddy apt-cacher-ng >/dev/null 2>&1
 systemctl reload-or-restart caddy
 systemctl restart apt-cacher-ng
 systemctl enable --now tappaas-webhost-mirror.timer tappaas-webhost-analytics-prune.timer tappaas-webhost-rescan.timer >/dev/null
+systemctl enable --now tappaas-webhost-rescan-queue.path >/dev/null
 systemctl start --no-block tappaas-webhost-rescan.service
 systemctl enable tappaas-webhost-portal.service >/dev/null 2>&1
 systemctl restart tappaas-webhost-portal.service

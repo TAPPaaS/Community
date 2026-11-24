@@ -1,0 +1,8 @@
+[Unit]
+Description=TAPPaaS webhost: scan a release the mirror just published
+
+[Path]
+PathExists=/srv/webhost/inspect/.rescan-queue
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=TAPPaaS webhost: scan the releases the mirror queued
+After=network-online.target
+
+[Service]
+Type=oneshot
+LogLevelMax=notice
+User=webhost-mirror
+ExecStart=/usr/local/sbin/webhost-rescan --queue
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+ReadWritePaths=/srv/webhost/inspect
