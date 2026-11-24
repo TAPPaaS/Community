@@ -173,6 +173,9 @@ The numbers come from Umami in the webhost container. `systemctl status webhost-
 **A search engine is refused.**
 A crawler that claims a known name from outside the operator's published ranges is refused. Ranges older than 7 days are not used (the crawler is then only logged as `unverified`), so check the age of the file named by `CRAWLER_RANGES`, `~/config/webhost-crawler-ranges.json`: `fetched` holds the time of each fetch. The nightly webhost update refreshes it; a fetch that fails keeps the old list. A crawler is also refused under `no-training` or `no-ai` when its category is blocked. `journalctl -u caddy -o cat` in the site shows the `crawler` field of each request.
 
+**A site shows "not updated": running, but recorded as suspended.**
+The site was started outside the platform's resume (for example in the Proxmox UI), so its config still has `"suspended": true` and the nightly update skips it. Run `module-manager resume <site>` on the mothership: it clears the mark and sets the guest to start on boot again.
+
 **A live site has a known critical vulnerability (`vulnerability-found`).**
 The webhost container scans every live release's dependencies again on the schedule set under Settings, Vulnerability scan (`security.scanEvery`: `6h`, `12h`, `daily` at 05:30 by default, or `weekly`). A newly published critical advisory does not stop the site; it shows on the site's page, under Needs a person and on Administration, Security. Update the dependency and release again, or accept the advisory with `inspection.accept` in the site's declaration. The details are in `/srv/webhost/inspect/<site>.vulns.json` on the webhost container; run `systemctl start tappaas-webhost-rescan.service` there to scan again at once.
 

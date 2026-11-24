@@ -126,22 +126,44 @@ printf '%s\n' "$1" > /etc/webhost/portal.json.new && mv /etc/webhost/portal.json
 EOF
 }
 
-# portal_sites — every declared site, as the portal lists it.
+# portal_guest_status — {vmid: "running"|"stopped"|…} for every guest, from the first node that answers; {} when none does.
+portal_guest_status() {
+    local n out
+    for n in $(webhost_nodes); do
+        out="$(ssh -n "${WEBHOST_SSH_OPTS[@]}" "root@${n}.mgmt.internal" "pvesh get /cluster/resources --type vm --output-format json" 2>/dev/null)" || continue
+        jq -c 'map({key: (.vmid | tostring), value: .status}) | from_entries' <<<"${out}" 2>/dev/null && return 0
+    done
+    echo '{}'
+}
+
+# portal_sites — every declared site, as the portal lists it. The state is the guest's real one: a site started
+# outside the platform's resume still carries the platform's suspended mark, which the portal reports (marked).
 portal_sites() {
-    local s state cfg out="[]" defenv
+    local s state cfg out="[]" defenv status flag real marked
     defenv="$(portal_default_environment)"
+    status="$(portal_guest_status)"
     for s in $(declared_sites); do
         cfg="${WEBHOST_CONFIG_DIR}/${s}.json"
         state="$(site_entry "${s}" | jq -r '.state // "active"')"
+        marked=false
         if [[ "${state}" == active ]]; then
             if [[ ! -f "${cfg}" ]]; then state=pending
-            elif [[ "$(jq -r '.suspended // false' "${cfg}")" == true ]]; then state=suspended
-            else state=live; fi
+            else
+                flag="$(jq -r '.suspended // false' "${cfg}")"
+                real="$(jq -r --arg id "$(jq -r '.vmid // empty' "${cfg}")" '.[$id] // empty' <<<"${status}")"
+                case "${flag}:${real}" in
+                    true:running) state=live; marked=true ;;
+                    true:*) state=suspended ;;
+                    false:stopped) state=stopped ;;
+                    *) state=live ;;
+                esac
+            fi
         fi
-        out="$(jq --argjson e "$(site_entry "${s}")" --arg st "${state}" --arg env "${defenv}" \
+        out="$(jq --argjson e "$(site_entry "${s}")" --arg st "${state}" --arg env "${defenv}" --argjson m "${marked}" \
             '. + [{name: $e.name, owner: ($e.owner // null), environment: ($e.environment // $env), template: $e.template, runtime: $e.runtime,
                    domain: $e.public.domain, public: (($e.public.zones // []) | index("internet") != null),
-                   source: ($e.source // {}), analytics: ($e.options.analytics // false), crawlers: ($e.options.crawlers // "allow"), dbInit: ($e.options.dbInit // null), state: $st}]' <<<"${out}")"
+                   source: ($e.source // {}), analytics: ($e.options.analytics // false), crawlers: ($e.options.crawlers // "allow"), dbInit: ($e.options.dbInit // null), state: $st}
+                  + (if $m then {recorded_suspended: true} else {} end)]' <<<"${out}")"
     done
     printf '%s\n' "${out}"
 }

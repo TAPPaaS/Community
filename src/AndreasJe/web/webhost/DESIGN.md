@@ -142,6 +142,10 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
 - **Portal.** `guest/portal_security.py`: the Security page, the Health card, the site page's Dependencies card and the home page's "vulnerable" row.
 - **Ingest.** `guest/webhost-ingest.py` builds a site's repository from uploaded packages (`.zip`, `.tgz`, `.tar.gz`, up to the portal's upload limit `portal.maxUploadMb`, default 100 MB) for sites with `source.upload: true`. It refuses absolute paths, `..`, links out of the package, device files, and more than 2 GB or 50,000 files; each upload becomes a commit the mirror inspects.
 
+## Site state
+
+- `portal_sites` reads each guest's real status once per sync (`pvesh get /cluster/resources` from the first node that answers). A site whose config carries the platform's `suspended` mark but whose guest runs is shown as live with `recorded_suspended` (started outside `module-manager resume`, so the nightly update skips it; installers see it under Needs a person). A guest stopped without the mark is `stopped`. When no node answers, the mark decides as before.
+
 ## Backup and restore
 
 - `site backups` lists restore points from Proxmox (`pvesh` storage content), because `pbs-controller list` counts VM backups only; backups are the platform's nightly job.

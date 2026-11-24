@@ -156,6 +156,12 @@ def needs(h, who, sites, insp):
         out.append((site if site in names else "", "failed", attn_row("failed", site, f"{esc(DOING.get(r.get('kind'), 'A request'))} failed.", ago(made) if made else "",
                                                                     f'<a class="btn ghost" href="/requests/{esc(r.get("id"))}">See what went wrong</a>')))
     out += portal_security.needs(sites)
+    if who.get("admin"):
+        for s in sites:
+            if s.get("recorded_suspended"):
+                out.append((s["name"], "suspended-mark", attn_row("applying", s["name"],
+                    "Running, but the platform still records it as suspended, so the nightly update skips it. "
+                    f"Run <span class='mono'>module-manager resume {esc(s['name'])}</span> on the mothership to clear the mark.", label="not updated")))
     young = new_sites(h, who)
     for s in sites:
         if s.get("state") not in LIVE_STATES:
@@ -211,7 +217,8 @@ def sites_list(h, who, sites, insp, flagged, state, nums, query=None):
         say, btn, target = ({"blocked": (pill("blocked") + "<span>Newest release stopped at inspection. Visitors still see the last one that passed.</span>", "See what to fix", link),
                              "failed": (pill("failed") + "<span>A recent request for this site failed.</span>", "See what went wrong", link),
                              "backup": (pill("applying", "no backup") + "<span>The last nightly backups did not run.</span>", "See backups", link),
-                             "vulnerable": (pill("blocked", "vulnerable") + "<span>A known critical vulnerability in the live release.</span>", "See what to update", link)}.get(kind)
+                             "vulnerable": (pill("blocked", "vulnerable") + "<span>A known critical vulnerability in the live release.</span>", "See what to update", link),
+                             "suspended-mark": (pill("applying", "not updated") + "<span>Runs, but the nightly update skips it: the platform still records it as suspended.</span>", f"Open {name}", link)}.get(kind)
                             or (pill("done", "fine") + "<span>Nothing needs doing.</span>", f"Open {name}", link))
         if kind == "blocked" and s.get("state") not in LIVE_STATES:
             say = pill("blocked") + "<span>Newest release stopped at inspection. Nothing goes live until that is fixed.</span>"

@@ -117,6 +117,14 @@ wj(f"{WORK}/inspect/app.vulns.json", vuln(checked=NOW - 8 * 86400))
 check("health-stale-weekly", "not scanned in the last 180 hours" in text(S.health_card(h, NOW)))
 CONF.pop("security")
 
+# a site started outside the platform's resume still carries the suspended mark
+import portal_home as HM
+marked = [dict(SITES[0], recorded_suspended=True)] + SITES[1:]
+rows = HM.needs(h, root, marked, {x["name"]: {} for x in marked})
+check("home-row-suspended-mark-installer", any(k == "suspended-mark" and "module-manager resume app" in r for _, k, r in rows))
+rows = HM.needs(h, ann, marked, {x["name"]: {} for x in marked})
+check("home-row-suspended-mark-not-for-owner", not any(k == "suspended-mark" for _, k, r in rows))
+
 # SBOM download
 o = run(S.sbom, h, ann, "app")
 check("sbom-owner-downloads", o["code"] == 200 and o["ctype"] == "application/vnd.cyclonedx+json"

@@ -315,7 +315,7 @@ A site with no `public.tls` follows its environment's `dnsMode`. In a `wildcard`
 
 ### 11.3 Pages (D20, D24)
 
-- **Sites (home).** What needs a person (blocked releases, failed requests, sites without a backup in 48 hours, live releases with a known critical vulnerability); visitor numbers summed over counting sites with pages viewed right now; a world map of visitor countries with continent views; the sites list (cards on a phone, a table on wider screens; installers see the owner and can filter by environment); deleted sites that can be restored.
+- **Sites (home).** What needs a person (blocked releases, failed requests, sites without a backup in 48 hours, live releases with a known critical vulnerability; for installers, sites running while the platform still records them as suspended); visitor numbers summed over counting sites with pages viewed right now; a world map of visitor countries with continent views; the sites list (cards on a phone, a table on wider screens; installers see the owner and can filter by environment); deleted sites that can be restored.
 - **Site page.** Status in one sentence; how to update (an upload site takes a new package here); Recent pulls (the last 20 inspected revisions and when the mirror last looked); visitors; crawlers; database schema; last inspection; Dependencies (known vulnerabilities and the SBOM); backups with restore; what the site gets; delete.
 - **Site analytics.** 24 hours, 7, 30 or 90 days (section 12).
 - **New site.** Template, name and address (grouped by environment when there are several), content from git or an upload, public or not.

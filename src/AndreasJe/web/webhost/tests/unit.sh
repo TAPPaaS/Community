@@ -440,6 +440,23 @@ for c in pulls-newest-first-escaped pulls-empty-is-fine failed-escapes-message f
 done
 
 # One file per page area: each prints "<name> ok|FAIL" lines and exits non-zero on a failure.
+echo "portal: the site state is the guest's real one"
+PS="${WORK}/pstate"; mkdir -p "${PS}"
+for x in a:6390:true b:6391:true c:6392:false d:6393:false; do
+    IFS=: read -r n id f <<<"${x}"; printf '{"vmid": %s, "suspended": %s}\n' "${id}" "${f}" >"${PS}/${n}.json"
+done
+got="$(PS="${PS}" ROOT="${ROOT}" bash -c '
+    # shellcheck source=/dev/null
+    . "${ROOT}/lib/portal.sh"
+    WEBHOST_CONFIG_DIR="${PS}"
+    declared_sites() { printf "a\nb\nc\nd\n"; }
+    site_entry() { jq -n --arg n "$1" "{name: \$n, template: \"static\", runtime: \"static\", public: {domain: \"x\"}}"; }
+    portal_default_environment() { echo main; }
+    portal_guest_status() { echo "{\"6390\": \"running\", \"6391\": \"stopped\", \"6392\": \"stopped\", \"6393\": \"running\"}"; }
+    portal_sites | jq -r ".[] | .name + \"=\" + .state + (if .recorded_suspended then \"+marked\" else \"\" end)" | tr "\n" " "
+' 2>/dev/null)"
+expect "started outside resume: live and marked; suspended; stopped; live" "[[ '${got}' == 'a=live+marked b=suspended c=stopped d=live ' ]]"
+
 for t in "${ROOT}"/tests/portal/test_*.py; do
     [[ -e "${t}" ]] || continue
     expect "portal pages: $(basename "${t}")" "python3 '${t}' >'${WORK}/$(basename "${t}").out' 2>&1 || { cat '${WORK}/$(basename "${t}").out' >&2; false; }"
