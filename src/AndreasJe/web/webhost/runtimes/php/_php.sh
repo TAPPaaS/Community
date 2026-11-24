@@ -62,6 +62,12 @@ php_admin_value[post_max_size] = ${UPLOAD_MAX}
 php_admin_value[memory_limit] = ${MEM_LIMIT}
 php_admin_value[max_execution_time] = 300
 php_admin_flag[expose_php] = off
+php_admin_flag[display_errors] = off
+php_admin_flag[allow_url_include] = off
+php_value[session.cookie_httponly] = on
+php_value[session.cookie_secure] = on
+php_value[session.cookie_samesite] = Lax
+php_value[session.use_strict_mode] = 1
 POOLEOF
 systemctl enable --now "php${PHPV}-fpm" >/dev/null 2>&1
 systemctl restart "php${PHPV}-fpm"

@@ -79,6 +79,18 @@ with open(f"{WORK}/inspect/portfolio.history.jsonl", "w") as fh:
     for n, (r, v) in enumerate((("4c32cab3b5a2", "pass"), ("fd435d7b4157", "block"), ("8890f8fd3bcb", "pass"))):
         fh.write(json.dumps({"rev": r, "verdict": v, "checked": "2026-11-03T0%d:12:00Z" % (6 + n)}) + "\n")
 open(f"{WORK}/inspect/portfolio.fetched", "w").close()
+# the platform settings read back from each site (portal_security.baseline)
+_base = lambda *off: [{"id": i, "title": t, "ok": i not in off, "detail": d if i in off else ""} for i, t, d in (
+    ("ssh", "No SSH server", ""), ("listen", "Only port 80 open, everything else on loopback", ""), ("egress", "Outbound traffic filtered", ""),
+    ("headers", "Security headers on every response", ""), ("journal", "Local logs capped", "the journald limit is not in place"))]
+wj(f"{WORK}/baseline.json", {"checked": now - 1800, "sites": {
+    "portfolio": {"checked": now - 1800, "checks": _base()}, "docs": {"checked": now - 1800, "checks": _base()},
+    "api": {"checked": now - 1800, "checks": _base() + [{"id": "app-user", "title": "The app runs as its own user, not root", "ok": True, "detail": ""}]},
+    "shop": {"checked": now - 1800, "checks": _base("journal") + [
+        {"id": "php-errors", "title": "PHP hides its version and errors, and includes no URLs", "ok": True, "detail": ""},
+        {"id": "php-session", "title": "PHP session cookies: HttpOnly, Secure, SameSite, strict mode", "ok": True, "detail": ""},
+        {"id": "db-listen", "title": "MariaDB on loopback only", "ok": True, "detail": ""},
+        {"id": "db-rights", "title": "Database users have rights on their own database only", "ok": True, "detail": ""}]}}})
 # the nightly scan of live releases (portal_security): a static site, a PHP app with one high finding, a Node.js app with none
 _ts = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
 for _s, _v in {"portfolio": {"scanned": True, "reason": None, "packages": 3, "findings": [

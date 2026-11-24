@@ -356,6 +356,8 @@ info "webhost: custom templates"
 info "webhost: sites (webhost-manager reconcile --apply)"
 "${SCRIPT_DIR}/manager/webhost-manager/webhost-manager" reconcile --apply \
     || warn "webhost-manager reconcile reported errors"
+# sites may have changed: the next portal sync checks them against the platform standard again
+webhost_sh <<<'f=/srv/webhost/portal/baseline.json; [[ -f $f ]] && touch -d @0 "$f"; exit 0' || true
 
 if pct_remote "${NODE}" exec "${VMID}" -- test -f /var/run/reboot-required; then
     if restart_allowed; then

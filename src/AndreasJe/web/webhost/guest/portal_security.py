@@ -163,7 +163,28 @@ def site_card(name, v):
         body = "<p>No known vulnerabilities in the live release.</p>"
     when = f"<p class='src'>Checked {ago(v.get('checked'))}{_sbom_link(name, v)}</p>" if v else ""
     return (f"<section class='card' aria-labelledby='deps'><div class='row' style='align-items:center'><h2 id='deps'>Dependencies</h2>"
-            f"<span class='acts'>{pills(v) if v and v.get('scanned') else ''}</span></div>{body}{when}{_findings(v)}</section>")
+            f"<span class='acts'>{pills(v) if v and v.get('scanned') else ''}</span></div>{body}{when}{_findings(v)}{_uses(name)}</section>")
+
+
+def baseline(site):
+    """The platform checklist of a site, as the sync last read it from the container: {checked, checks: [{id, title, ok, detail}]}."""
+    return ((load(os.path.join(DATA, "baseline.json"), {}) or {}).get("sites") or {}).get(site)
+
+
+def baseline_card(name, b):
+    """The site page's Platform settings card."""
+    if not b:
+        return ""
+    checks = b.get("checks") or []
+    off = [c for c in checks if not c.get("ok")]
+    head = pill("done", "all in place") if not off else pill("applying", f"{len(off)} not in place")
+    rows = "".join(f"<li><span>{'&#10003;' if c.get('ok') else '&#9888;'} {esc(c.get('title', ''))}</span>"
+                   f"<span>{esc(c.get('detail') or '')}</span></li>" for c in sorted(checks, key=lambda c: bool(c.get("ok"))))
+    note = ("<p class='small'>The next update of the site puts these back; if one stays off, ask an installer.</p>" if off else "")
+    return (f"<section class='card' aria-labelledby='base'><div class='row' style='align-items:center'><h2 id='base'>Platform settings</h2>{head}</div>"
+            "<p class='src'>What webhost sets up for this kind of site, read back from the running container.</p>"
+            f"{note}<details style='font-size:13px'{' open' if off else ''}><summary>Show the {len(checks)} checks</summary>"
+            f"<ul class='files' style='margin-top:6px'>{rows}</ul></details><p class='src'>Checked {ago(b.get('checked'))}</p></section>")
 
 
 def needs(sites):
@@ -251,8 +272,13 @@ def security(h, who):
             line = esc(REASONS.get(v.get("reason"), "Not scanned.")) + _sbom_link(name, v)
         else:
             line = "Not scanned yet."
-        rows += (f"<li><div class='hdr'><a class='mono' href='/sites/{esc(name)}'>{esc(name)}</a><span class='acts'>{pills(v)}</span></div>"
-                 f"<p class='src'>{esc(s.get('template') or '')}{who_line} · {line}</p>{_findings(v)}</li>")
+        b = baseline(name)
+        off = [c for c in (b or {}).get("checks") or [] if not c.get("ok")]
+        settings = (pill("applying", f"{len(off)} setting{'s' if len(off) != 1 else ''} off") if off else "")
+        line += (f" · platform settings: {'all ' + str(len(b.get('checks') or [])) + ' in place' if not off else ', '.join(esc(c.get('title', '')) for c in off) + ' not in place'}"
+                 if b else "")
+        rows += (f"<li><div class='hdr'><a class='mono' href='/sites/{esc(name)}'>{esc(name)}</a><span class='acts'>{settings}{pills(v)}</span></div>"
+                 f"<p class='src'>{esc(s.get('template') or '')}{who_line} · {line}</p>{_findings(v)}{_uses(name)}</li>")
     if not sites:
         body_list = empty_state("No live releases", "Sites whose content comes from git or an upload show up here once they are live.")
     else:
@@ -281,6 +307,9 @@ def security(h, who):
                "<li><b>Operating system and runtimes</b><span class='src'>Debian packages, security updates included, come from a daily snapshot that is tried on a canary before any site gets it."
                + (f"</span><dl class='kv' style='margin-top:6px'>{locks}</dl></li>" if locks else "</span></li>")
                + "<li><b>SBOM</b><span class='src'>CycloneDX 1.5, one per live release, listing its dependencies and browser libraries. It does not list the container&rsquo;s operating system packages.</span></li>"
+               "<li><b>Platform settings</b><span class='src'>What webhost sets up for each template, read back from every running site every 6 hours: "
+               "no SSH, only port 80 open, outbound traffic filtered, security headers, capped logs; for PHP hidden errors and secure session cookies; "
+               "databases on loopback with users limited to their own database; apps not running as root.</span></li>"
                "<li><b>Not covered</b><span class='src'>WordPress, which updates its own code, plugins and themes; libraries bundled into a site&rsquo;s own scripts without a version signature; "
                "scripts added by a page at run time.</span></li></ul></section>")
     body = (CSS + f'<div class="adm" style="display:contents">{head}{call}<div class="cols"><section class="card wide" aria-labelledby="live"><h2 id="live">Live releases</h2>{body_list}</section>'

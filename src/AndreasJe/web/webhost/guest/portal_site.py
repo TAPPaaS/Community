@@ -337,6 +337,7 @@ def detail(h, who, name):
     main = (status_block(s, insp, src, running, stopped, is_wp) + (findings_view(insp, src) if stopped else "")
             + update_card(h, who, s, insp, src, is_wp) + db + h.analytics_card(who, s) + crawlers_card(h, who, s))
     deps = portal_security.site_card(name, portal_security.vulns(name)) if portal_security.scannable(s) else ""
+    deps += portal_security.baseline_card(name, portal_security.baseline(name))
     side = (inspection_side(insp) + deps + h.backup_list(who, name) + backup_cleanup(who, name) + guide_fold(h.server.conf, s.get("template")))
     danger = (f"<form class='card dangerzone' method='post' action='/sites/{esc(name)}/delete' aria-labelledby='dz'><input type='hidden' name='csrf' value='{who['csrf']}'>"
               f"<h2 id='dz' style='color:var(--bad)'>Danger zone</h2>"

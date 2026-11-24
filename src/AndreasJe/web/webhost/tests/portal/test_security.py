@@ -134,6 +134,28 @@ check("home-row-suspended-mark-installer", any(k == "suspended-mark" and "module
 rows = HM.needs(h, ann, marked, {x["name"]: {} for x in marked})
 check("home-row-suspended-mark-not-for-owner", not any(k == "suspended-mark" for _, k, r in rows))
 
+# what the release uses, from its SBOM
+wj(f"{WORK}/inspect/app.sbom.json", {"bomFormat": "CycloneDX", "components": [
+    {"name": "phpmailer/phpmailer", "version": "6.5.1", "properties": [{"name": "webhost:identified-by", "value": "version-in-code"}]},
+    {"name": "https://www.googletagmanager.com/gtag/js", "properties": [{"name": "webhost:identified-by", "value": "external-script"}]}]})
+wj(f"{WORK}/inspect/app.vulns.json", vuln(packages=2))
+run(h.detail, ann, "app")
+t = text(out["body"])
+check("site-uses-list", "What the release uses (2)" in t and "phpmailer/phpmailer 6.5.1 · copied into the code" in t and "outside script" in t
+      and t.index("phpmailer") < t.index("googletagmanager") and "SBOM (2 components)" in t)
+
+# platform settings read back from the container
+wj(f"{WORK}/baseline.json", {"checked": NOW - 600, "sites": {"app": {"checked": NOW - 600, "checks": [
+    {"id": "ssh", "title": "No SSH server", "ok": True, "detail": ""},
+    {"id": "php-session", "title": "PHP session cookies: HttpOnly, Secure, SameSite, strict mode", "ok": False, "detail": "not set: secure"}]}}})
+run(h.detail, ann, "app")
+t = text(out["body"])
+check("site-platform-settings", "Platform settings" in t and "1 not in place" in t and "not set: secure" in t and "No SSH server" in t)
+body = text(run(h.admin_security, root)["body"])
+check("security-platform-settings", "1 setting off" in body and "PHP session cookies: HttpOnly, Secure, SameSite, strict mode not in place" in body)
+wj(f"{WORK}/baseline.json", {"checked": NOW - 600, "sites": {"app": {"checked": NOW - 600, "checks": [{"id": "ssh", "title": "No SSH server", "ok": True, "detail": ""}]}}})
+check("security-settings-all-in-place", "platform settings: all 1 in place" in text(run(h.admin_security, root)["body"]))
+
 # SBOM download
 o = run(S.sbom, h, ann, "app")
 check("sbom-owner-downloads", o["code"] == 200 and o["ctype"] == "application/vnd.cyclonedx+json"

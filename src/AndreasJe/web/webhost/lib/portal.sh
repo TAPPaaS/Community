@@ -136,6 +136,16 @@ portal_guest_status() {
     echo '{}'
 }
 
+# portal_guest_nodes — {vmid: node name} for every guest, from the first node that answers; {} when none does.
+portal_guest_nodes() {
+    local n out
+    for n in $(webhost_nodes); do
+        out="$(ssh -n "${WEBHOST_SSH_OPTS[@]}" "root@${n}.mgmt.internal" "pvesh get /cluster/resources --type vm --output-format json" 2>/dev/null)" || continue
+        jq -c 'map(select(.status == "running") | {key: (.vmid | tostring), value: .node}) | from_entries' <<<"${out}" 2>/dev/null && return 0
+    done
+    echo '{}'
+}
+
 # portal_sites — every declared site, as the portal lists it. The state is the guest's real one: a site started
 # outside the platform's resume still carries the platform's suspended mark, which the portal reports (marked).
 portal_sites() {
@@ -358,6 +368,33 @@ EOF
     tmp="$(mktemp)"
     printf '%s\n' "${out}" >"${tmp}"
     pct_push "${WEBHOST_NODE}" "${WEBHOST_VMID}" "${tmp}" /srv/webhost/portal/crawlers.json 0644 || true
+    rm -f "${tmp}"
+}
+
+# portal_baseline [force] — every running site checked against the platform standard of its template
+# (runtimes/_guest/site-baseline.sh, read-only), at most every 6 hours, for the site and Security pages.
+portal_baseline() {
+    local age s cfg v rt node res out nodes tmp
+    if [[ -z "${1:-}" ]]; then
+        age="$(webhost_sh <<<'f=/srv/webhost/portal/baseline.json; [[ -s $f ]] && echo $(( ($(date +%s) - $(stat -c %Y $f)) / 60 )) || echo 9999')"
+        [[ "${age}" -ge 360 ]] || return 0
+    fi
+    nodes="$(portal_guest_nodes)"
+    out="$(jq -n -c --argjson t "$(date +%s)" '{checked: $t, sites: {}}')"
+    for s in $(declared_sites); do
+        cfg="${WEBHOST_CONFIG_DIR}/${s}.json"
+        [[ -f "${cfg}" ]] || continue
+        v="$(jq -r '.vmid // empty' "${cfg}")"
+        node="$(jq -r --arg id "${v}" '.[$id] // empty' <<<"${nodes}")"
+        [[ -n "${v}" && -n "${node}" ]] || continue
+        rt="$(site_entry "${s}" | jq -r '.runtime // "static"')"
+        res="$(pct_exec_script "${node}.mgmt.internal" "${v}" "${rt}" <"${WEBHOST_ROOT}/runtimes/_guest/site-baseline.sh" 2>/dev/null || true)"
+        jq -e 'type == "array"' <<<"${res}" >/dev/null 2>&1 || continue
+        out="$(jq -c --arg s "${s}" --argjson r "${res}" --argjson t "$(date +%s)" '.sites[$s] = {checked: $t, checks: $r}' <<<"${out}")"
+    done
+    tmp="$(mktemp)"
+    printf '%s\n' "${out}" >"${tmp}"
+    pct_push "${WEBHOST_NODE}" "${WEBHOST_VMID}" "${tmp}" /srv/webhost/portal/baseline.json 0644 || true
     rm -f "${tmp}"
 }
 
@@ -853,6 +890,7 @@ EOF
 
     if [[ -n "${reqs}" ]]; then portal_backups force; else portal_backups; fi
     portal_crawler_stats
+    portal_baseline
     [[ -z "${reqs}" ]] || webhost_sh "$(portal_sites)" <<'EOF'
 printf '%s\n' "$1" > /srv/webhost/portal/sites.json.new && chmod 0644 /srv/webhost/portal/sites.json.new \
     && mv /srv/webhost/portal/sites.json.new /srv/webhost/portal/sites.json
