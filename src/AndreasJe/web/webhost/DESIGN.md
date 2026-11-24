@@ -1,6 +1,6 @@
 # Design
 
-How webhost is built. The decisions are in [ADR-webhost.md](./ADR-webhost.md); what it does for users is in [README.md](./README.md).
+How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPEC.md); what it does for users is in [README.md](./README.md).
 
 ## Platform and sites
 
@@ -249,7 +249,7 @@ How webhost is built. The decisions are in [ADR-webhost.md](./ADR-webhost.md); w
 ```
 webhost.json install.sh update.sh test.sh delete.sh    webhost module
 webhost-alerts.json website/website-alerts.json       alert rules (ADR-039)
-ADR-webhost.md                                        decisions
+SPEC.md                                               specification
 webhost-manager.json manager/webhost-manager/          the manager, its schema and release declaration
 guest/          files for the webhost container (mirror, webhost-inspect.py, webhost-rescan.sh, webhost-ingest.py, webhost-analytics-prune.py, webhost-portal.py, portal_*.py, Caddy, apt-cacher-ng)
 services/       packages/ (webhost:packages)

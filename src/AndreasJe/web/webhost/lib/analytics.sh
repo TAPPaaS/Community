@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lib/analytics.sh — visitor analytics for the sites (ADR D25): Umami from
+# lib/analytics.sh — visitor analytics for the sites (SPEC D25): Umami from
 # nixpkgs, copied into the webhost container as a closure, with Debian's
 # PostgreSQL. Off until a site sets options.analytics; sourced after
 # lib/webhost.sh (webhost_sh, WEBHOST_NODE, WEBHOST_VMID).

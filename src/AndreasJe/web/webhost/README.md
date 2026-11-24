@@ -8,7 +8,7 @@ Websites on TAPPaaS: each site in its own locked-down container, published by pu
 
 | Version | Status | Maintainer | Stack |
 |---|---|---|---|
-| 0.16.0 | Development | @AndreasJe | web-hosting |
+| 0.17.0 | Production | @AndreasJe | web-hosting |
 
 <p>
   <img src="docs/screenshots/dashboard.png" alt="The Sites dashboard: visitors right now, the week's numbers and a world map of where visitors come from" width="76%">
@@ -310,5 +310,5 @@ The token is `<token>` or `<user>:<token>` (a bare token is sent as user `x-acce
 - Installation and first site: [INSTALL.md](./INSTALL.md)
 - Managing sites: [manager/webhost-manager/README.md](./manager/webhost-manager/README.md)
 - The declaration format: [website/declarations.schema.json](./website/declarations.schema.json), with [examples/](./examples/)
-- Why it is built this way: [ADR-webhost.md](./ADR-webhost.md); how: [DESIGN.md](./DESIGN.md)
+- The specification: [SPEC.md](./SPEC.md); how it is built: [DESIGN.md](./DESIGN.md)
 - Screenshots are of the portal's own pages rendered with sample data; [tests/portal/pages/](./tests/portal/pages/README.md) makes them again

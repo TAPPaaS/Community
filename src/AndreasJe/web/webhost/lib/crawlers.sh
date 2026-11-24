@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lib/crawlers.sh — crawler visibility and control (ADR D27): the pinned list
+# lib/crawlers.sh — crawler visibility and control (SPEC D27): the pinned list
 # website/crawlers.json, the operators' published IP ranges, and the per-policy
 # Caddy rules and robots.txt block. Sourced; needs jq and curl.
 

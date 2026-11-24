@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# lib/backups.sh — clean-up of the webhost sites' backups by retention (ADR D28).
+# lib/backups.sh — clean-up of the webhost sites' backups by retention (SPEC D28).
 # `backups_plan` says what would go; `backups_apply` does it. Only backups of
 # webhost guests (declared sites, canaries, deleted-site records) inside
 # siteVmidRange are ever touched, and the newest MIN_KEEP of each stay (canaries,

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # tests/crawlers.sh — crawler list, Caddy rules, robots.txt, range refresh and
-# log statistics (ADR D27) without a cluster.
+# log statistics (SPEC D27) without a cluster.
 #
 # Usage: tests/crawlers.sh        (exit 0 when every check passes)
 

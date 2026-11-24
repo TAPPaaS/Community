@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "name": "webhost-manager",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "tagline": "TAPPaaS webhost: the sites of a webhost instance, from its declaration",
   "common": [],
   "verbs": [
@@ -373,7 +373,7 @@
       ],
       "usage": "analytics sync",
       "note": "Run visitor analytics while a site has options.analytics on, and register those sites; stop it when none has.",
-      "details": "Umami from nixpkgs in the webhost container (ADR D25). The data is kept when it stops.",
+      "details": "Umami from nixpkgs in the webhost container (SPEC D25). The data is kept when it stops.",
       "positionals": [],
       "options": []
     },
