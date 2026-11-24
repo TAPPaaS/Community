@@ -6,7 +6,7 @@
 # switches back if the new release does not answer. Logs `tappaas-site:` lines to the journal.
 #
 # Config: /etc/site-agent.conf (SITE, REPO, REF, SUBDIR, KEEP, DATA_DIRS,
-# DATA_OWNER, ANALYTICS_TAG, DB_INIT, DB_ENGINE). No REPO = no-op.
+# DATA_OWNER, ANALYTICS_TAG, ROBOTS_BLOCK, DB_INIT, DB_ENGINE). No REPO = no-op.
 # App runtimes add SERVICE (restarted after each swap) and CHECK_WAIT
 # (seconds the app gets to answer). Nothing is built here: a release is the
 # repo's files as they are.
@@ -73,6 +73,18 @@ db_init() {
     )
 }
 
+# The crawler policy's robots.txt (ROBOTS_BLOCK, D27): the policy's rules, then
+# the release's own robots.txt. The web server serves it in place of the
+# release's while a policy is set; with none, the file goes.
+robots_file() {
+    local rel="$1" d="${ROOT}/data/.robots" own=""
+    if [[ -z "${ROBOTS_BLOCK:-}" ]]; then rm -rf "${d}"; return 0; fi
+    for own in "${rel}/robots.txt" "${rel}/public/robots.txt" ""; do [[ -z "${own}" || -f "${own}" ]] && break; done
+    mkdir -p "${d}"
+    { printf '%s\n' "${ROBOTS_BLOCK}"; [[ -z "${own}" ]] || { echo; cat "${own}"; }; } >"${d}/robots.txt.new"
+    chmod 0644 "${d}/robots.txt.new" && mv "${d}/robots.txt.new" "${d}/robots.txt"
+}
+
 link_data_dirs() {
     local rel="$1" d t
     for d in ${DATA_DIRS:-}; do
@@ -123,6 +135,7 @@ CUR=""
 if [[ "${REV}" == "${CUR}" ]]; then
     link_data_dirs "$(readlink -f "${ROOT}/current")"
     tag_pages "$(readlink -f "${ROOT}/current")"
+    robots_file "$(readlink -f "${ROOT}/current")"
     db_init "$(readlink -f "${ROOT}/current")"
     exit 0
 fi
@@ -148,6 +161,7 @@ fi
 
 link_data_dirs "${REL}"
 tag_pages "${REL}"
+robots_file "${REL}"
 db_init "${REL}"
 
 swap() { ln -sfn "$1" "${ROOT}/.current.new" && mv -T "${ROOT}/.current.new" "${ROOT}/current"; }

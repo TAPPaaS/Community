@@ -68,7 +68,7 @@ portal_sites() {
         out="$(jq --argjson e "$(site_entry "${s}")" --arg st "${state}" \
             '. + [{name: $e.name, owner: ($e.owner // null), template: $e.template, runtime: $e.runtime,
                    domain: $e.public.domain, public: (($e.public.zones // []) | index("internet") != null),
-                   source: ($e.source // {}), analytics: ($e.options.analytics // false), dbInit: ($e.options.dbInit // null), state: $st}]' <<<"${out}")"
+                   source: ($e.source // {}), analytics: ($e.options.analytics // false), crawlers: ($e.options.crawlers // "allow"), dbInit: ($e.options.dbInit // null), state: $st}]' <<<"${out}")"
     done
     printf '%s\n' "${out}"
 }
@@ -177,6 +177,93 @@ systemctl start tappaas-site-agent.service || true
 EOF
             ;;
     esac
+}
+
+# portal_crawlers — set a site's crawler policy (D27): the web server's rules
+# and the robots.txt block change; nothing restarts.
+portal_crawlers() {
+    local id="$1" req="$2" site user owner policy before log ok=1
+    site="$(jq -r .site <<<"${req}")"; user="$(jq -r .user <<<"${req}")"; policy="$(jq -r '.policy // ""' <<<"${req}")"
+    owner="$(site_entry "${site}" | jq -r '.owner // empty')"
+    if [[ -z "$(site_entry "${site}")" ]] || { [[ "${owner}" != "${user}" ]] && ! jq -e '.groups | index("installer")' <<<"${req}" >/dev/null; }; then
+        req_set "${id}" rejected "${site} is not yours."; return
+    fi
+    crawlers_policy_blocks "${policy}" >/dev/null 2>&1 || { req_set "${id}" rejected "Unknown crawler policy."; return; }
+    [[ -f "${WEBHOST_CONFIG_DIR}/${site}.json" ]] || { req_set "${id}" rejected "${site} is not running yet."; return; }
+    before="$(site_entry "${site}" | jq -r '.options.crawlers // "allow"')"
+    req_set "${id}" applying "Changing the crawler policy of ${site}."
+    log="/home/tappaas/logs/webhost-${site}-crawlers.log"
+    : >"${log}"
+    if _crawlers_set_entry "${site}" "${policy}" >>"${log}" 2>&1 \
+        && website_decl "${site}" >"$(decl_path "${site}")" \
+        && site_caddy "${site}" >>"${log}" 2>&1 \
+        && site_robots "${site}" >>"${log}" 2>&1; then ok=0; fi
+    portal_log "${id}" "${log}"
+    if [[ "${ok}" -eq 0 ]]; then
+        case "${policy}" in
+            allow) req_set "${id}" "done" "Every crawler is let in again. The site's robots.txt no longer mentions AI crawlers." ;;
+            no-training) req_set "${id}" "done" "AI training crawlers are kept out; search engines still come in." ;;
+            *) req_set "${id}" "done" "All AI crawlers are kept out; search engines still come in." ;;
+        esac
+        portal_crawler_stats force || true
+        return
+    fi
+    _crawlers_set_entry "${site}" "${before}" >/dev/null 2>&1 || true
+    website_decl "${site}" >"$(decl_path "${site}")" || true
+    site_caddy "${site}" >/dev/null 2>&1 || true
+    site_robots "${site}" >/dev/null 2>&1 || true
+    req_set "${id}" failed "$(log_error "${log}" "Changing the crawler policy of ${site} failed; nothing was changed.")"
+}
+
+# _crawlers_set_entry <site> <policy> — the declaration entry keeps no key for allow.
+_crawlers_set_entry() {
+    if [[ "$2" == allow ]]; then set_entry "$1" 'del(.options.crawlers)'
+    else set_entry "$1" '.options.crawlers = $p' --arg p "$2"; fi
+}
+
+# site_robots <site> — the policy's robots.txt block, handed to the site's agent
+# (ROBOTS_BLOCK), which adds it to the site's robots.txt.
+site_robots() {
+    local vmid node block
+    vmid="$(jq -r .vmid "${WEBHOST_CONFIG_DIR}/$1.json")"
+    node="$(resolve_lxc_node "${vmid}")" || return 1
+    block="$(crawlers_robots "$(site_entry "$1" | jq -r '.options.crawlers // "allow"')")" || return 1
+    pct_exec_script "${node}" "${vmid}" "${block}" <<'EOF'
+set -euo pipefail
+[[ -f /etc/site-agent.conf ]] || exit 0
+sed -i '/^ROBOTS_BLOCK=/d' /etc/site-agent.conf
+printf 'ROBOTS_BLOCK=%q\n' "$1" >>/etc/site-agent.conf
+systemctl start tappaas-site-agent.service || true
+EOF
+}
+
+# portal_crawler_stats [force] — which crawlers each live site saw in the last
+# 7 days, for the portal; refreshed every 30 minutes or on demand.
+portal_crawler_stats() {
+    local age s v node st prog out tmp
+    if [[ -z "${1:-}" ]]; then
+        age="$(webhost_sh <<<'f=/srv/webhost/portal/crawlers.json; [[ -s $f ]] && echo $(( ($(date +%s) - $(stat -c %Y $f)) / 60 )) || echo 9999')"
+        [[ "${age}" -ge 30 ]] || return 0
+    fi
+    prog="$(crawlers_stats_program)"
+    out="$(jq -n -c --argjson t "$(date +%s)" --argjson c "$(crawlers_catalog)" '{updated: $t, catalog: $c, sites: {}}')"
+    for s in $(declared_sites); do
+        [[ -f "${WEBHOST_CONFIG_DIR}/${s}.json" ]] || continue
+        [[ "$(jq -r '.suspended // false' "${WEBHOST_CONFIG_DIR}/${s}.json")" != true ]] || continue
+        v="$(jq -r '.vmid // empty' "${WEBHOST_CONFIG_DIR}/${s}.json" 2>/dev/null || true)"
+        [[ -n "${v}" ]] || continue
+        node="$(resolve_lxc_node "${v}")" || continue
+        st="$(pct_exec_script "${node}" "${v}" "${prog}" <<'EOF' 2>/dev/null || true
+journalctl -u caddy -o cat --since -7d | jq -n -R -c "$1"
+EOF
+)"
+        jq -e 'type == "object"' <<<"${st}" >/dev/null 2>&1 || continue
+        out="$(jq -c --arg s "${s}" --argjson st "${st}" '.sites[$s] = $st' <<<"${out}")"
+    done
+    tmp="$(mktemp)"
+    printf '%s\n' "${out}" >"${tmp}"
+    pct_push "${WEBHOST_NODE}" "${WEBHOST_VMID}" "${tmp}" /srv/webhost/portal/crawlers.json 0644 || true
+    rm -f "${tmp}"
 }
 
 # portal_dbinit — set the file a site's first schema is loaded from, and load
@@ -428,6 +515,7 @@ EOF
             delete) portal_delete "${id}" "${req}" ;;
             token)  portal_token "${id}" "${req}" ;;
             analytics) portal_analytics "${id}" "${req}" ;;
+            crawlers) portal_crawlers "${id}" "${req}" ;;
             dbinit) portal_dbinit "${id}" "${req}" ;;
             restore) portal_restore "${id}" "${req}" ;;
             *) req_set "${id}" rejected "Unknown request." ;;
@@ -435,6 +523,7 @@ EOF
     done <<<"${reqs}"
 
     if [[ -n "${reqs}" ]]; then portal_backups force; else portal_backups; fi
+    portal_crawler_stats
     [[ -z "${reqs}" ]] || webhost_sh "$(portal_sites)" <<'EOF'
 printf '%s\n' "$1" > /srv/webhost/portal/sites.json.new && chmod 0644 /srv/webhost/portal/sites.json.new \
     && mv /srv/webhost/portal/sites.json.new /srv/webhost/portal/sites.json

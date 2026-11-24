@@ -17,6 +17,7 @@ Websites on TAPPaaS: each site in its own locked-down container, published by pu
 | Every release inspected | — | a release with server code in a static site, a web shell, a leaked secret or a critical known vulnerability never goes live; the site keeps its last good release |
 | One place to manage every site | the TAPPaaS mothership | `webhost-manager site add / list / modify / quarantine / delete` |
 | Restore | the TAPPaaS mothership | `webhost-manager site backups <site>`, `site restore <site> [--backup ID]`; also for a deleted site |
+| Crawler control | the site portal | per site: see which search engines and AI crawlers come, verify them, keep AI crawlers out; see Crawlers below |
 | Visitor analytics | the site portal | cookie-free counts per site, off until the owner turns them on; see Analytics below |
 | Media outside git | the TAPPaaS mothership | `webhost-manager media sync <site> <dir>`, served at `/media/` |
 
@@ -33,6 +34,7 @@ People who are not administrators can create their own sites at `https://webhost
 - Replacing a repository's access token sits behind its own step; saving it empty removes the token.
 - The site page has a Backups card: nightly backups, one choice and one confirm to restore in place. "Deleted sites" on the home page lists sites that can be brought back.
 - Analytics are part of the home page; `/analytics` redirects there. Each site has its own analytics page (24h, 7d, 30d, 90d; see Analytics). The site page has a card that turns analytics on or off, behind a confirm checkbox.
+- The site page has a Crawlers card: a policy choice (`options.crawlers`) and the crawlers seen in the last 7 days, each verified, not who it says or not verifiable, with requests, refusals, top pages and whether it read `robots.txt`. See Crawlers.
 - The site page has a Database card for templates with a database (not WordPress): the schema file to load (`options.dbInit`). The New site form has the same optional field.
 - All times are relative ("3 h ago") with the exact UTC time on hover. Technical detail is only under "Show technical log". The pages use no scripts and no web fonts.
 - Members of the `webhost` group see only their own sites, at most 10. Members of `installer` see and manage all.
@@ -69,6 +71,7 @@ In the site's declaration:
 - `options.dataDirs` lists folders of the repository that hold data the app writes (uploads), for example `"options": {"dataDirs": ["uploads", "img/user"]}`. A release is replaced on every push, so such files must live there: each folder is linked to a persistent location, filled once from what the repository ships, owned by the app user, and included in the nightly backup. Relative folders inside the release, at most 20; not for `static`.
 - `csp` (top level, not in `options`) overrides CSP directives per site. The default blocks third-party scripts; allow a CDN with, for example, `"csp": {"script-src": ["'self'", "https://cdn.example.org"]}`.
 
+- `options.crawlers` is `allow` (default), `no-training` or `no-ai` (see Crawlers).
 - `options.analytics: true` counts the site's visitors (see Analytics). Default off.
 - `options.dbInit` names a `.sql` file of the release (for MongoDB a `.js` file) that creates the first schema (see Database schema).
 
@@ -90,6 +93,31 @@ In the site's declaration:
 - The site's analytics page (`/sites/<name>/analytics`) shows 24 hours, 7, 30 or 90 days: five tiles with the change on the previous period, a visitors and pageviews chart, top pages, referrers, countries, devices, browsers and events. Until the first visit it shows the setup (automatic sites: nothing to do; apps: the line to add). Numbers are cached for one hour. Umami's own UI is not exposed.
 - Nothing runs until a site turns analytics on. When the last one turns it off the service stops; the data is kept.
 - The webhost container's memory limit is 2 GB (a limit, not a reservation).
+
+## Crawlers
+
+- Every site's access log names the known crawlers that visit, in a `crawler` field (`<id>:verified`, `claimed` or `unverified`). Crawlers do not run the analytics tracker, so they are not in the visitor numbers; the site page shows them for the last 7 days.
+- **Verified**: the request came from addresses the operator publishes, fetched less than 7 days ago. A crawler that claims a known name from outside those addresses is refused (403), whatever the policy. Operators that publish no addresses cannot be verified and are never refused as impostors.
+- `options.crawlers`, set in the portal or with `webhost-manager site modify <site> --set options.crawlers=no-training`:
+
+| Policy | Refused | Let in |
+|---|---|---|
+| `allow` (default) | only impostors | everything else |
+| `no-training` | AI training crawlers | search engines, AI crawlers that answer a reader's question |
+| `no-ai` | AI training and AI answer crawlers | search engines |
+
+- A policy that refuses anything also serves a `robots.txt` that starts with the policy's rules and continues with the site's own. `/robots.txt` is never refused. Google-Extended and Applebot-Extended are not seen in requests, so they are only in `robots.txt`.
+- Changing the policy in the portal only reloads the site's web server (`site modify` applies it through the site's update). The address lists are read at each webhost install and update and kept when a fetch fails.
+- Anyone can send a fake `User-Agent`: for an operator without published addresses, `robots.txt` and the refusal rely on the name alone. This is crawler control, not a firewall.
+
+| Category | Verifiable (publishes addresses) | Not verifiable |
+|---|---|---|
+| AI training | GPTBot (OpenAI), CCBot (Common Crawl) | ClaudeBot, anthropic-ai (Anthropic), meta-externalagent (Meta), Bytespider (ByteDance), Amazonbot (Amazon), cohere-ai (Cohere), Diffbot, Google-Extended and Applebot-Extended (robots.txt only) |
+| AI answers | OAI-SearchBot, ChatGPT-User (OpenAI), PerplexityBot, Perplexity-User (Perplexity), MistralAI-User (Mistral AI) | Claude-User, Claude-SearchBot (Anthropic), DuckAssistBot (DuckDuckGo) |
+| Search | Googlebot (Google), bingbot (Microsoft), Applebot (Apple), DuckDuckBot (DuckDuckGo) | YandexBot (Yandex), Baiduspider (Baidu) |
+| Other | none | facebookexternalhit (Meta) |
+
+The list is `website/crawlers.json`.
 
 ## Database schema
 

@@ -53,5 +53,7 @@ Per site, `owner` names the portal user who created it, `source.upload: true` ma
 - pushes the log of a running create or restore to `/srv/webhost/portal/logs/<request>.log` every 10 s, with colour codes stripped and secrets hidden
 - handles backup and restore requests from the owner or an installer
 - handles analytics requests (on or off for a site) from the owner or an installer: only the site's web server is reloaded; no update or restart
+- handles crawler policy requests (`options.crawlers`) from the owner or an installer: only the site's web server is reloaded; no update or restart
+- refreshes the crawler statistics the portal shows (`/srv/webhost/portal/crawlers.json`) at most every 30 minutes
 - handles database schema requests (`options.dbInit`) from the owner or an installer
 - handles delete requests from the owner or an installer; deleting archives the site

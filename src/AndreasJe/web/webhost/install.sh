@@ -24,6 +24,9 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 . "${SCRIPT_DIR}/lib/webhost.sh"
 # shellcheck source=lib/analytics.sh
 . "${SCRIPT_DIR}/lib/analytics.sh"
+# shellcheck source=lib/crawlers.sh
+export WEBHOST_ROOT="${WEBHOST_ROOT:-${SCRIPT_DIR}}"
+. "${SCRIPT_DIR}/lib/crawlers.sh"
 
 NAME="${1:-webhost}"
 SNAPSHOT_REFRESH_HOURS="$(jq -r '.snapshotRefresh // 20' "${WEBHOST_MANAGER_DECL}" 2>/dev/null || echo 20)"
@@ -168,6 +171,9 @@ mirrors_sync
 # Visitor analytics run only while a site has them on (D25).
 if analytics_wanted; then info "webhost: visitor analytics"; fi
 analytics_sync || warn "visitor analytics could not be set up; sites keep serving without them"
+
+# The address ranges crawler operators publish (D27); sites take them at their next update.
+info "webhost: crawler address ranges ($(crawlers_refresh | grep -c ' ranges$') operators read)"
 
 install_log_shipper "${NODE}" "${VMID}" "${NAME}"
 set_guest_notes "${NODE}" "${VMID}" "A TAPPaaS configured container: package snapshots, git mirrors and artefacts for website instances"

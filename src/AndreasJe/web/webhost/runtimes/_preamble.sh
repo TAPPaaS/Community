@@ -18,6 +18,8 @@ readonly WEBHOST_ROOT
 . "${WEBHOST_ROOT}/lib/csp.sh"
 # shellcheck source=../lib/webhost.sh
 . "${WEBHOST_ROOT}/lib/webhost.sh"
+# shellcheck source=../lib/crawlers.sh
+. "${WEBHOST_ROOT}/lib/crawlers.sh"
 # shellcheck source=_common.sh
 . "${WEBHOST_ROOT}/runtimes/_common.sh"
 # shellcheck source=_app.sh

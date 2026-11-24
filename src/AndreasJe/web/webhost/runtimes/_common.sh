@@ -58,8 +58,9 @@ install_site_agent() {
     case "$(jq -r '.runtime // empty' "$(decl_path "${site}")" 2>/dev/null)" in
         php) owner=www-data ;; node|python) owner=site ;; *) owner="" ;;
     esac
-    printf -v conf 'SITE=%q\nREPO=%q\nREF=%q\nSUBDIR=%q\nKEEP=3\nDATA_DIRS=%q\nDATA_OWNER=%q\nANALYTICS_TAG=%q\nDB_INIT=%q\nDB_ENGINE=%q\n%s' \
+    printf -v conf 'SITE=%q\nREPO=%q\nREF=%q\nSUBDIR=%q\nKEEP=3\nDATA_DIRS=%q\nDATA_OWNER=%q\nANALYTICS_TAG=%q\nROBOTS_BLOCK=%q\nDB_INIT=%q\nDB_ENGINE=%q\n%s' \
         "${site}" "${repo}" "${ref}" "${subdir}" "${dirs}" "${owner}" "$(analytics_tag "${site}")" \
+        "$(crawlers_robots "$(jq -r '.options.crawlers // "allow"' "$(decl_path "${site}")" 2>/dev/null || echo allow)" 2>/dev/null || true)" \
         "$(jq -r '.options.dbInit // empty' "$(decl_path "${site}")" 2>/dev/null)" "$(jq -r '.database // "none"' "$(resolve_template "${site}")" 2>/dev/null)" "${7:-}"
     pct_exec_script "${node}" "${vmid}" "${conf}" <<'EOF'
 set -euo pipefail
@@ -125,45 +126,44 @@ systemctl reload "php${PHPV}-fpm"
 EOF
 }
 
-# install_log_shipper <node> <vmid> <site> — journal to Loki while the site
-# declares logging:logs and logging is deployed. Core's logging:logs ships
-# NixOS guests only; this uses its credential and pinhole for an LXC.
+# install_site_ca <node> <vmid> — the site's CA bundle in the guest's trust store, laid
+# out as core does on Debian hosts. Core delivers it over SSH, which these
+# guests do not run; without it the journal client cannot verify the logging host.
+install_site_ca() {
+    local node="$1" vmid="$2" ca="${WEBHOST_CONFIG_DIR}/site-ca.pem" sum
+    [[ -s "${ca}" ]] || return 0
+    sum="$(sha256sum <"${ca}" | cut -c1-64)"
+    pct_exec_script "${node}" "${vmid}" "${sum}" "$(cat "${ca}")" <<'EOF'
+set -euo pipefail
+d=/usr/local/share/ca-certificates/tappaas
+grep -qsx "$1" "${d}/.bundle" && exit 0
+rm -f /usr/local/share/ca-certificates/tappaas-site.crt
+rm -rf "${d}" && mkdir -p "${d}"
+printf '%s\n' "$2" | awk -v d="${d}" '/BEGIN CERTIFICATE/{n++} n{print > (d "/site-" n ".crt")}'
+update-ca-certificates --fresh >/dev/null && echo "$1" >"${d}/.bundle"
+systemctl try-restart alloy >/dev/null 2>&1 || true
+EOF
+}
+
+# install_log_shipper <node> <vmid> <module> — the guest's journal to Loki through
+# core's journal client (Alloy, logging:logs), applied here as well so a new
+# site ships from its first install: core's own pass runs before the site can
+# reach the package. The module's former shipper is removed.
 install_log_shipper() {
-    local node="$1" vmid="$2" site="$3" cfg="${WEBHOST_CONFIG_DIR}/${3}.json" cred conf zone drop u
-    cred="/home/tappaas/.loki-push/${site}"
-    if [[ ! -f "${WEBHOST_CONFIG_DIR}/logging.json" || ! -s "${cred}" ]] \
-        || ! jq -e '((.dependsOn // []) + (.integratesWith // [])) | index("logging:logs") != null' "${cfg}" >/dev/null 2>&1; then
-        pct_exec_script "${node}" "${vmid}" <<'EOF'
-systemctl disable --now tappaas-log-shipper.timer tappaas-log-heartbeat.timer >/dev/null 2>&1 || true
-rm -f /etc/log-shipper.conf /etc/secrets/tappaas-logging-push
-EOF
-        return 0
-    fi
-    zone="$(jq -r '.zone0 // ""' "${cfg}")"
-    drop="generate-.*-secrets.*"
-    for u in $(jq -r '(.dropUnits // [])[]' "${cfg}"); do
-        [[ "${u}" =~ ^[A-Za-z0-9_.*@-]+$ ]] && drop+="|${u}"
-    done
-    printf -v conf 'HOST=%q\nZONE=%q\nURL=%q\nDROP=%q\n' "${site}" "${zone}" \
-        "http://logging.mgmt.internal:3101/loki/api/v1/push" "${drop}"
-    pct_exec_script "${node}" "${vmid}" "${conf}" <<'EOF'
-set -euo pipefail
-command -v jq >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq jq
-printf '%s' "$1" > /etc/log-shipper.conf
-install -d -m 0700 /etc/secrets
-EOF
-    pct_push "${node}" "${vmid}" "${cred}" /etc/secrets/tappaas-logging-push 0600
-    local f
-    for f in tappaas-log-shipper.service tappaas-log-shipper.timer tappaas-log-heartbeat.service tappaas-log-heartbeat.timer; do
-        pct_push "${node}" "${vmid}" "${RUNTIMES_DIR}/_guest/${f}" "/etc/systemd/system/${f}"
-    done
-    pct_push "${node}" "${vmid}" "${RUNTIMES_DIR}/_guest/log-shipper.sh" /usr/local/sbin/log-shipper 0755
+    local node="$1" vmid="$2" module="$3" lib="${LOG_SHIPPING_LIB:-/home/tappaas/bin/log-shipping.sh}" out
     pct_exec_script "${node}" "${vmid}" <<'EOF'
-set -euo pipefail
-systemctl daemon-reload
-systemctl enable --now tappaas-log-shipper.timer tappaas-log-heartbeat.timer >/dev/null
-systemctl start tappaas-log-heartbeat.service tappaas-log-shipper.service
+systemctl disable --now tappaas-log-shipper.timer >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/tappaas-log-shipper.service /etc/systemd/system/tappaas-log-shipper.timer \
+      /usr/local/sbin/log-shipper /etc/log-shipper.conf /var/lib/log-shipper.cursor
 EOF
+    install_site_ca "${node}" "${vmid}" || warn "the site's CA could not be put on ${module}; its journal client cannot verify the logging host"
+    [[ -f "${lib}" ]] || return 0
+    # shellcheck source=/dev/null
+    if out="$( . "${lib}" && apply_log_shipping_debian "lxc:${node%%.*}:${vmid}" "${module}" 2>&1)"; then
+        info "  $(tail -n 1 <<<"${out:-journal client: nothing to do}" | sed 's/ (changed)//')"
+    else
+        warn "the journal client could not be applied on ${module}; its journal stays on the guest: $(tail -n 2 <<<"${out}" | tr '\n' ' ')"
+    fi
 }
 
 # release_now <node> <vmid> — run the agent once; fail if nothing is live.
@@ -175,12 +175,12 @@ test -L /srv/site/current
 EOF
 }
 
-# render_caddyfile <runtime> <template.json> <csp> [docroot] [clean-urls] [analytics-host] — prints the
+# render_caddyfile <runtime> <template.json> <csp> [docroot] [clean-urls] [analytics-host] [crawler-policy] — prints the
 # Caddyfile. Security floor (ground rule 7): HSTS, nosniff, referrer-policy,
 # CSP, no Server header, admin paths only from internal clients, masked
 # access log.
 render_caddyfile() {
-    local runtime="$1" tj="$2" csp="$3" docroot="${4:-.}" clean="${5:-false}" analytics="${6:-}" admin_paths root handler
+    local runtime="$1" tj="$2" csp="$3" docroot="${4:-.}" clean="${5:-false}" analytics="${6:-}" crawlers="${7:-}" admin_paths root handler
     admin_paths="$(jq -r '(.adminPaths // []) | join(" ")' "${tj}")"
     case "${runtime}" in
         static) root="/srv/site/current"; handler="file_server" ;;
@@ -236,6 +236,19 @@ CADDY
 
 CADDY
     fi
+    if [[ -n "${crawlers}" ]] && declare -F crawlers_caddy >/dev/null; then
+        # Crawlers (D27): named in the access log, impostors and blocked ones refused.
+        crawlers_caddy "${crawlers}"
+        if [[ -n "$(crawlers_robots "${crawlers}")" ]]; then
+            cat <<CADDY
+	handle /robots.txt {
+		root * /srv/site/data/.robots
+		file_server
+	}
+
+CADDY
+        fi
+    fi
     if [[ -n "${analytics}" ]]; then
         # Visitor analytics (D25): first-party, through the webhost container.
         cat <<CADDY
@@ -261,7 +274,8 @@ push_caddyfile() {
     if [[ "$(jq -r '.options.analytics // false' "${decl}" 2>/dev/null)" == true ]]; then
         analytics="${WEBHOST_HOST:?analytics needs the webhost container}"
     fi
-    render_caddyfile "${runtime}" "${tj}" "${csp}" "${docroot}" "${clean}" "${analytics}" >"${tmp}"
+    render_caddyfile "${runtime}" "${tj}" "${csp}" "${docroot}" "${clean}" "${analytics}" \
+        "$(jq -r '.options.crawlers // "allow"' "${decl}" 2>/dev/null || echo allow)" >"${tmp}"
     pct_push "${node}" "${vmid}" "${tmp}" /etc/caddy/Caddyfile
     rm -f "${tmp}"
     pct_exec_script "${node}" "${vmid}" <<'EOF'

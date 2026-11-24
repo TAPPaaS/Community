@@ -109,7 +109,8 @@ Suites: trixie-security
 Components: main
 Signed-By: ${K}-security-automatic.pgp
 SRC
-printf 'Acquire::http::Proxy "http://%s:%s";\nAcquire::https::Proxy "DIRECT";\nAcquire::Check-Valid-Until "false";\nAcquire::Retries "3";\n' \
+rm -f /etc/apt/apt.conf.d/01tappaas-hosting
+printf 'Acquire::http::Proxy "http://%s:%s";\nAcquire::https::Proxy "DIRECT";\nAcquire::https::Proxy::apt.grafana.com "http://%s:%s";\nAcquire::Check-Valid-Until "false";\nAcquire::Retries "3";\n' "${HOST}" "${PORT}" \
     "${HOST}" "${PORT}" > /etc/apt/apt.conf.d/01tappaas-webhost
 rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/backports.sources
 echo "${TS}" > /etc/tappaas-snapshot

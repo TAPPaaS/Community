@@ -3,12 +3,12 @@
 | | |
 |---|---|
 | **Status** | **Proposed** — every decision is built and tested on a TAPPaaS cluster. |
-| **Version** | 0.9 |
+| **Version** | 0.10 |
 | **Date** | 2026-11-04 |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships. |
 | **Depends on** | ADR-007b (Apps), ADR-007f (Manager → Controller → Service), ADR-020 (declared-field change model), ADR-023 (proxy access rules), ADR-035 (module managers), ADR-038 (declarations; under review), ADR-039 (alert rules). |
-| **Changelog** | v0.9 (2026-11-23) — fallback table brought up to date with core: #910, #912 and #913 fixed, #896 closed, #911 filed, #897 and #899 restated. v0.8 (2026-11-04) — D27 crawlers are seen, verified and governed per site (proposed, not built yet). v0.7 (2026-11-04) — D24 extended with the portal's second design: dashboard home, mobile-first layouts, one time format. v0.6 (2026-11-03) — D25 states how the line reaches pages and that toggling only reloads the site's web server; D26 a site's first schema comes from its release. v0.5 (2026-11-02) — D25 visitor analytics, bundled and off until a site asks. v0.4 (2026-10-31) — D24 a portal people can read on their own; D20 extended with the pull log. v0.3 (2026-10-31) — D21 data folders, D22 PHP-FPM reload, D23 deploy target; D19 and D7 checked against the code. v0.2 (2026-10-31) — D17 site portal, D18 release inspection; webhost-manager registered by the platform. v0.1 (2026-10-31) — first published version. |
+| **Changelog** | v0.10 (2026-11-24) — D11 rewritten: sites ship their journal through core's journal client (#903); D27 crawlers built; the webhost container's size pairs (core ADR-044) in D25. v0.9 (2026-11-23) — fallback table brought up to date with core: #910, #912 and #913 fixed, #896 closed, #911 filed, #897 and #899 restated. v0.8 (2026-11-04) — D27 crawlers are seen, verified and governed per site (proposed). v0.7 (2026-11-04) — D24 extended with the portal's second design: dashboard home, mobile-first layouts, one time format. v0.6 (2026-11-03) — D25 states how the line reaches pages and that toggling only reloads the site's web server; D26 a site's first schema comes from its release. v0.5 (2026-11-02) — D25 visitor analytics, bundled and off until a site asks. v0.4 (2026-10-31) — D24 a portal people can read on their own; D20 extended with the pull log. v0.3 (2026-10-31) — D21 data folders, D22 PHP-FPM reload, D23 deploy target; D19 and D7 checked against the code. v0.2 (2026-10-31) — D17 site portal, D18 release inspection; webhost-manager registered by the platform. v0.1 (2026-10-31) — first published version. |
 
 This is a living document: a decision is changed in place, its status updated and the change noted in the changelog. How each decision is built is in [DESIGN.md](DESIGN.md).
 
@@ -34,7 +34,7 @@ Sites take VMIDs from 6300–6499 until core offers VMID ranges (#895/#294).
 
 ### D3 — A declaration per site
 
-A site's settings are one file, `config/declarations/<site>/website.json` (the ADR-038 path), with the shape `{template, runtime, options, source, public, size, csp}`. Fields the platform owns (domain, size, TLS, proxy zones) are passed to the install as overrides; everything else stays in the declaration. A site's size defaults to its template's, which is deliberately small (512 MB for a static site, 2 GB for WordPress; 512 MB is also the module's default and the platform minimum); the declaration's own `size` raises it.
+A site's settings are one file, `config/declarations/<site>/website.json` (the ADR-038 path), with the shape `{template, runtime, options, source, public, size, csp}`. Fields the platform owns (domain, size, TLS, proxy zones) are passed to the install as overrides; everything else stays in the declaration. A site's size defaults to its template's, which is deliberately small (512 MB for a static site, 2 GB for WordPress; 512 MB is also the module's default and the platform minimum); the declaration's own `size` raises it. Core's deployment size (ADR-044) does not size a site: the module passes each site explicit cores, memory and disk, so a site keeps the size its template or owner gives it.
 
 The module validates declarations itself (`lib/validate.sh`, schema `website/declarations.schema.json`) until `module-manager declaration validate` exists. An invalid declaration fails before anything is created and names the path at fault. Nothing prompts.
 
@@ -85,9 +85,13 @@ Every site's Caddy config carries HSTS for its own host only (no `includeSubDoma
 
 Template `adminPaths` (e.g. `/wp-admin`) answer 403 unless the client is in a private range. The access log masks client IPs and drops query strings. Internal ports bind to loopback or a unix socket.
 
-### D11 — Sites ship their own journal until core covers containers
+### D11 — Sites ship their journal through core's client
 
-Each site and the webhost container push their journal to Loki with the credential and pinhole `logging:logs` creates, using core's unit drops, secret scrubbing and labels, plus a heartbeat every 5 minutes. This is dropped when `logging:logs` ships LXC guests.
+Each site and the webhost container ship their journal to Loki through core's journal client (Alloy, `logging:logs`, core issue #903). Core applies it at each update; the module applies it too at a site's install, so a new site ships from the start; the client brings core's 5-minute heartbeat line. The client's package comes from Grafana's repository. A site reaches it through the webhost container's apt cache, which passes that one host through and nothing else, so sites still have no internet egress (D8; the egress rules allow the logging host's ports 3101 and 3120).
+
+Core pins the client's version, outside the module's package snapshots (D6, D7): the canary does not try it, and it moves when core moves.
+
+The client pushes over TLS, signed by the site's own CA. Core puts that CA on Debian guests over SSH, which these guests do not run (D9), so the module puts the site's CA bundle in each guest's trust store itself, laid out as core does it.
 
 ### D12 — Secrets are generated in the guest
 
@@ -178,7 +182,7 @@ Webhost counts visitors for the sites it hosts with Umami: cookie-free, and one 
 
 A site's own web server proxies `/_a/` to the webhost container, so the tracker is first-party: the site's CSP stays `'self'`, and no visitor talks to a third party. Owners switch analytics per site in the portal; the switch only reloads that site's web server, with no update or restart. The script line reaches the pages by runtime: the site agent inserts it into the HTML of each release for static sites, a PHP-FPM prepend hook inserts it into HTML responses for PHP sites, and owners of Node and Python apps add it themselves. The portal shows the numbers from Umami's API under its own Analytics page, through a read-only Umami account; owners never log in to Umami, and the portal never holds its admin account. Visit data is dumped nightly inside the container, so the container's backup holds a consistent copy.
 
-The container's memory limit is 2 GB, which is a limit, not a reservation. It is sized for a few dozen sites and around a million page views a month in total; a busier cluster gives the container more cores first.
+The container's memory limit is 2 GB (the medium size, core ADR-044; the small and large pairs in `webhost.json` are 1 GB and 4 GB, with 1 or 2 cores and 16 or 48 GB of disk), which is a limit, not a reservation. It is sized for a few dozen sites and around a million page views a month in total; a busier cluster gives the container more cores first.
 
 ### D26 — A site's first schema comes from its release
 
@@ -186,11 +190,13 @@ A site with a database can name a file of its release in `options.dbInit` (`.sql
 
 ### D27 — Crawlers are seen, verified and governed per site
 
-*Proposed; not built yet.*
+Visitor analytics (D25) count browsers that run the tracker; crawlers do not, so they are invisible there. Webhost sees them in the sites' own access logs instead. The log keeps no request headers and client addresses stay masked; a pinned list of known crawlers (`website/crawlers.json`: id, name, operator, category, `User-Agent` pattern, the operator's range list or none) lets each site's web server name a crawler in a `crawler` field, `<id>:verified`, `<id>:claimed` or `<id>:unverified`. Categories are `ai-training`, `ai-answers`, `search` and `other`.
 
-Visitor analytics (D25) count browsers that run the tracker; crawlers do not, so they are invisible there. Webhost sees them in the sites' own access logs instead: the log keeps the `User-Agent` (other request headers stay dropped, client addresses stay masked) and a pinned list of known crawlers names each one and its operator: AI training and answer crawlers (OpenAI, Anthropic, Mistral, Perplexity, Meta, ByteDance, Common Crawl, …) and search engines (Google, Bing, …). A crawler counts as verified only when its address is in the ranges its operator publishes; the full address is used for that check at request time and never stored. The list and the ranges are refreshed through the webhost container and pinned like other components (D6).
+A crawler is verified when its address is inside the ranges its operator publishes, fetched less than 7 days ago. The full address is checked at request time and never stored. A crawler that claims a known name from outside those ranges (`claimed`) is refused with 403 whatever the policy. An operator that publishes no ranges cannot be verified and is never refused as an impostor (`unverified`); the same holds for a crawler whose ranges are older than 7 days. `/robots.txt` is never refused. The module reads the range lists at each webhost install and update (`crawlers_refresh`); a failed fetch keeps the previous list. Sites take them at their next update.
 
-Each site chooses a policy in the portal: allow everything; allow search, block AI training; or block all AI crawlers. Webhost writes the matching `robots.txt` and adds rules to the site's web server that refuse blocked crawlers and anything claiming to be a known crawler from outside its operator's ranges, before the site sees the request. The portal shows per site which crawlers came, verified or claimed, how often, which pages, and whether they kept to `robots.txt`.
+Each site chooses `options.crawlers`: `allow` (default), `no-training` or `no-ai`. A policy refuses the blocked categories (`ai-training`; both `ai-training` and `ai-answers`) in the site's web server, before the site sees the request, and the site serves a `robots.txt` made of the policy's rules followed by the site's own. Crawlers that only read `robots.txt` (Google-Extended, Applebot-Extended) appear in its rules and nowhere else. Changing the policy in the portal only reloads the site's web server.
+
+The portal shows per site which crawlers came in the last 7 days, read from the site's journal every 30 minutes: verified, claimed or not verifiable, requests, refusals, top pages, whether `robots.txt` was read.
 
 This is crawler control, not a web application firewall: attack patterns are stopped before a release goes live (D18), and stock Caddy covers the rules above. The firewall's shared proxy is the stronger enforcement point for all sites; until the platform offers it, enforcement is per site.
 
@@ -207,7 +213,7 @@ Each row is retired when its issue lands.
 | Module-owned config fields that validate | #899 (open; ADR-038 on hold for the manager and controller redesign) | webhost validates `options`; `lib/declaration.jq`, ADR-038 D1's subset |
 | Per-module egress below the zone | #911 (open) | nftables in the guest (D8) |
 | Extra hostnames, redirects and wildcard routes | #897 (open, design agreed; path routes rejected) | a hostname per site |
-| Journal shipping for containers | core ships Debian guests through Alloy since #903 | sites keep their own journal shipper (D11): not moved yet |
+| The site's CA on containers without SSH | to be filed | the module installs the CA bundle through `pct exec` (D11) |
 
 Retired:
 
@@ -216,6 +222,7 @@ Retired:
 | Container templates (#896) | closed as rejected: the stock Debian template with signed repositories is enough (D6) |
 | Guests without SSH in `wait_for_guest_settled` (#910) | fixed in core: a container is asked through `pct exec`; the `TAPPAAS_READY_WAIT=10` override is gone |
 | Alert rules not applied (#912) | fixed in core: the module's rules are provisioned at each update (ADR-039) |
+| Journal shipping for containers (#903) | fixed in core: Debian guests ship through Alloy; sites and the webhost container use it (D11), the module's own shipper is gone |
 | Container backups not listed (#913) | fixed in core. Restore points are still read from Proxmox storage content, which also covers archived sites |
 
 ## Consequences

@@ -45,6 +45,8 @@ expect "unknown runtime refused" "! validate_declaration '$(decl '.runtime="node
 expect "csp source with ; refused" "! validate_declaration '$(decl '.csp={"script-src":["https://a.b; script-src *"]}')'"
 expect "analytics on is valid" "validate_declaration '$(decl '.options.analytics=true')'"
 expect "analytics must be true or false" "! validate_declaration '$(decl '.options.analytics="yes"')'"
+expect "a crawler policy is valid" "validate_declaration '$(decl '.options.crawlers="no-training"')'"
+expect "an unknown crawler policy is refused" "! validate_declaration '$(decl '.options.crawlers="everything"')'"
 expect "unknown csp directive refused" "! validate_declaration '$(decl '.csp={"evil-src":["https:"]}')'"
 expect "valid csp accepted" "validate_declaration '$(decl '.csp={"script-src":["'"'"'self'"'"'","https://*.example.org"]}')'"
 expect "bad zone name refused" "! validate_declaration '$(decl '.public.zones=["Bad Zone"]')'"
@@ -69,6 +71,14 @@ expect "static has no admin block" "! grep -q admin_external '${WORK}/Caddyfile.
 expect "no analytics route unless asked" "! grep -q '/_a/' '${WORK}/Caddyfile.static'"
 render_caddyfile static "${TJ}" "default-src 'self'" . false webhost.dmz.internal >"${WORK}/Caddyfile.analytics"
 expect "analytics proxied first-party to the webhost container" "grep -q 'handle /_a/\*' '${WORK}/Caddyfile.analytics' && grep -q 'reverse_proxy http://webhost.dmz.internal' '${WORK}/Caddyfile.analytics'"
+export WEBHOST_ROOT="${ROOT}" CRAWLER_RANGES="${WORK}/no-ranges.json"
+# shellcheck source=../lib/crawlers.sh
+. "${ROOT}/lib/crawlers.sh"
+render_caddyfile static "${TJ}" "default-src 'self'" . false "" allow >"${WORK}/Caddyfile.crawl"
+expect "crawlers are named in the access log" "grep -q 'log_append @cr_gptbot crawler gptbot:unverified' '${WORK}/Caddyfile.crawl'"
+expect "letting every crawler in serves the site's own robots.txt" "! grep -q 'handle /robots.txt' '${WORK}/Caddyfile.crawl'"
+render_caddyfile static "${TJ}" "default-src 'self'" . false "" no-training >"${WORK}/Caddyfile.crawl"
+expect "a crawler policy refuses blocked crawlers and serves its robots.txt" "grep -q 'respond @crx_gptbot 403' '${WORK}/Caddyfile.crawl' && grep -q 'handle /robots.txt' '${WORK}/Caddyfile.crawl' && ! grep -q 'respond @crx_googlebot' '${WORK}/Caddyfile.crawl'"
 
 echo "certificate rule"
 expect "apex uses the wildcard" "! needs_own_cert example.org example.org"
@@ -131,6 +141,12 @@ expect "the analytics line is added before </head>" "grep -q 'data-website-id=\"
 agent; expect "and only once" "[[ \$(grep -c webhost-analytics '${A}/root/current/index.html') -eq 1 ]]"
 printf 'SITE=t\nREPO=%s/origin\nREF=main\nSUBDIR=web\nKEEP=2\nANALYTICS_TAG=\n' "${A}" >"${A}/conf"
 agent; expect "turning analytics off takes it out again" "! grep -q webhost-analytics '${A}/root/current/index.html' && grep -q '</head>' '${A}/root/current/index.html'"
+echo "Sitemap: /sitemap.xml" >"${A}/origin/web/robots.txt"; git -C "${A}/origin" add -A; git -C "${A}/origin" -c user.email=t@t -c user.name=t commit -qm robots >/dev/null
+printf 'SITE=t\nREPO=%s/origin\nREF=main\nSUBDIR=web\nKEEP=2\nROBOTS_BLOCK=%q\n' "${A}" $'User-agent: GPTBot\nDisallow: /' >"${A}/conf"
+agent
+expect "the policy's robots.txt keeps the site's own lines" "grep -q 'User-agent: GPTBot' '${A}/root/data/.robots/robots.txt' && grep -q 'Sitemap: /sitemap.xml' '${A}/root/data/.robots/robots.txt'"
+printf 'SITE=t\nREPO=%s/origin\nREF=main\nSUBDIR=web\nKEEP=2\n' "${A}" >"${A}/conf"
+agent; expect "without a policy the file goes" "[[ ! -e '${A}/root/data/.robots' ]]"
 printf 'DB_USER=u\nDB_PASSWORD=p\nDB_NAME=d\n' >"${A}/site.env"
 printf '#!/bin/sh\ncase "$*" in *-e*) cat %s/tables ;; *) cat > %s/loaded.sql ;; esac\n' "${A}" "${A}" >"${A}/bin/mysql"; chmod +x "${A}/bin/mysql"
 echo 0 >"${A}/tables"; echo "CREATE TABLE t (id int);" >"${A}/origin/web/schema.sql"
@@ -145,30 +161,10 @@ expect "a database with tables is left alone" "[[ ! -e '${A}/loaded.sql' ]] && j
 rm -f "${A}/root/data/.db-init"; sed -i 's#^DB_INIT=.*#DB_INIT=../../x.sql#' "${A}/conf"; agent
 expect "a schema file outside the release is refused" "jq -e '.result == \"refused\"' '${A}/root/data/.db-init'"
 
-echo "log shipper"
-L="${WORK}/ship"
-mkdir -p "${L}/bin" "${L}/state"
-cat >"${L}/journal.json" <<'EOF'
-{"_SYSTEMD_UNIT":"caddy.service","PRIORITY":"6","__REALTIME_TIMESTAMP":"1700000000000000","MESSAGE":"login password=hunter2 Authorization: Bearer abc -u \"bob:pw\"","__CURSOR":"c1"}
-{"_SYSTEMD_UNIT":"generate-site-secrets.service","PRIORITY":"3","__REALTIME_TIMESTAMP":"1700000000000001","MESSAGE":"secret stuff","__CURSOR":"c2"}
-{"PRIORITY":"3","__REALTIME_TIMESTAMP":"1700000000000002","MESSAGE":[104,105],"__CURSOR":"c3"}
-EOF
-printf '#!/bin/sh\ncat %s/journal.json\n' "${L}" >"${L}/bin/journalctl"
-printf '#!/bin/sh\ncat > %s/body.json\nprintf 204\n' "${L}" >"${L}/bin/curl"
-chmod +x "${L}/bin/"*
-printf 'HOST=t\nZONE=dmz\nURL=http://x/push\nDROP=%q\n' 'generate-.*-secrets.*' >"${L}/conf"
-echo secret >"${L}/secret"
-sed -e "s#CONF=/etc/log-shipper.conf#CONF=${L}/conf#" -e "s#SECRET=/etc/secrets/tappaas-logging-push#SECRET=${L}/secret#" \
-    -e "s#STATE=/var/lib/log-shipper#STATE=${L}/state#" "${ROOT}/runtimes/_guest/log-shipper.sh" >"${L}/ship.sh"
-PATH="${L}/bin:${PATH}" bash "${L}/ship.sh"
-B="${L}/body.json"
-expect "secret-handling unit dropped" "! grep -q 'secret stuff' '${B}'"
-expect "password value scrubbed, key kept" "grep -q 'password=\*\*\*REDACTED\*\*\*' '${B}'"
-expect "bearer token scrubbed" "! grep -q 'Bearer abc' '${B}'"
-expect "basic auth scrubbed" "! grep -q 'bob:pw' '${B}'"
-expect "binary message decoded" "jq -e '[.streams[].values[][1]] | index(\"hi\")' '${B}'"
-expect "labels host/zone/unit/severity" "jq -e '.streams[] | select(.stream.unit==\"caddy.service\") | .stream | .host==\"t\" and .zone==\"dmz\" and .severity==\"info\"' '${B}'"
-expect "cursor saved after an accepted push" "[[ \$(cat '${L}/state/cursor') == c3 ]]"
+echo "journal client"
+expect "the apt cache passes Grafana's package repository through, and only that" "[[ \$(grep -c '^PassThroughPattern' '${ROOT}/guest/acng.conf') -eq 1 ]] && grep -qF 'PassThroughPattern: ^apt\.grafana\.com:443\$' '${ROOT}/guest/acng.conf'"
+expect "sites reach it through the cache" "grep -q 'Acquire::https::Proxy::apt.grafana.com' '${ROOT}/lib/webhost.sh'"
+expect "the module ships no log shipper of its own" "[[ ! -e '${ROOT}/runtimes/_guest/log-shipper.sh' ]]"
 
 echo "egress filter"
 E="${WORK}/egress"
@@ -199,7 +195,7 @@ R="${E}/rules"
 expect "default policy is drop" "grep -q 'policy drop' '${R}'"
 expect "webhost reachable on 80 and 3142 only" "grep -q 'ip daddr { 10.6.0.97 } tcp dport { 80, 3142 } accept' '${R}'"
 expect "DNS only to the resolver" "grep -q 'ip daddr { 10.6.0.1 } meta l4proto { tcp, udp } th dport 53 accept' '${R}'"
-expect "Loki push port allowed" "grep -q 'ip daddr { 10.0.0.166 } tcp dport 3101 accept' '${R}'"
+expect "log and metrics ports to the logging host allowed" "grep -q 'ip daddr { 10.0.0.166 } tcp dport { 3101, 3111, 3120 } accept' '${R}'"
 expect "own name and template hosts on 80/443" "grep -q 'ip daddr { 10.6.0.1,198.143.164.251 } tcp dport { 80, 443 } accept' '${R}'"
 expect "mapped IPv4 left out of the v6 set" "grep -q 'ip6 daddr { 2607:f978:5:8002::c68f:a4fb }' '${R}' && ! grep -q '::ffff' '${R}'"
 expect "replaces its own table atomically" "grep -q '^delete table inet tappaas_egress' '${R}'"
@@ -353,6 +349,9 @@ for t in "${ROOT}"/tests/portal/test_*.py; do
     [[ -e "${t}" ]] || continue
     expect "portal pages: $(basename "${t}")" "python3 '${t}' >'${WORK}/$(basename "${t}").out' 2>&1 || { cat '${WORK}/$(basename "${t}").out' >&2; false; }"
 done
+
+echo "crawlers"
+if bash "${ROOT}/tests/crawlers.sh" >"${WORK}/crawlers.out" 2>&1; then ok "crawler list, rules and statistics ($(tail -n 1 "${WORK}/crawlers.out"))"; else bad "crawler list, rules and statistics"; grep FAIL "${WORK}/crawlers.out" | head -5; fi
 
 echo "custom templates"
 # shellcheck source=../lib/templates.sh

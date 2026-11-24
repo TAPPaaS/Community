@@ -167,6 +167,8 @@ def _log_entries(r, has_db):
         return [saved, (f"Removing the container of {site}", "deleting"), ("Keeping the backup", "done")]
     if kind == "analytics":
         return [saved, (f"Reloading the web server {'with' if r.get('enabled') else 'without'} the analytics route", "applying"), ("The change is live", "done")]
+    if kind == "crawlers":
+        return [saved, ("Reloading the web server with the new crawler rules", "applying"), ("The new crawler policy is live", "done")]
     if kind == "dbinit":
         what = f"Loading {r['file']} into the database" if r.get("file") else "Changing the database file"
         return [saved, (what, "applying"), ("The database is ready", "done")]
@@ -458,6 +460,26 @@ def _analytics(c):
     return R(c.step(), f"Turning analytics {word} for {n}", out, "Nothing to do. You can leave this page.")
 
 
+CRAWLER_DONE = {"allow": ("Every crawler is let in.", "The site's robots.txt no longer asks any crawler to stay away. Crawlers pretending to be someone else are still refused."),
+                "no-training": ("AI training crawlers are kept out.", "The site's robots.txt asks them to stay away, and any that ignore it are refused. Search engines still come in."),
+                "no-ai": ("All AI crawlers are kept out.", "The site's robots.txt asks them to stay away, and any that ignore it are refused. Search engines still come in.")}
+
+
+def _crawlers(c):
+    n, pol = c.n, c.r.get("policy")
+    if c.status == "failed":
+        return R(pill("failed"), f"The crawler policy of {n} is unchanged.", "Nothing changed on your site.",
+                 "The site serves as before. You can try again; if it fails the same way, ask an administrator and give them the technical log.",
+                 foot=_foot("", c.back()))
+    if c.status == "rejected":
+        out, nxt = refusal(c.msg)
+        return R(pill("failed"), f"The crawler policy of {n} is unchanged.", out, nxt, foot=_foot("Nothing was changed.", c.back()))
+    if c.status in OK:
+        head, out = CRAWLER_DONE.get(pol, CRAWLER_DONE["allow"])
+        return R(pill("done"), head, out, "The list on the site page shows which crawlers came after the change.", foot=_foot("", _a(f"/sites/{c.site}", "Go to the site page", True)))
+    return R(c.step(), f"Changing the crawler policy of {n}", "Your site keeps serving the whole time. Only its web server reloads, and visitors are not interrupted.", "Nothing to do. You can leave this page.")
+
+
 def _dbinit(c):
     n, f, msg = c.n, c.file, c.msg
     mono_f = f"<span class='mono'>{f}</span>"
@@ -503,6 +525,7 @@ WHAT = {
     "create": ("Creating {site}", "Creating the site"), "restore": ("Restoring {site}", "Restoring from a backup"),
     "delete": ("Deleting {site}", "Deleting the site"), "token": ("Saving the access token", "Saving the access token"),
     "analytics": ("Turning analytics {on} for {site}", "Turning analytics {on}"), "dbinit": ("Loading the database file", "Loading the database file"),
+    "crawlers": ("Changing the crawler policy of {site}", "Crawler policy"),
 }
 
 
@@ -520,7 +543,7 @@ def request_page(h, who, rid):
     c = Ctx(h, who, rid, r)
     status, kind, site, msg = c.status, c.kind, c.site, c.msg
     running = not c.finished
-    d = {"create": _create, "restore": _restore, "delete": _delete, "token": _token, "analytics": _analytics, "dbinit": _dbinit}.get(kind, _other)(c)
+    d = {"create": _create, "restore": _restore, "delete": _delete, "token": _token, "analytics": _analytics, "crawlers": _crawlers, "dbinit": _dbinit}.get(kind, _other)(c)
 
     insp = None
     if kind == "create" and c.src and (status in ("creating", "live", "done", "failed") or c.blocked):

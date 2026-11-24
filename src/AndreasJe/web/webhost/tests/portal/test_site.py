@@ -169,5 +169,49 @@ h.redirect = lambda to: out.update(code=303, to=to)
 h.analytics_toggle(ann, "quiet", {"enabled": "1", "confirm": "1"}, {}); check("toggle-writes-request", out["req"]["enabled"] is True and out["req"]["kind"] == "analytics")
 h.analytics_toggle(ann, "quiet", {"enabled": "1"}, {}); check("toggle-needs-confirm", out["code"] == 400)
 
+# crawlers: policy radios, rows per verification state, empty and not-collected states, ownership
+CAT = {"gptbot": {"name": "GPTBot", "operator": "OpenAI", "category": "ai-training", "verifiable": True},
+       "claudebot": {"name": "ClaudeBot", "operator": "Anthropic", "category": "ai-training", "verifiable": False},
+       "googlebot": {"name": "Googlebot", "operator": "Google", "category": "search", "verifiable": True}}
+CR = lambda sites: wj(f"{WORK}/crawlers.json", {"updated": NOW - 600, "catalog": CAT, "sites": sites})
+CR({"portfolio": {"window_days": 7, "crawlers": [
+    {"id": "googlebot", "state": "verified", "requests": 40, "refused": 0, "robots": True, "last": NOW - 7200, "pages": [{"path": "/", "n": 30}, {"path": "/about", "n": 10}]},
+    {"id": "gptbot", "state": "claimed", "requests": 5, "refused": 5, "robots": False, "last": NOW - 90000, "pages": [{"path": "/secret", "n": 5}]},
+    {"id": "claudebot", "state": "unverified", "requests": 3, "refused": 0, "robots": True, "last": NOW - 300, "pages": []},
+    {"id": "mystery", "state": "unverified", "requests": 1, "refused": 0, "robots": False, "last": NOW - 60, "pages": []}]},
+    "docs": {"window_days": 7, "crawlers": []}})
+SITES[0]["crawlers"] = "no-training"
+wj(f"{WORK}/sites.json", SITES)
+_, b = page("portfolio")
+card = re.search(r"<section class='card site-cr'.*?</section>", b, re.S).group(0)
+check("crawlers-card-after-visitors", b.index("Visitors this week") < b.index(">Crawlers</h2>") < b.index("Last inspection"))
+check("crawlers-three-policies-one-checked", card.count("type='radio' name='policy'") == 3 and card.count("checked>") == 1
+      and "value='no-training' checked>" in card and all(w in text(card) for w in ("Let every crawler in", "Keep AI training crawlers out, let search in", "Keep all AI crawlers out")))
+check("crawlers-default-allow", "value='allow' checked" in page("quiet")[1])
+check("crawlers-form", "action='/sites/portfolio/crawlers'" in card and "name='csrf'" in card and "Save crawler policy" in card and "do not show up in visitor numbers" in text(card)
+      and "People are never affected." in text(card))
+t = text(card)
+check("crawlers-rows-words", "Googlebot" in t and "Google" in t and "Came from Google" in t and "Says it is GPTBot, but came from elsewhere: refused." in t
+      and "OpenAI" in t and "Anthropic publishes no addresses to check against." in t and "5 refused" in t and "none refused" in t and "40 requests" in t)
+check("crawlers-unknown-id-falls-back", "mystery" in t and "mystery publishes no addresses" in t)
+check("crawlers-top-pages-folded", "<details" in card and "/about" in card and "Last checked" in t and "10 minutes ago" not in t and "Today 09:54 UTC" in t)
+check("crawlers-last-seen-ago", "2 hours ago" in t and "Yesterday 09:04" in t and "5 minutes ago" in t)
+_, b2 = page("docs")
+check("crawlers-empty-state", "No crawlers came" in text(b2))
+_, b3 = page("quiet")
+check("crawlers-not-collected", "Not collected yet" in text(b3))
+os.remove(f"{WORK}/crawlers.json")
+check("crawlers-no-file-not-collected", "Not collected yet" in text(page("portfolio")[1]))
+CR({})
+for n in ("portfolio", "docs", "quiet"):
+    tt = text(page(n)[1])
+    check(f"crawlers-no-iso-or-options-{n}", not ISO.search(tt) and "options." not in tt)
+h.redirect = lambda to: out.update(code=303, to=to)
+out.clear(); h.crawlers(ann, "portfolio", {"policy": "no-ai"}, {})
+check("crawlers-writes-request", out["req"] == {"kind": "crawlers", "user": "ann", "groups": ["webhost"], "site": "portfolio", "policy": "no-ai"} and out["to"] == "/requests/rid-1")
+out.clear(); h.crawlers(ann, "portfolio", {"policy": "everything"}, {}); check("crawlers-unknown-policy-400", out["code"] == 400 and "req" not in out)
+out.clear(); h.crawlers(bob, "portfolio", {"policy": "allow"}, {}); check("crawlers-other-owner-404", out["code"] == 404 and "req" not in out)
+check("crawlers-post-route", "crawlers" in open(os.path.join(ROOT, "guest", "webhost-portal.py")).read())
+
 print(f"test_site: {len(fails)} failed")
 sys.exit(1 if fails else 0)

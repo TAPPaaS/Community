@@ -67,6 +67,17 @@ status() { webhost_sh "$1" <<'EOF'
 jq -r '.status + " " + (.message // "")' "/srv/webhost/portal/requests/$1.json"
 EOF
 }
+# settle <request-id> [log] — run the sync until the request has an outcome. The
+# portal's own timer may take the request first, so one sync is not enough.
+settle() {
+    local _ st
+    for _ in $(seq 1 120); do
+        "${M}" portal sync >>"${2:-${LOGS}/sync.log}" 2>&1 || true
+        st="$(status "$1" | cut -d' ' -f1)"
+        case "${st}" in new|checking|inspecting|creating|applying|restoring|deleting|"") sleep 5 ;; *) return 0 ;; esac
+    done
+    return 1
+}
 served_body() { local v n; v="$(jq -r .vmid "${CFG}/$1.json")"; n="$(resolve_lxc_node "${v}")"; ssh -o BatchMode=yes "root@${n}" "pct exec ${v} -- curl -s http://127.0.0.1/"; }
 sync() { "${M}" portal sync >>"${LOGS}/sync.log" 2>&1; }
 create() { jq -nc --arg s "$1" --arg t "$2" --arg rt "$3" --arg d "$1.${BASE}" --arg u "$4" \
@@ -80,7 +91,7 @@ echo "create from an upload"
 package good "index.html=<p>portal v1</p>"
 upload pt-ok good
 id="$(request "$(create pt-ok static static ann)")"
-sync
+settle "${id}"
 st="$(status "${id}")"; [[ "${st}" == live* ]]; res "a clean package goes live" $? "${st}"
 [[ "$(served_body pt-ok)" == "<p>portal v1</p>" ]]; res "the site serves the package" $?
 [[ "$(jq -r '.sites[] | select(.name == "pt-ok") | .owner' "${CFG}/declarations/webhost/webhost-manager.json")" == ann ]]; res "the site belongs to its requester" $?
@@ -89,14 +100,14 @@ echo "inspection refuses before anything is created"
 package php "index.html=hi" "x.php=<?php echo 1;"
 upload pt-php php
 id="$(request "$(create pt-php static static ann)")"
-sync
+settle "${id}"
 st="$(status "${id}")"; [[ "${st}" == rejected*server-code-in-static* ]]; res "PHP in a static site is rejected, naming the rule" $? "${st}"
 [[ ! -f "${CFG}/pt-php.json" ]] && ! jq -e '.sites[] | select(.name == "pt-php")' "${CFG}/declarations/webhost/webhost-manager.json" >/dev/null
 res "no container and no declaration for it" $?
 package shell "public/index.php=<?php eval(base64_decode(\$_POST['c']));"
 upload pt-shell shell
 id="$(request "$(create pt-shell php-app php ann)")"
-sync
+settle "${id}"
 st="$(status "${id}")"; [[ "${st}" == rejected*web-shell* ]]; res "a web shell in a PHP app is rejected" $? "${st}"
 
 echo "new versions"
@@ -111,10 +122,10 @@ sync; sleep 75
 
 echo "delete"
 id="$(request '{"kind":"delete","user":"bob","groups":["webhost"],"site":"pt-ok"}')"
-sync
+settle "${id}"
 st="$(status "${id}")"; [[ "${st}" == rejected*"not yours"* ]]; res "someone else cannot delete it" $? "${st}"
 id="$(request '{"kind":"delete","user":"ann","groups":["webhost"],"site":"pt-ok"}')"
-sync
+settle "${id}"
 st="$(status "${id}")"; [[ "${st}" == done* ]]; res "its owner can" $? "${st}"
 
 echo "teardown"

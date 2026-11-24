@@ -43,7 +43,7 @@ trap 'rm -f "${RULES}"' EXIT
     rule "ip daddr" "${dns4}" "meta l4proto { tcp, udp } th dport 53"
     rule "ip6 daddr" "${dns6}" "meta l4proto { tcp, udp } th dport 53"
     rule "ip daddr" "${webhost4}" "tcp dport { 80, 3142 }"
-    rule "ip daddr" "${logging4}" "tcp dport 3101"
+    rule "ip daddr" "${logging4}" "tcp dport { 3101, 3111, 3120 }"
     rule "ip daddr" "${web4}" "tcp dport { 80, 443 }"
     rule "ip6 daddr" "${web6}" "tcp dport { 80, 443 }"
     printf '\t\tcounter comment "dropped"\n\t}\n}\n'

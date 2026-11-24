@@ -72,6 +72,15 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9._/-]+\\.(sql|js)$",
           "description": "Sites with a database: a file of the release that creates the first schema; loaded once, while the database has no tables."
+        },
+        "crawlers": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "no-training",
+            "no-ai"
+          ],
+          "description": "Which crawlers may read the site: every one, all but AI training crawlers, or no AI crawlers. Written to robots.txt and enforced by the site's web server."
         }
       },
       "additionalProperties": false

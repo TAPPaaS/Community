@@ -64,6 +64,12 @@ Add each person:
 - Files in the container: `/etc/webhost/umami.env`, `/etc/webhost/umami-admin.json` (both 0600), `/etc/webhost/portal-umami.json` (the portal's view-only account, 0640), `/etc/webhost/analytics-sites.json` (site to Umami website). Service: `webhost-analytics.service`.
 - A nightly dump (01:30) goes to `/srv/webhost/analytics/backup`, the last 14 kept, so the container's backup holds a consistent copy.
 
+## Crawlers
+
+- An owner picks a policy on the site page in the portal (Crawlers card), or you set it: `webhost-manager site modify <site> --set options.crawlers=no-training` (`allow`, `no-training` or `no-ai`; the site's update applies it). A policy changed in the portal only reloads the site's web server.
+- Which crawlers came in the last 7 days, and whether each was verified, is on the same card; the portal refreshes it every 30 minutes (`/srv/webhost/portal/crawlers.json` in the webhost container).
+- The address ranges the operators publish are fetched into `~/config/webhost-crawler-ranges.json` at each webhost install and update, and reach a site at its next update.
+
 ## Deploy an app
 
 Templates come in two groups: Sites (`wordpress`, `static`; nothing of yours runs on the server) and Stacks (`php-app`, `lamp`, `node-app`, `pern`, `mern`, `python-app`, `django`; your code runs on the server).
@@ -105,6 +111,14 @@ Each template sets a starting size; a site's own `size` overrides it. The defaul
 | `lamp`, `pern`, `django` | 1 | 1 GB | 8–10 GB |
 | `wordpress`, `mern` | 2 | 2 GB | 10–12 GB |
 
+Sites are not sized by core's deployment size (ADR-044): each keeps the size its template or its declaration gives it. The webhost container follows the deployment size (cluster:lxc pairs in `webhost.json`):
+
+| Deployment size | Cores | Memory | Disk |
+|---|---|---|---|
+| small | 1 | 1 GB | 16 GB |
+| medium (default) | 1 | 2 GB | 16 GB |
+| large | 2 | 4 GB | 48 GB |
+
 Memory is a limit, not a reservation: a site that uses 80 MB of its 512 MB takes 80 MB from the node, and disks only use what they hold. A busy WordPress site (WooCommerce, page builders) is comfortable at 2–4 GB.
 
     "size": { "cores": 2, "memory": 4096, "diskSize": "20G" }
@@ -145,6 +159,9 @@ A site failed to upgrade. The other sites of that runtime wait until a new snaps
 
 **Analytics show "not available".**
 The numbers come from Umami in the webhost container. `systemctl status webhost-analytics` there shows whether it runs; it is stopped when no site has `options.analytics: true`. Turn analytics on for a site, or run `webhost-manager analytics sync`; `journalctl -u webhost-analytics` shows why a start failed.
+
+**A search engine is refused.**
+A crawler that claims a known name from outside the operator's published ranges is refused. Ranges older than 7 days are not used (the crawler is then only logged as `unverified`), so check the age of the file named by `CRAWLER_RANGES`, `~/config/webhost-crawler-ranges.json`: `fetched` holds the time of each fetch. The nightly webhost update refreshes it; a fetch that fails keeps the old list. A crawler is also refused under `no-training` or `no-ai` when its category is blocked. `journalctl -u caddy -o cat` in the site shows the `crawler` field of each request.
 
 **A release is blocked (`inspection-blocked`).**
 Every release is inspected before a site can serve it, for portal and operator-created sites alike. A blocked release never goes live; the site keeps its last good release. See the findings and how to fix them on the site's page in the portal, in `/srv/webhost/inspect/<site>.json` on the webhost container (`<site>.history.jsonl` holds the last 20 inspected revisions), or with `journalctl -t tappaas-webhost` (line `inspection-blocked site=… rules=…`). Push a fixed revision to try again.

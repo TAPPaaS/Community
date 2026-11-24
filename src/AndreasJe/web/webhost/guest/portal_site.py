@@ -1,11 +1,11 @@
-"""One site: detail, backups, restore, upload, token, database, analytics switch, delete. Handler bodies; the Portal class delegates here."""
+"""One site: detail, backups, restore, upload, token, database, analytics switch, crawler policy, delete. Handler bodies; the Portal class delegates here."""
 import json
 import os
 import re
 import time
 import portal_core
 from portal_core import (DATA, DBINIT_RE, DB_NAMES, INSPECT, LIVE_STATES, PACKAGE_RE, RULES, TOKEN_RE, ago, auto_tag, backups, blocked_rules,
-                         change, day, esc, exact, guide_text, hour_window, load, mono, page, parse_ts, pill, plural, scope_pill, sparkline, stamp_text)
+                         change, day, empty_state, esc, exact, guide_text, hour_window, load, mono, page, parse_ts, pill, plural, scope_pill, sparkline, stamp, stamp_text)
 
 CSS = """<style>
 .site-pulls{border:1px solid var(--div);border-radius:12px;overflow:hidden}
@@ -26,6 +26,16 @@ CSS = """<style>
 .site-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px}
 .site-row>p{flex:1 1 260px}
 .site-stat{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px}
+.site-cr{display:flex;flex-direction:column;gap:12px}
+.site-cr fieldset{border:0;margin:0;padding:0;min-width:0}
+.site-cr legend{position:absolute;left:-9999px}
+.site-cr .opts label{align-items:flex-start;padding:10px 12px}.site-cr .opts label>span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.site-cl{border:1px solid var(--div);border-radius:12px;overflow:hidden}
+.site-cl>div{padding:10px 14px;border-top:1px solid var(--div);display:flex;flex-direction:column;gap:4px;font-size:14px}
+.site-cl>div:first-child{border-top:0}
+.site-cl .top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.site-cl .top b{font-weight:600;overflow-wrap:anywhere}
+.site-cl .path{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}
 .site-gets>summary{font-size:16px;font-weight:600;color:var(--ink)}
 </style>"""
 CHECK = ('<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#ddeee3" stroke="#1f6b4f" stroke-width="1.5"/>'
@@ -312,7 +322,7 @@ def detail(h, who, name):
             f"<a class='btn ghost' href='{url}'>Open site</a></div>")
     db = h.database_card(who, s)
     main = (status_block(s, insp, src, running, stopped, is_wp) + (findings_view(insp, src) if stopped else "")
-            + update_card(h, who, s, insp, src, is_wp) + db + h.analytics_card(who, s))
+            + update_card(h, who, s, insp, src, is_wp) + db + h.analytics_card(who, s) + crawlers_card(h, who, s))
     side = (inspection_side(insp) + h.backup_list(who, name) + guide_fold(h.server.conf, s.get("template")))
     danger = (f"<form class='card dangerzone' method='post' action='/sites/{esc(name)}/delete' aria-labelledby='dz'><input type='hidden' name='csrf' value='{who['csrf']}'>"
               f"<h2 id='dz' style='color:var(--bad)'>Danger zone</h2>"
@@ -438,4 +448,73 @@ def analytics_toggle(h, who, name, fields, files):
         return h.fail(400, "Confirm the change first.")
     rid = h.write_request({"kind": "analytics", "user": who["user"], "groups": who["groups"], "site": name,
                               "enabled": fields.get("enabled") == "1", "domain": site.get("domain", "")})
+    h.redirect(f"/requests/{rid}")
+
+
+POLICIES = (("allow", "Let every crawler in", "Search engines and AI companies can read every page."),
+            ("no-training", "Keep AI training crawlers out, let search in", "Programs that collect pages to train AI models are refused. Search engines and AI assistants that fetch a page for a reader still come in."),
+            ("no-ai", "Keep all AI crawlers out", "Every AI company's crawler is refused, whether it trains models or answers questions. Search engines still come in."))
+KINDS = {"search": "Search engine", "ai-training": "Collects pages to train AI", "ai-answers": "Fetches pages to answer questions", "other": "Other crawler"}
+
+
+def crawler_state(c, op):
+    st = c.get("state")
+    name = esc(c.get("name") or c.get("id"))
+    if st == "verified":
+        return pill("passed", "Verified"), f"Came from {esc(op)}&rsquo;s published addresses."
+    if st == "claimed":
+        return pill("blocked", "Not who it says"), f"Says it is {name}, but came from elsewhere: refused."
+    return pill("waiting", "Not verifiable"), f"{esc(op)} publishes no addresses to check against."
+
+
+def crawler_row(c, cat):
+    info = cat.get(c.get("id")) or {}
+    name = info.get("name") or c.get("id") or "Unknown"
+    op = info.get("operator") or name
+    pl, why = crawler_state({"state": c.get("state"), "name": name, "id": c.get("id")}, op)
+    n, refused = int(c.get("requests") or 0), int(c.get("refused") or 0)
+    seen = f"{plural(n, 'request')}, " + (f"{refused} refused" if refused else "none refused")
+    pages = c.get("pages") or []
+    fold = ("<details style='font-size:13px'><summary>Top pages</summary><ul class='files'>"
+            + "".join(f"<li><span class='path'>{esc(g.get('path'))}</span><span>{plural(int(g.get('n') or 0), 'request')}</span></li>" for g in pages) + "</ul></details>") if pages else ""
+    robots = "<span class='src'>Read robots.txt</span>" if c.get("robots") else ""
+    return (f"<div><div class='top'><b>{esc(name)}</b><span class='src'>{esc(op)}</span>{pl}</div>"
+            f"<div class='src'>{esc(KINDS.get(info.get('category'), KINDS['other']))}. {why}</div>"
+            f"<div class='small'>{esc(seen)} &middot; last seen {ago(c.get('last'))} {robots}</div>{fold}</div>")
+
+
+def crawler_list(name):
+    data = load(os.path.join(DATA, "crawlers.json"), None)
+    mine = ((data or {}).get("sites") or {}).get(name)
+    if not isinstance(mine, dict):
+        return empty_state("Not collected yet", "The first numbers appear within half an hour of the site going live.")
+    rows = [c for c in mine.get("crawlers") or [] if isinstance(c, dict)]
+    fresh = f"<p class='src'>Last checked {stamp(data.get('updated'))}.</p>"
+    if not rows:
+        return empty_state("No crawlers came", "No search engine or AI crawler visited in the last 7 days.") + fresh
+    cat = data.get("catalog") or {}
+    return f"<div class='site-cl'>{''.join(crawler_row(c, cat) for c in rows)}</div>{fresh}"
+
+
+def crawlers_card(h, who, s):
+    name, cur = s["name"], s.get("crawlers") or "allow"
+    opts = "".join(f"<label><input type='radio' name='policy' value='{v}'{' checked' if v == cur else ''}><span><b style='font-weight:600'>{esc(t)}</b><span class='src'>{esc(d)}</span></span></label>"
+                   for v, t, d in POLICIES)
+    return (f"<section class='card site-cr' aria-labelledby='cr'><div><h2 id='cr'>Crawlers</h2>"
+            "<p class='src' style='margin-top:2px'>Crawlers are search engines and AI companies&rsquo; programs that read your pages. They do not show up in visitor numbers.</p></div>"
+            f"<form class='site-cr' method='post' action='/sites/{esc(name)}/crawlers' enctype='multipart/form-data'><input type='hidden' name='csrf' value='{who['csrf']}'>"
+            f"<fieldset><legend>Crawler policy</legend><div class='opts'>{opts}</div></fieldset>"
+            "<p class='src'>Your site&rsquo;s robots.txt says so, and crawlers that ignore it are refused. People are never affected.</p>"
+            "<div class='actions'><button class='btn' type='submit'>Save crawler policy</button></div></form>"
+            f"<div><h3>Crawlers in the last 7 days</h3></div>{crawler_list(name)}</section>")
+
+
+def crawlers(h, who, name, fields, files):
+    site = h.site(who, name)
+    if not site:
+        return h.fail(404, "No such site, or not yours.")
+    policy = fields.get("policy", "")
+    if policy not in {p[0] for p in POLICIES}:
+        return h.fail(400, "Choose one of the crawler policies.")
+    rid = h.write_request({"kind": "crawlers", "user": who["user"], "groups": who["groups"], "site": name, "policy": policy})
     h.redirect(f"/requests/{rid}")

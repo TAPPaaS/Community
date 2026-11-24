@@ -75,7 +75,7 @@ def outside_log(doc):
 d = render(make("dbinit", "failed", "The database refused db/schema.sql: ERROR 1064 (42000) at line 3: syntax", file="db/schema.sql"))
 check("bug3-dbinit-failed-at-loading", steps(d) == {"New": "done", "Loading": "stop", "Done": "skip"} and "Failed here" in d)
 # and the same for every kind: the step that was running is marked
-at = {("create", "failed"): "Creating", ("restore", "failed"): "Restoring", ("delete", "failed"): "Deleting", ("analytics", "failed"): "Applying",
+at = {("create", "failed"): "Creating", ("restore", "failed"): "Restoring", ("delete", "failed"): "Deleting", ("analytics", "failed"): "Applying", ("crawlers", "failed"): "Applying", ("crawlers", "rejected"): "New",
       ("dbinit", "failed"): "Loading", ("token", "failed"): "New", ("create", "rejected"): "Checking", ("restore", "rejected"): "New",
       ("dbinit", "rejected"): "New", ("delete", "rejected"): "New", ("analytics", "rejected"): "New", ("token", "rejected"): "New"}
 for (kind, status), want in at.items():
@@ -127,9 +127,21 @@ check("no-inspection-card-for-other-kinds", all("Inspection</h2>" not in render(
 d = render(make("create", "rejected", "The inspection blocked the content: secret (private/send-sms.php).", site="docs"))
 check("blocked-findings-explained", "A leaked key" in d and "How to fix it" in d and "Fix it and create the site again" in d and "secret (" not in outside_log(d))
 
+# crawlers: its own steps, failure at Applying, copy per policy
+d = render(make("crawlers", "applying", site="shop"))
+check("crawlers-steps", steps(d) == {"New": "done", "Applying": "now", "Done": "wait"} and "Visitors are not interrupted" in d)
+d = render(make("crawlers", "failed", "boom", site="shop"))
+check("crawlers-failed-marks-applying", steps(d) == {"New": "done", "Applying": "stop", "Done": "skip"} and "Nothing changed on your site." in d)
+for pol, word in (("allow", "Every crawler is let in."), ("no-training", "AI training crawlers are kept out."), ("no-ai", "All AI crawlers are kept out.")):
+    d = render(make("crawlers", "done", "ok", site="shop", policy=pol))
+    check(f"crawlers-done-{pol}", word in d and "Step " not in d)
+d = render(make("crawlers", "applying", site="shop"))
+trail = re.search(r'<nav aria-label="Breadcrumb">(.*?)</nav>', d).group(1)
+check("crawlers-crumb-words", trail.rstrip().endswith('<b aria-current="page">Crawler policy</b>'))
+
 # live pages refresh; finished ones do not
 check("running-refreshes", all('http-equiv="refresh"' in render(make(k, s)) for k, s in (("create", "new"), ("create", "checking"), ("create", "inspecting"), ("create", "creating"),
-                                                                                         ("restore", "restoring"), ("delete", "deleting"), ("analytics", "applying"), ("dbinit", "applying"), ("token", "new"))))
+                                                                                         ("restore", "restoring"), ("delete", "deleting"), ("analytics", "applying"), ("crawlers", "applying"), ("dbinit", "applying"), ("token", "new"))))
 check("finished-does-not-refresh", all('http-equiv="refresh"' not in render(make(k, s, "x")) for k, s in (("create", "live"), ("create", "failed"), ("restore", "live"), ("delete", "done"))))
 
 # breadcrumbs say what the request is, and link the site when it exists
@@ -147,6 +159,7 @@ cases = [("create", "live", "Your site is live."), ("create", "failed", nasty), 
          ("delete", "done", "shop is deleted."), ("delete", "failed", nasty), ("delete", "rejected", "No site shop."),
          ("token", "done", "The access token is saved; the next fetch uses it."), ("token", "done", "The access token is removed."), ("token", "failed", nasty), ("token", "rejected", "The token is not valid."),
          ("analytics", "done", "Analytics are on."), ("analytics", "done", "Analytics are off."), ("analytics", "failed", nasty), ("analytics", "rejected", "shop is not running yet."),
+         ("crawlers", "done", "Every crawler is let in."), ("crawlers", "failed", nasty), ("crawlers", "rejected", "shop is not yours."),
          ("dbinit", "done", "Loaded db/schema.sql into the empty database."), ("dbinit", "done", "The database already has tables, so db/schema.sql was not loaded. Nothing was changed."),
          ("dbinit", "done", "Saved. db/schema.sql is loaded with the next release while the database is empty."), ("dbinit", "done", "No schema file is set any more."),
          ("dbinit", "failed", "The database refused db/schema.sql: " + nasty), ("dbinit", "failed", "There is no db/schema.sql in the live release. Push or upload it, then set it again."),

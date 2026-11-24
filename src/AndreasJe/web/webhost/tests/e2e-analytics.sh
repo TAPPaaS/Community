@@ -46,6 +46,17 @@ status() { webhost_sh "$1" <<'EOF'
 jq -r '.status + " " + (.message // "")' "/srv/webhost/portal/requests/$1.json"
 EOF
 }
+# settle <request-id> [log] — run the sync until the request has an outcome. The
+# portal's own timer may take the request first, so one sync is not enough.
+settle() {
+    local _ st
+    for _ in $(seq 1 120); do
+        "${M}" portal sync >>"${2:-${LOGS}/sync.log}" 2>&1 || true
+        st="$(status "$1" | cut -d' ' -f1)"
+        case "${st}" in new|checking|inspecting|creating|applying|restoring|deleting|"") sleep 5 ;; *) return 0 ;; esac
+    done
+    return 1
+}
 wid() { webhost_sh "${S}" <<<'jq -r --arg s "$1" ".[\$s] // empty" /etc/webhost/analytics-sites.json 2>/dev/null'; }
 UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36'
 
@@ -59,7 +70,7 @@ jq -n --arg d "${S}.${BASE}" '{template: "static", runtime: "static", source: {f
 
 echo "analytics on, from the portal"
 id="$(request "$(jq -nc --arg s "${S}" '{kind: "analytics", user: "ann", groups: ["webhost"], site: $s, enabled: true}')")"
-"${M}" portal sync >"${LOGS}/sync-on.log" 2>&1
+settle "${id}" "${LOGS}/sync-on.log"
 st="$(status "${id}")"; [[ "${st}" == done* ]]; res "the request is done" $? "${st}"
 w="$(wid)"; [[ -n "${w}" ]]; res "the site is registered in Umami" $?
 code="$(gx "curl -s -o /dev/null -w %{http_code} http://127.0.0.1/_a/script.js")"; [[ "${code}" == 200 ]]
@@ -81,7 +92,7 @@ code="$(webhost_sh <<<'curl -s -o /dev/null -w %{http_code} http://127.0.0.1/_a/
 
 echo "analytics off"
 id="$(request "$(jq -nc --arg s "${S}" '{kind: "analytics", user: "ann", groups: ["webhost"], site: $s, enabled: false}')")"
-"${M}" portal sync >"${LOGS}/sync-off.log" 2>&1
+settle "${id}" "${LOGS}/sync-off.log"
 st="$(status "${id}")"; [[ "${st}" == done* ]]; res "the request is done" $? "${st}"
 ! gx "grep -q '/_a/' /etc/caddy/Caddyfile"; res "the site no longer proxies /_a/" $?
 if ! jq -e '[.sites[] | select(.options.analytics == true)] | length > 0' "${CFG}/declarations/webhost/webhost-manager.json" >/dev/null; then

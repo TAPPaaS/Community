@@ -1,0 +1,214 @@
+{
+  "crawlers": [
+    {
+      "id": "gptbot",
+      "name": "GPTBot",
+      "operator": "OpenAI",
+      "category": "ai-training",
+      "ua": "GPTBot",
+      "ranges": "https://openai.com/gptbot.json"
+    },
+    {
+      "id": "oai-searchbot",
+      "name": "OAI-SearchBot",
+      "operator": "OpenAI",
+      "category": "ai-answers",
+      "ua": "OAI-SearchBot",
+      "ranges": "https://openai.com/searchbot.json"
+    },
+    {
+      "id": "chatgpt-user",
+      "name": "ChatGPT-User",
+      "operator": "OpenAI",
+      "category": "ai-answers",
+      "ua": "ChatGPT-User",
+      "ranges": "https://openai.com/chatgpt-user.json"
+    },
+    {
+      "id": "perplexitybot",
+      "name": "PerplexityBot",
+      "operator": "Perplexity",
+      "category": "ai-answers",
+      "ua": "PerplexityBot",
+      "ranges": "https://www.perplexity.ai/perplexitybot.json"
+    },
+    {
+      "id": "perplexity-user",
+      "name": "Perplexity-User",
+      "operator": "Perplexity",
+      "category": "ai-answers",
+      "ua": "Perplexity-User",
+      "ranges": "https://www.perplexity.ai/perplexity-user.json"
+    },
+    {
+      "id": "mistralai-user",
+      "name": "MistralAI-User",
+      "operator": "Mistral AI",
+      "category": "ai-answers",
+      "ua": "MistralAI-User",
+      "ranges": "https://mistral.ai/mistralai-user-ips.json"
+    },
+    {
+      "id": "claudebot",
+      "name": "ClaudeBot",
+      "operator": "Anthropic",
+      "category": "ai-training",
+      "ua": "ClaudeBot",
+      "ranges": null
+    },
+    {
+      "id": "claude-user",
+      "name": "Claude-User",
+      "operator": "Anthropic",
+      "category": "ai-answers",
+      "ua": "Claude-User",
+      "ranges": null
+    },
+    {
+      "id": "claude-searchbot",
+      "name": "Claude-SearchBot",
+      "operator": "Anthropic",
+      "category": "ai-answers",
+      "ua": "Claude-SearchBot",
+      "ranges": null
+    },
+    {
+      "id": "anthropic-ai",
+      "name": "anthropic-ai",
+      "operator": "Anthropic",
+      "category": "ai-training",
+      "ua": "anthropic-ai",
+      "ranges": null
+    },
+    {
+      "id": "googlebot",
+      "name": "Googlebot",
+      "operator": "Google",
+      "category": "search",
+      "ua": "Googlebot",
+      "ranges": "https://developers.google.com/static/search/apis/ipranges/googlebot.json"
+    },
+    {
+      "id": "google-extended",
+      "name": "Google-Extended",
+      "operator": "Google",
+      "category": "ai-training",
+      "robotsOnly": true,
+      "robots": "Google-Extended",
+      "ranges": null
+    },
+    {
+      "id": "bingbot",
+      "name": "bingbot",
+      "operator": "Microsoft",
+      "category": "search",
+      "ua": "bingbot",
+      "ranges": "https://www.bing.com/toolbox/bingbot.json"
+    },
+    {
+      "id": "applebot",
+      "name": "Applebot",
+      "operator": "Apple",
+      "category": "search",
+      "ua": "Applebot",
+      "ranges": "https://search.developer.apple.com/applebot.json"
+    },
+    {
+      "id": "applebot-extended",
+      "name": "Applebot-Extended",
+      "operator": "Apple",
+      "category": "ai-training",
+      "robotsOnly": true,
+      "robots": "Applebot-Extended",
+      "ranges": null
+    },
+    {
+      "id": "duckduckbot",
+      "name": "DuckDuckBot",
+      "operator": "DuckDuckGo",
+      "category": "search",
+      "ua": "DuckDuckBot",
+      "ranges": "https://duckduckgo.com/duckduckbot.json"
+    },
+    {
+      "id": "duckassistbot",
+      "name": "DuckAssistBot",
+      "operator": "DuckDuckGo",
+      "category": "ai-answers",
+      "ua": "DuckAssistBot",
+      "ranges": null
+    },
+    {
+      "id": "ccbot",
+      "name": "CCBot",
+      "operator": "Common Crawl",
+      "category": "ai-training",
+      "ua": "CCBot",
+      "ranges": "https://index.commoncrawl.org/ccbot.json"
+    },
+    {
+      "id": "meta-externalagent",
+      "name": "meta-externalagent",
+      "operator": "Meta",
+      "category": "ai-training",
+      "ua": "meta-externalagent",
+      "ranges": null
+    },
+    {
+      "id": "facebookexternalhit",
+      "name": "facebookexternalhit",
+      "operator": "Meta",
+      "category": "other",
+      "ua": "facebookexternalhit",
+      "ranges": null
+    },
+    {
+      "id": "bytespider",
+      "name": "Bytespider",
+      "operator": "ByteDance",
+      "category": "ai-training",
+      "ua": "Bytespider",
+      "ranges": null
+    },
+    {
+      "id": "amazonbot",
+      "name": "Amazonbot",
+      "operator": "Amazon",
+      "category": "ai-training",
+      "ua": "Amazonbot",
+      "ranges": null
+    },
+    {
+      "id": "yandexbot",
+      "name": "YandexBot",
+      "operator": "Yandex",
+      "category": "search",
+      "ua": "YandexBot",
+      "ranges": null
+    },
+    {
+      "id": "baiduspider",
+      "name": "Baiduspider",
+      "operator": "Baidu",
+      "category": "search",
+      "ua": "Baiduspider",
+      "ranges": null
+    },
+    {
+      "id": "cohere-ai",
+      "name": "cohere-ai",
+      "operator": "Cohere",
+      "category": "ai-training",
+      "ua": "cohere-ai",
+      "ranges": null
+    },
+    {
+      "id": "diffbot",
+      "name": "Diffbot",
+      "operator": "Diffbot",
+      "category": "ai-training",
+      "ua": "Diffbot",
+      "ranges": null
+    }
+  ]
+}

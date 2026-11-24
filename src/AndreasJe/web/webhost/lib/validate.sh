@@ -94,6 +94,10 @@ validate_declaration() {
     if jq -e '.options | has("analytics")' "${f}" >/dev/null 2>&1 && ! jq -e '.options.analytics | type == "boolean"' "${f}" >/dev/null; then
         _vfail "options.analytics: true or false"; rc=1
     fi
+    v="$(jq -r '.options.crawlers // empty' "${f}")"
+    if [[ -n "${v}" && ! "${v}" =~ ^(allow|no-training|no-ai)$ ]]; then
+        _vfail "options.crawlers: allow, no-training or no-ai (got '${v}')"; rc=1
+    fi
     if jq -e '.options.dataDirs' "${f}" >/dev/null 2>&1; then
         if [[ "${runtime}" == static ]]; then _vfail "options.dataDirs: a static site writes nothing"; rc=1
         elif ! jq -e '.options.dataDirs | type == "array" and length <= 20 and all(type == "string")' "${f}" >/dev/null; then

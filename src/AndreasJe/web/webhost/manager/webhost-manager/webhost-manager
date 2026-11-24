@@ -22,6 +22,8 @@ WEBHOST_ROOT="$(cd "${HERE}/../.." && pwd)"
 . "${WEBHOST_ROOT}/lib/webhost.sh"
 # shellcheck source=../../lib/analytics.sh
 . "${WEBHOST_ROOT}/lib/analytics.sh"
+# shellcheck source=../../lib/crawlers.sh
+. "${WEBHOST_ROOT}/lib/crawlers.sh"
 # shellcheck source=../../lib/csp.sh
 . "${WEBHOST_ROOT}/lib/csp.sh"
 # shellcheck source=../../runtimes/_common.sh
