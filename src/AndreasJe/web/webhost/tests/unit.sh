@@ -350,11 +350,12 @@ git -C "${M}/js1w" add -A && git -C "${M}/js1w" -c user.email=t@t -c user.name=t
 git -C "${M}/git/js1.git" symbolic-ref HEAD refs/heads/main
 printf 'js1 https://example.invalid/js1.git main static static -\n' >"${M}/list2"
 : >"${M}/logged"; PATH="${M}/bin:${PATH}" bash "${M}/rescan2" >/dev/null 2>&1
-expect "a static site is scanned for browser libraries: a critical and two lower findings" \
-    "[[ \$(jq -r '[.scanned,.critical,.other,.packages] | join(\" \")' '${M}/inspect/js1.vulns.json') == 'true 1 2 2' ]]"
+expect "a static site is scanned for browser libraries; even a critical one only warns" \
+    "[[ \$(jq -r '[.scanned,.critical,.high,.other,.packages] | join(\" \")' '${M}/inspect/js1.vulns.json') == 'true 0 1 2 2' ]]"
 expect "a static site gets an SBOM of its browser libraries" \
     "[[ \$(jq -r '[.components[] | \"\(.name)@\(.version)\"] | sort | join(\",\")' '${M}/inspect/js1.sbom.json') == 'jquery@1.8.0,jquery@3.4.1' ]]"
-expect "a critical browser library advisory is logged" "grep -q 'vulnerability-found site=js1 .*ids=CVE-0000-0001' '${M}/logged'"
+expect "a browser library advisory raises no alert" "! grep -q 'vulnerability-found site=js1' '${M}/logged'"
+expect "the mirror queues the scan and leaves no queue behind" "[[ -f '${M}/inspect/up1.vulns.json' && ! -e '${M}/inspect/.rescan-queue' ]]"
 expect "browser library versions compare as RetireJS does" \
     "python3 -c 'import importlib.util as u; s = u.spec_from_file_location(\"i\", \"${ROOT}/guest/webhost-inspect.py\"); m = u.module_from_spec(s); s.loader.exec_module(m); assert m.at_or_above(\"3.10.0\", \"3.9.1\") and not m.at_or_above(\"3.5.0-beta1\", \"3.5.0\") and m.at_or_above(\"2.1.3\", \"2.1\")'"
 u="${M}/unlisted"; mkdir -p "${u}/email" "${u}/vendor/composer" "${u}/vendor/lib/flask-2.0.1.dist-info" "${u}/js"

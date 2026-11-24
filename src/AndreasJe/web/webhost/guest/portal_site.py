@@ -138,7 +138,7 @@ def status_block(s, insp, src, running, stopped, is_wp):
     if v and v.get("critical"):
         how = "upload a new package with it updated" if src.get("upload") else "update it in the repository and push"
         return ("<section class='card attn' aria-labelledby='status'><h2 id='status'>A dependency of the live release has a known critical vulnerability</h2>"
-                f"<p>The site keeps serving. Update the dependency named under Dependencies, then {how}; webhost inspects the new release before it goes live.</p></section>")
+                f"<p>The site keeps serving. Update the dependency named under Dependencies, then {how}. A release that still has it is blocked at inspection; webhost inspects the new release before it goes live.</p></section>")
     when_ = ago(insp.get("checked")) if insp else ""
     if is_wp:
         line = f"WordPress is running and its last inspection passed {when_}. Content is managed in WordPress itself." if insp and insp.get("verdict") == "pass" else "WordPress is running. Content is managed in WordPress itself."

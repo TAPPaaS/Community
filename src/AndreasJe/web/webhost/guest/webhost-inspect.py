@@ -278,12 +278,12 @@ def assess(root, runtime, scan):
     Returns (findings, components, ran, failed)."""
     findings, comps, ran, failed = [], [], False, False
     server_level = lambda score: "block" if score >= 9.0 else "warn"
-    browser_level = (lambda score: "block" if score >= 9.0 else "warn") if scan else (lambda score: "warn")
+    browser_level = lambda score: "warn"   # the owner decides, at intake and in the scan alike
     libs = load_libraries()
     found, extra = {}, {"cdn": {}, "banner": {}, "external": {}}
     if libs is not None:
         found, extra, complete = browser_libraries(root, libs)
-        findings += browser_findings(found, (lambda sev: "block" if sev == "critical" else "warn") if scan else (lambda sev: "warn"))
+        findings += browser_findings(found, lambda sev: "warn")
         ran, failed = True, failed or not complete
         if not complete and not scan:
             findings.append(finding("warn", "browser-scan-unavailable", ".", f"stopped after {BROWSER_BUDGET} s; the rest of the release was not checked"))
@@ -517,7 +517,7 @@ def vulns(root, runtime, accepted, out):
     rank = lambda f: f.get("severity") or severity(float(f.get("score") or 0))
     res["critical"] = sum(f["level"] == "block" for f in fs)
     res["accepted"] = sum(f["level"] == "accepted" for f in findings)
-    res["high"] = sum(f["level"] == "warn" and rank(f) == "high" for f in fs)
+    res["high"] = sum(f["level"] == "warn" and rank(f) in ("critical", "high") for f in fs)
     res["other"] = sum(f["level"] == "warn" and rank(f) in ("medium", "low") for f in fs)
     return res
 

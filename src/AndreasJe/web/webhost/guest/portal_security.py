@@ -156,7 +156,7 @@ def site_card(name, v):
         body = f"<p class='small'>{esc(REASONS['no-dependencies'])}</p>"
     elif v.get("critical"):
         body = (f"<p>{_n(v['critical'], 'known critical vulnerability', 'known critical vulnerabilities')} in the live release. The site keeps serving it. "
-                "Update the dependency or library and release again.</p>")
+                "Update the dependency and release again: a new release that still has it is blocked at inspection.</p>")
     elif v.get("high") or v.get("other"):
         body = "<p>Known vulnerabilities below the critical level. Worth updating at the next release.</p>"
     else:
