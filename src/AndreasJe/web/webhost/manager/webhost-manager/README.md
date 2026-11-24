@@ -44,6 +44,7 @@ The operator's verbs for the sites of a webhost instance (ADR-035 manager). A ba
 | `portal` | `siteLimit` (sites per owner, default 10) and `maxUploadMb` (largest upload, default 100) of the site portal. |
 | `environments` | Per TAPPaaS environment, `groups`: the Authentik groups whose members may create sites in it from the portal (missing or empty: everyone with portal access; installers always). |
 | `retention` | How long things are kept (below). |
+| `security` | `scanEvery`: how often live releases are scanned again for known vulnerabilities (`6h`, `12h`, `daily` by default, `weekly`). |
 | `prune` | Archive deployed sites that are no longer listed. Off: they are reported as orphaned. |
 
 Installers change `portal`, `snapshotRefresh`, `prune`, `retention`, `environments` and the `siteDefaults` options `analytics` and `crawlers` on the portal's Settings page.

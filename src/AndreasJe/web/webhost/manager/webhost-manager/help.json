@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "name": "webhost-manager",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "tagline": "TAPPaaS webhost: the sites of a webhost instance, from its declaration",
   "common": [],
   "verbs": [

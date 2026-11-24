@@ -61,6 +61,8 @@ Two user timers run on the mothership. Both need lingering, which the install en
 | `webhost-portal-sync.timer` | every minute | `webhost-manager portal sync`: takes the portal's requests |
 | `webhost-backups-prune.timer` | daily, 04:15 | `webhost-manager backups prune --apply`: deletes backups past their retention |
 
+The webhost container runs its own (system) timers: the mirror every 30 seconds, the vulnerability scan on its schedule (daily 05:30 by default), the analytics dump at 01:30 and the analytics clean-up at 03:40. `systemctl list-timers 'tappaas-webhost-*' 'webhost-*'` in the container shows them.
+
 Check one with `systemctl --user status <timer>`. Preview the clean-up with `webhost-manager backups prune`; switch it off with `retention.prune: false` (Settings, Retention), after which the run only previews.
 
 The site page has a Backups card and the home page lists deleted sites; restoring needs a confirm checkbox. Both use `webhost-manager site backups` and `site restore`.
@@ -108,7 +110,7 @@ Example, a Node.js shop with PostgreSQL:
 
     webhost-manager site add shop shop.json
 
-Every push to `deploy` is live within about 90 seconds. A release that does not answer is rolled back.
+Every push to `deploy` is live within about two minutes. A release that does not answer is rolled back.
 
 ## Sizing
 

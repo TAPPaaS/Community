@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Version** | 0.19 (module version 0.19.0) |
+| **Version** | 0.20 (module version 0.20.0) |
 | **Date** | 2026-11-24 |
-| **Status** | Production: built and tested on a TAPPaaS cluster |
+| **Status** | Production. Unit tests and the platform's module tests pass on a TAPPaaS cluster; the end-to-end suites cover the site lifecycle, presets, manager, portal, administration, restore, analytics and crawlers, and do not yet cover the Security page, SBOMs or the platform settings checklist |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships |
 | **Builds on** | ADR-007b (Apps), ADR-007f (Manager → Controller → Service), ADR-020 (declared-field changes), ADR-023 (proxy access rules), ADR-035 (module managers), ADR-038 (declarations; under review), ADR-039 (alert rules), ADR-044 (deployment sizes) |
-| **Changelog** | v0.19 (2026-11-24): dependencies without a lockfile and every third-party script are found, checked and listed in the SBOM; a platform settings checklist per template; PHP session and error hardening (D30). v0.18 (2026-11-24): browser libraries are scanned in every release, static ones included, and listed in the SBOM (D30); the portal shows a site's real state. v0.17 (2026-11-24): the decision record is rewritten as this specification; the vulnerability scan's schedule is a setting (D30); module status Production. v0.16: nightly vulnerability scan, SBOMs and the Security page (D30). v0.15: documents tidied. v0.14: environments (D29). v0.13: backups deleted by retention; canaries not backed up (D28). v0.12: Administration pages (D28). v0.11: growth limits on sites (D11). v0.10: core's journal client (D11); crawlers built (D27). v0.9: fallbacks brought up to date with core. v0.8: crawlers (D27). v0.7: portal dashboard design (D24). v0.6: analytics insertion; first schema from the release (D25, D26). v0.5: visitor analytics (D25). v0.4: readable portal (D24). v0.3: data folders, PHP-FPM reload, deploy target (D21–D23). v0.2: site portal, release inspection (D17, D18). v0.1: first version. |
+| **Changelog** | v0.20 (2026-11-24): the scan after a publish is queued outside the mirror's loop; a browser library finding never counts as critical; what leaves the cluster and the scanners' trust are stated; corrections (publish time, Caddy's source, status). v0.19 (2026-11-24): dependencies without a lockfile and every third-party script are found, checked and listed in the SBOM; a platform settings checklist per template; PHP session and error hardening (D30). v0.18 (2026-11-24): browser libraries are scanned in every release, static ones included, and listed in the SBOM (D30); the portal shows a site's real state. v0.17 (2026-11-24): the decision record is rewritten as this specification; the vulnerability scan's schedule is a setting (D30); module status Production. v0.16: nightly vulnerability scan, SBOMs and the Security page (D30). v0.15: documents tidied. v0.14: environments (D29). v0.13: backups deleted by retention; canaries not backed up (D28). v0.12: Administration pages (D28). v0.11: growth limits on sites (D11). v0.10: core's journal client (D11); crawlers built (D27). v0.9: fallbacks brought up to date with core. v0.8: crawlers (D27). v0.7: portal dashboard design (D24). v0.6: analytics insertion; first schema from the release (D25, D26). v0.5: visitor analytics (D25). v0.4: readable portal (D24). v0.3: data folders, PHP-FPM reload, deploy target (D21–D23). v0.2: site portal, release inspection (D17, D18). v0.1: first version. |
 
 This specification says what the module does and the rules it keeps. How each part is built is in [DESIGN.md](DESIGN.md); installing and operating it is in [INSTALL.md](INSTALL.md); what users get is in [README.md](README.md). Section headings carry the decision ids (D1–D30) that code comments and the other documents refer to; the index is in section 22.
 
@@ -90,7 +90,7 @@ git push / upload ──► webhost container                      site containe
 | Part | Source |
 |---|---|
 | Container OS | Debian 13 (trixie), the stock `cluster:lxc` template |
-| Web server | Caddy (Debian; webhost container from trixie-backports) |
+| Web server | Caddy from trixie-backports, in sites and in the webhost container |
 | PHP | Debian's PHP-FPM |
 | Node.js, Python | Debian's packages; gunicorn for Python |
 | MariaDB, PostgreSQL | Debian's packages |
@@ -242,7 +242,7 @@ Lockfiles scanned: `composer.lock`, `package-lock.json`, `npm-shrinkwrap.json`, 
 
 This extends inspection (8.2), which judges a release once, when it comes in.
 
-- On a schedule, and after each revision it publishes, the webhost container scans every site's live release (the served revision) against current vulnerability data, with the same lockfiles and accepted findings as inspection, and its browser libraries. A browser library advisory rated critical counts as critical here.
+- On a schedule, and after each revision it publishes, the webhost container scans every site's live release (the served revision) against current vulnerability data, with the same lockfiles and accepted findings as inspection, and its browser libraries. A browser library finding warns here as at inspection, whatever its severity: it never counts as critical and raises no alert, so a release that passed inspection is not reported critical a minute later. The mirror queues the scan after publishing; it runs outside the mirror's loop and never holds up publishing.
 - A finding does not stop the site. A newly known critical vulnerability (CVSS 9 or higher, not accepted) logs `vulnerability-found site=… ids=…` once per advisory and raises an alert. The site's page and the home page show it, and the owner updates the dependency and releases again; that release is inspected as usual.
 - The schedule is `security.scanEvery` in the manager declaration: `6h`, `12h`, `daily` (05:30, the default) or `weekly` (Mondays 05:30). Installers set it under Settings; it is applied to the container at once.
 - Results are in `/srv/webhost/inspect/<site>.vulns.json`.
@@ -250,6 +250,8 @@ This extends inspection (8.2), which judges a release once, when it comes in.
 **Dependencies without a lockfile** (sites that run code on the server): Composer's `vendor/composer/installed.json` when there is no `composer.lock`; libraries copied into PHP code, by the version constant in a file of their own (PHPMailer, TCPDF, Smarty, HTML Purifier, Twig); npm's `node_modules/.package-lock.json` when there is no lockfile; Python packages by their `*.dist-info/METADATA` when there is no Python lockfile. webhost writes lockfiles for them and OSV-Scanner checks those as it checks the release's own, with the same levels.
 
 **CDN packages**: a script a page loads from an npm CDN (`package@version`) or from cdnjs or Google (`/ajax/libs/<name>/<version>/`) that RetireJS does not name is checked against OSV as an npm package when its version is exact; like every browser library, it only warns at inspection.
+
+**What leaves the cluster.** OSV-Scanner sends the names and versions of the packages it finds to the public OSV service to look up advisories; no code, addresses or site names. RetireJS's database is downloaded and matched locally.
 
 ### 8.4 SBOM and accepted findings (D30, D18)
 
@@ -479,6 +481,7 @@ Schema `manager/webhost-manager/schema.json` (ADR-038 subset). The webhost updat
 | `webhost-portal-sync.timer` | mothership, user | every minute | `webhost-manager portal sync` |
 | `webhost-backups-prune.timer` | mothership, user | 04:15 | `webhost-manager backups prune --apply` |
 | `tappaas-webhost-mirror.timer` | webhost container | every 30 s | mirror, inspect, publish |
+| `tappaas-webhost-rescan-queue.path` | webhost container | when the mirror publishes | scan of the release just published |
 | `tappaas-webhost-rescan.timer` | webhost container | `security.scanEvery`, daily 05:30 by default | vulnerability scan and SBOM of live releases |
 | `webhost-analytics-backup.timer` | webhost container | 01:30 | dump of visit data |
 | `tappaas-webhost-analytics-prune.timer` | webhost container | 03:40 | delete visits past retention |
@@ -536,6 +539,8 @@ Rules are events and states, never `absent`: a stopped canary would otherwise al
 - WordPress is not scanned; it updates its own core, plugins and themes from `wordpress.org`.
 - Browser libraries bundled into a site's own scripts without a version signature, and scripts a page adds at run time, are not recognised.
 - Libraries copied into PHP code are found only for the libraries webhost knows by their version constant.
+- The portal sync reads crawler statistics and the platform checklist site by site; with many dozens of sites a round delays the portal's requests by its duration.
+- Outside scripts are SBOM components named by their address, without a version; a strict SBOM consumer may want them filtered out.
 - The app's own code is not analysed: code review and code scanning belong in the owner's own process, before a release.
 - Operating system packages are kept current by snapshot, not checked per advisory; a halted wave keeps a runtime's sites on the older lock until a newer snapshot is promoted.
 - Crawler verification depends on operators publishing their address ranges.
@@ -569,6 +574,7 @@ Retired: container templates (#896, closed: the stock template with signed repos
 | A site's code is compromised | one unprivileged container per site; no SSH; egress dropped; internal ports on loopback | root in that container can lift its own egress filter |
 | Malicious or careless content goes live | inspection before publication; blocked revisions never reach a site | patterns outside the rules; accepted findings |
 | A dependency becomes vulnerable after release | scheduled scan, alert, owner notice | the site keeps serving until the owner releases a fix |
+| A poisoned scanner or advisory database | OSV-Scanner is checked against its project's SHA-256 list; RetireJS's database is data only, validated as JSON, and its patterns run with a time budget per release | both come from their project's own origin over HTTPS with no independent pin: a compromised release of either is not detected |
 | A poisoned package update | dated snapshots, pinned signing keys, vendor checksums checked twice, canary first, halted waves | a defect the canary's tests do not exercise |
 | Third-party templates run code | only data-only preset templates, pinned to a commit | a template's permitted egress hosts |
 | The portal is abused | Authentik gate, signed token check, CSRF, own zones and VPN only; no rights, every request re-checked on the mothership | a compromised installer account |

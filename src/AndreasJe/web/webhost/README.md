@@ -15,7 +15,7 @@ Websites on TAPPaaS: each site in its own locked-down container, published by pu
 
 | Version | Status | Maintainer | Stack |
 |---|---|---|---|
-| 0.19.0 | Production | @AndreasJe | web-hosting |
+| 0.20.0 | Production | @AndreasJe | web-hosting |
 
 <p>
   <img src="docs/screenshots/dashboard.png" alt="The Sites dashboard: visitors right now, the week's numbers and a world map of where visitors come from" width="76%">
@@ -39,7 +39,7 @@ The same is possible without the portal: `webhost-manager site add <site> <decla
 | Capability | Access from | How |
 |------------|-------------|-----|
 | A site per container: static files, WordPress, or a PHP, Node.js or Python app | the internet, or only your own zones | `https://<site domain>` through the TAPPaaS proxy |
-| Publishing by `git push` | your git host | live within about 90 seconds; a release that does not answer is rolled back |
+| Publishing by `git push` | your git host | live within about two minutes; a release that does not answer is rolled back |
 | A database per site (MariaDB, PostgreSQL or MongoDB) | the site itself, on loopback | `DATABASE_URL` in the site's environment |
 | Nightly updates, tested first | — | each night's packages are tried on a test site for each runtime you use before any real site gets them |
 | Every release inspected | — | a release with server code in a static site, a web shell, a leaked secret or a critical known vulnerability never goes live; the site keeps its last good release |
@@ -185,6 +185,8 @@ Three layers keep sites patched and their releases known:
 **Dependencies without a lockfile** are found too, since plain PHP apps rarely have one: Composer's `vendor/composer/installed.json`, libraries copied into the code by their version constant (PHPMailer, TCPDF, Smarty, HTML Purifier, Twig), npm's `node_modules/.package-lock.json` and Python's `*.dist-info`. They are checked against OSV like a lockfile, and so are the npm packages a page loads from a CDN that RetireJS does not know.
 
 Each live release has an SBOM (CycloneDX 1.5) listing everything it uses: lockfile and unlisted dependencies, browser libraries, CDN packages, scripts named by their own banner, and outside scripts without a version (by address), each with how it was found. The site page lists the same under "What the release uses", and the SBOM downloads from there. It does not list the container's operating system packages; those follow the runtime's snapshot, whose age Health and Security show. WordPress, which updates its own code, plugins and themes, is not scanned.
+
+**What leaves your cluster.** To look up advisories, the webhost container sends the names and versions of the packages it finds to the public OSV service (osv.dev). No code, addresses or site names are sent. The RetireJS database is downloaded and matched locally.
 
 **Platform settings.** Every 6 hours each running site is checked against what webhost sets up for its template, read back from the container: no SSH server, only port 80 open, outbound traffic filtered, the security headers, capped local logs; for PHP hidden errors and version, no URL includes, and session cookies that are HttpOnly, Secure and SameSite with strict mode; databases on loopback with users limited to their own database (no superuser in PostgreSQL, a login in MongoDB); apps not running as root. The site page shows the checklist, and Security which settings are off. The next update of the site puts them back.
 
