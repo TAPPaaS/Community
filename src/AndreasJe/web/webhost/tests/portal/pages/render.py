@@ -83,9 +83,9 @@ open(f"{WORK}/inspect/portfolio.fetched", "w").close()
 _ts = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
 for _s, _v in {"portfolio": {"scanned": True, "reason": None, "packages": 3, "findings": [
                    {"level": "warn", "rule": "vulnerable-browser-library", "file": "about.html → https://cdnjs.example/ajax/libs/jquery/2.1.3/jquery.min.js and 6 more",
-                    "detail": "jquery 2.1.3: CVE-2020-11022 (medium)", "ids": ["CVE-2020-11022", "GHSA-gxr4-xjj5-5px2"], "package": "jquery", "version": "2.1.3", "severity": "medium"},
+                    "detail": "jquery 2.1.3: CVE-2020-11022, GHSA-gxr4-xjj5-5px2 (medium): Regex in its jQuery.htmlPrefilter sometimes may introduce XSS", "ids": ["CVE-2020-11022", "GHSA-gxr4-xjj5-5px2"], "package": "jquery", "version": "2.1.3", "severity": "medium"},
                    {"level": "warn", "rule": "vulnerable-browser-library", "file": "about.html → https://cdnjs.example/ajax/libs/jquery/2.1.3/jquery.min.js and 6 more",
-                    "detail": "jquery 2.1.3: end of life (low)", "ids": ["jquery<2.999.999"], "package": "jquery", "version": "2.1.3", "severity": "low"}]},
+                    "detail": "jquery 2.1.3: jquery<2.999.999 (low): jQuery 1.x and 2.x are End-of-Life and no longer receiving security updates", "ids": ["jquery<2.999.999"], "package": "jquery", "version": "2.1.3", "severity": "low"}]},
                "docs": {"scanned": True, "reason": "no-dependencies", "packages": 0, "findings": []},
                "shop": {"scanned": True, "reason": None, "packages": 34, "findings": [
                    {"level": "warn", "rule": "vulnerable-dependency", "file": "composer.lock", "detail": "guzzlehttp/guzzle 7.4.0: GHSA-q559-8m2m-g699 (CVSS 7.5)",

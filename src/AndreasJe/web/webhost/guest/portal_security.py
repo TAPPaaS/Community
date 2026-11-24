@@ -1,6 +1,7 @@
 """Security: what is known about each site's live release (the nightly scan, guest/webhost-rescan.sh) and its SBOM.
 The installers' Security page, the Health card, the site page's Dependencies card, the SBOM download and the home page's rows."""
 import os
+import re
 import time
 from portal_core import DATA, INSPECT, LIVE_STATES, ago, attn_row, empty_state, esc, load, page, parse_ts, pill, plural
 
@@ -77,17 +78,48 @@ def pills(v):
     return out or pill("done", "none known")
 
 
+ADVISORY_ID = re.compile(r"^(CVE|GHSA|PYSEC|GO|RUSTSEC|OSV)-")
+SEV_PILL = {"critical": "blocked", "high": "applying", "medium": "waiting", "low": "waiting"}
+FIND_CSS = ("<style>.vgrp{padding:10px 0;border-top:1px solid var(--div)}.vgrp:first-child{border-top:0;padding-top:4px}"
+            ".vgrp ul{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}"
+            ".vgrp ul li,.adm .vgrp ul li{display:flex;flex-direction:row;gap:8px;align-items:baseline;font-size:13px;padding:0;border:0}.vgrp li .pill{flex:none}"
+            ".vgrp .ids{font-family:var(--mono,monospace);font-size:12px;color:var(--mute)}.vgrp .where{overflow-wrap:anywhere}</style>")
+
+
+def _summary(f):
+    if f.get("summary"):
+        return str(f["summary"])
+    detail = str(f.get("detail") or "")
+    return detail.split("): ", 1)[1] if "): " in detail else ""
+
+
 def _findings(v):
-    fs = sorted((v or {}).get("findings") or [], key=lambda f: (-RANK[_severity(f)], -float(f.get("score") or 0)))
+    """The findings, one block per library or package version: its advisories, then where it is used."""
+    fs = (v or {}).get("findings") or []
     if not fs:
         return ""
-
-    def how_bad(f):
-        sev = _severity(f) + (" (browser library)" if f.get("rule") == "vulnerable-browser-library" else "")
-        return (f"CVSS {esc(f['score'])} · {esc(sev)}" if f.get("score") else esc(sev)) + (" · accepted" if f.get("level") == "accepted" else "")
-    rows = "".join(f"<li>{esc(f.get('package', '?'))} {esc(f.get('version', ''))}<span>{esc(', '.join(f.get('ids') or []))} · {how_bad(f)}"
-                   f" · {esc(f.get('file', ''))}</span></li>" for f in fs)
-    return f"<details style='font-size:13px'><summary>Show {'the finding' if len(fs) == 1 else f'all {len(fs)} findings'}</summary><ul class='files'>{rows}</ul></details>"
+    groups = {}
+    for f in fs:
+        groups.setdefault((f.get("package", "?"), f.get("version", ""), f.get("rule"), f.get("file", "")), []).append(f)
+    worst = lambda g: max(RANK[_severity(f)] for f in g)
+    blocks = ""
+    for (pkg, ver, rule, where), g in sorted(groups.items(), key=lambda kv: (-worst(kv[1]), kv[0][0])):
+        kind = "browser library" if rule == "vulnerable-browser-library" else "dependency"
+        items = ""
+        for f in sorted(g, key=lambda f: (-RANK[_severity(f)], -float(f.get("score") or 0))):
+            sev = _severity(f)
+            ids = ", ".join(i for i in f.get("ids") or [] if ADVISORY_ID.match(i))
+            text = _summary(f) or ("Known vulnerability" if not ids else "")
+            score = f" · CVSS {esc(f['score'])}" if f.get("score") else ""
+            acc = " · accepted" if f.get("level") == "accepted" else ""
+            items += (f"<li>{pill(SEV_PILL[sev], sev)}<span>{esc(text)}{' ' if text and ids else ''}"
+                      f"{f'<span class=ids>{esc(ids)}</span>' if ids else ''}{score}{acc}</span></li>")
+        blocks += (f"<div class='vgrp'><div><b class='mono'>{esc(pkg)} {esc(ver)}</b> <span class='src'>{kind} · "
+                   f"{_n(len(g), 'advisory', 'advisories')}</span></div><ul>{items}</ul>"
+                   f"<p class='src where' style='margin-top:6px'>Used in {esc(where)}</p></div>")
+    n = len(fs)
+    return (f"{FIND_CSS}<details style='font-size:13px'><summary>Show {'the finding' if n == 1 else f'all {n} findings'}</summary>"
+            f"<div style='margin-top:6px'>{blocks}</div></details>")
 
 
 def _sbom_link(name, v):
@@ -185,11 +217,14 @@ def security(h, who):
     head = ('<div><h1><b>Security.</b> What is known about what your sites run.</h1>'
             f'<p class="sub">Read-only. Every new release is inspected before it goes live, and every live release is scanned again {WHEN[schedule(h.server.conf)]} '
             'against current vulnerability data: OSV for lockfile dependencies, RetireJS for browser libraries.</p></div>')
-    rows, crit = "", 0
+    rows, crit, lower, lower_n = "", 0, 0, 0
     for s in sorted(sites, key=lambda s: (-int((vulns(s["name"]) or {}).get("critical") or 0), s["name"])):
         name, v = s["name"], vulns(s["name"])
         crit += bool(v and v.get("critical"))
-        who_line = f" · {esc(s.get('owner') or '')}" if owners else ""
+        n = int((v or {}).get("high") or 0) + int((v or {}).get("other") or 0)
+        lower += bool(n)
+        lower_n += n
+        who_line = f" · {esc(s['owner'])}" if owners and s.get("owner") else ""
         if v and v.get("scanned") and not v.get("packages") and not v.get("findings"):
             line = f"{esc(REASONS['no-dependencies'])} Checked {ago(v.get('checked'))}."
         elif v and v.get("scanned"):
@@ -204,9 +239,15 @@ def security(h, who):
         body_list = empty_state("No live releases", "Sites whose content comes from git or an upload show up here once they are live.")
     else:
         body_list = f"<ul class='plain'>{rows}</ul>"
-    call = ('<div class="call calm"><h2>No live release has a known critical vulnerability.</h2></div>' if not crit else
-            f'<div class="call note"><h2>{plural(crit, "site")} run{"s" if crit == 1 else ""} a release with a known critical vulnerability.</h2>'
-            '<p>The sites keep serving. Their owners update the dependency and release again, or accept the advisory in the site&rsquo;s declaration.</p></div>')
+    if crit:
+        call = (f'<div class="call note"><h2>{plural(crit, "site")} run{"s" if crit == 1 else ""} a release with a known critical vulnerability.</h2>'
+                '<p>The sites keep serving. Their owners update the dependency and release again, or accept the advisory in the site&rsquo;s declaration.</p></div>')
+    elif lower:
+        call = (f'<div class="call calm"><h2>Nothing critical. {plural(lower, "site")} ha{"s" if lower == 1 else "ve"} '
+                f'{_n(lower_n, "lower finding", "lower findings")}.</h2>'
+                '<p>Worth updating at the next release; nothing needs doing now.</p></div>')
+    else:
+        call = '<div class="call calm"><h2>No known vulnerabilities in any live release.</h2></div>'
     hl = load(os.path.join(DATA, "health.json"), {}) or {}
     locks = "".join(f"<dt class='mono'>{esc(x.get('runtime'))}</dt><dd>{esc(x.get('lock') or 'no lock')}"
                     f"{_age(x)}</dd>" for x in hl.get("snapshots") or [])

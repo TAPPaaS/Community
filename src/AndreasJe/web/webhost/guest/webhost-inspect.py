@@ -276,7 +276,7 @@ def browser_findings(found, level_for):
             summary = str(ident.get("summary") or "").strip()
             detail = f"{name} {version}: {', '.join(ids)} ({sev})" + (f": {summary[:160]}" if summary else "")
             out.append(finding(level_for(sev), "vulnerable-browser-library", rel, detail)
-                       | {"ids": ids, "package": name, "version": version, "severity": sev, "files": places[:20]})
+                       | {"ids": ids, "package": name, "version": version, "severity": sev, "summary": summary[:300], "files": places[:20]})
     return out
 
 
