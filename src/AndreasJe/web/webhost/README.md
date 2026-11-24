@@ -6,6 +6,27 @@ Websites on TAPPaaS: each site in its own locked-down container, published by pu
 
 **webhost is where you deploy, not where you develop.** Bring a release: finished files, or an app with its dependencies included. webhost inspects it, runs it, gives it a database when the template has one and keeps the runtime patched. It runs no build steps: build React, Vue, Astro or any other frontend first and ship its output.
 
+| Version | Status | Maintainer | Stack |
+|---|---|---|---|
+| 0.15.0 | Development | @AndreasJe | web-hosting |
+
+<p>
+  <img src="docs/screenshots/dashboard.png" alt="The Sites dashboard: visitors right now, the week's numbers and a world map of where visitors come from" width="76%">
+  <img src="docs/screenshots/dashboard-phone.png" alt="The same dashboard on a phone" width="21%">
+</p>
+
+## Quick start
+
+1. Install the module on the mothership (about four minutes; details in [INSTALL.md](./INSTALL.md)):
+
+       install-module.sh webhost
+
+2. Open `https://webhost.<domain>` from your own network and log in. Members of `installer` manage every site; members of `webhost` get their own.
+3. Choose **New site**, pick a template, give it a name and a git repository (or upload a package), and press **Create site**. The next page follows each step until the site is live, in two to three minutes.
+4. Push to the site's branch to publish a new release. It is inspected, and live within about two minutes when it passes.
+
+The same is possible without the portal: `webhost-manager site add <site> <declaration.json>` (see [INSTALL.md](./INSTALL.md)).
+
 ## What you get
 
 | Capability | Access from | How |
@@ -42,6 +63,11 @@ People who are not administrators can create their own sites at `https://webhost
 - While a site is created or restored, the request page shows the last lines of the progress log and, on failure, the error. "Show the log" opens the whole log, with colour codes stripped and values after password, secret, token and api_key hidden.
 - When a site goes live, the page lists "What your site gets": what the template provides and how to use it. The site page shows it too.
 
+<p>
+  <img src="docs/screenshots/new-site.png" alt="The New site form: kind of site, name and address, content" width="49%">
+  <img src="docs/screenshots/creating.png" alt="A site being created: the stepper is at Inspecting, with the progress in plain words" width="49%">
+</p>
+
 ### Home page and site page
 
 - **Home page.** A Sites dashboard:
@@ -61,6 +87,8 @@ People who are not administrators can create their own sites at `https://webhost
 - Replacing a repository's access token is a step of its own; saving it empty removes the token.
 - All times are relative ("3 h ago") with the exact UTC time on hover. Technical detail is only under "Show technical log". The pages use no scripts and no web fonts.
 
+<img src="docs/screenshots/site.png" alt="A site page: nothing needs doing, how to update the site, recent pulls, visitors this week, last inspection and backups" width="100%">
+
 ### Administration (installers)
 
 Installers get an Administration group in the menu.
@@ -73,6 +101,11 @@ Installers get an Administration group in the menu.
   - Removal of sites that are no longer listed
   - Environments: which groups may create sites in each
 - **Health** (read-only): snapshots, mirrors, analytics, crawler address ranges, portal, backups and the next backup clean-up.
+
+<p>
+  <img src="docs/screenshots/settings.png" alt="Administration, Settings: limits, package snapshots, defaults for new sites and retention" width="49%">
+  <img src="docs/screenshots/health.png" alt="Administration, Health: one card per part of the platform, all ok" width="49%">
+</p>
 
 ## Pick a template
 
@@ -122,6 +155,8 @@ In the site's declaration:
 | `node-app`, `mern`, `pern`, `python-app`, `django` | the owner: the site page shows how (turn on, add the line, release) |
 
 - The site's analytics page (`/sites/<name>/analytics`) shows 24 hours, 7, 30 or 90 days: five tiles with the change on the previous period, a visitors and pageviews chart, top pages, referrers, countries, devices, browsers and events. Until the first visit it shows the setup (automatic sites: nothing to do; apps: the line to add). Numbers are cached for one hour. Umami's own UI is not exposed.
+
+<img src="docs/screenshots/analytics.png" alt="A site's analytics for 7 days: visitors right now, five tiles, visitors and pageviews per day, top pages, sources and countries" width="100%">
 - Nothing runs until a site turns analytics on. When the last one turns it off the service stops; the data is kept.
 - Visit data is kept forever by default. Installers can keep a number of months instead (`retention.analyticsMonths`, Settings, Retention): a daily clean-up (03:40) in the webhost container then deletes older visits.
 - Memory is the resource that matters: Umami and PostgreSQL run in the webhost container, whose memory limit is 2 GB at the default deployment size (a limit, not a reservation; see Sizing in INSTALL.md).
@@ -260,3 +295,4 @@ The token is `<token>` or `<user>:<token>` (a bare token is sent as user `x-acce
 - Managing sites: [manager/webhost-manager/README.md](./manager/webhost-manager/README.md)
 - The declaration format: [website/declarations.schema.json](./website/declarations.schema.json), with [examples/](./examples/)
 - Why it is built this way: [ADR-webhost.md](./ADR-webhost.md); how: [DESIGN.md](./DESIGN.md)
+- Screenshots are of the portal's own pages rendered with sample data; [tests/portal/pages/](./tests/portal/pages/README.md) makes them again
