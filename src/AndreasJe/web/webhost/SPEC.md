@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Version** | 0.20 (module version 0.20.0) |
+| **Version** | 0.21 (module version 0.21.0) |
 | **Date** | 2026-11-24 |
 | **Status** | Production. Unit tests and the platform's module tests pass on a TAPPaaS cluster; the end-to-end suites cover the site lifecycle, presets, manager, portal, administration, restore, analytics and crawlers, and do not yet cover the Security page, SBOMs or the platform settings checklist |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships |
 | **Builds on** | ADR-007b (Apps), ADR-007f (Manager → Controller → Service), ADR-020 (declared-field changes), ADR-023 (proxy access rules), ADR-035 (module managers), ADR-038 (declarations; under review), ADR-039 (alert rules), ADR-044 (deployment sizes) |
-| **Changelog** | v0.20 (2026-11-24): the scan after a publish is queued outside the mirror's loop; a browser library finding never counts as critical; what leaves the cluster and the scanners' trust are stated; corrections (publish time, Caddy's source, status). v0.19 (2026-11-24): dependencies without a lockfile and every third-party script are found, checked and listed in the SBOM; a platform settings checklist per template; PHP session and error hardening (D30). v0.18 (2026-11-24): browser libraries are scanned in every release, static ones included, and listed in the SBOM (D30); the portal shows a site's real state. v0.17 (2026-11-24): the decision record is rewritten as this specification; the vulnerability scan's schedule is a setting (D30); module status Production. v0.16: nightly vulnerability scan, SBOMs and the Security page (D30). v0.15: documents tidied. v0.14: environments (D29). v0.13: backups deleted by retention; canaries not backed up (D28). v0.12: Administration pages (D28). v0.11: growth limits on sites (D11). v0.10: core's journal client (D11); crawlers built (D27). v0.9: fallbacks brought up to date with core. v0.8: crawlers (D27). v0.7: portal dashboard design (D24). v0.6: analytics insertion; first schema from the release (D25, D26). v0.5: visitor analytics (D25). v0.4: readable portal (D24). v0.3: data folders, PHP-FPM reload, deploy target (D21–D23). v0.2: site portal, release inspection (D17, D18). v0.1: first version. |
+| **Changelog** | v0.21 (2026-11-25): canaries are acknowledged in the platform's health report; a failed fetch no longer fails the site agent; the SSH client is removed too. v0.20 (2026-11-24): the scan after a publish is queued outside the mirror's loop; a browser library finding never counts as critical; what leaves the cluster and the scanners' trust are stated; corrections (publish time, Caddy's source, status). v0.19 (2026-11-24): dependencies without a lockfile and every third-party script are found, checked and listed in the SBOM; a platform settings checklist per template; PHP session and error hardening (D30). v0.18 (2026-11-24): browser libraries are scanned in every release, static ones included, and listed in the SBOM (D30); the portal shows a site's real state. v0.17 (2026-11-24): the decision record is rewritten as this specification; the vulnerability scan's schedule is a setting (D30); module status Production. v0.16: nightly vulnerability scan, SBOMs and the Security page (D30). v0.15: documents tidied. v0.14: environments (D29). v0.13: backups deleted by retention; canaries not backed up (D28). v0.12: Administration pages (D28). v0.11: growth limits on sites (D11). v0.10: core's journal client (D11); crawlers built (D27). v0.9: fallbacks brought up to date with core. v0.8: crawlers (D27). v0.7: portal dashboard design (D24). v0.6: analytics insertion; first schema from the release (D25, D26). v0.5: visitor analytics (D25). v0.4: readable portal (D24). v0.3: data folders, PHP-FPM reload, deploy target (D21–D23). v0.2: site portal, release inspection (D17, D18). v0.1: first version. |
 
 This specification says what the module does and the rules it keeps. How each part is built is in [DESIGN.md](DESIGN.md); installing and operating it is in [INSTALL.md](INSTALL.md); what users get is in [README.md](README.md). Section headings carry the decision ids (D1–D30) that code comments and the other documents refer to; the index is in section 22.
 
@@ -158,7 +158,7 @@ App templates allow no egress: nothing is fetched at run time.
 
 ### 6.4 Releases (D5, D21, D22)
 
-- A site agent (60 s timer) asks the webhost mirror for the site's ref with `git ls-remote`. For a new commit it clones into a temporary directory, exports `releases/<rev>`, removes the clone, swaps `current` atomically, and checks that the site answers. If not, it switches back and logs `rollback`; a failed revision is not retried until a new commit arrives.
+- A site agent (60 s timer) asks the webhost mirror for the site's ref with `git ls-remote`. For a new commit it clones into a temporary directory, exports `releases/<rev>`, removes the clone, swaps `current` atomically, and checks that the site answers. If not, it switches back and logs `rollback`; a failed revision is not retried until a new commit arrives. A fetch that fails logs `content-pull-failed` and the agent ends normally: the mirror may be restarting, and the alert comes only when it lasts.
 - A release is read-only. `options.dataDirs` folders are linked to `/srv/site/data/dirs/<folder>`, seeded from the repository on first use, owned by the app user and included in the nightly backup. A path that resolves outside the release is refused; at most 20 folders.
 - PHP-FPM is reloaded on every swap and rollback (it caches resolved script paths). Node and Python apps restart their service.
 - Media is copied in with `webhost-manager media sync` and served at `/media/`; it never goes through git.
@@ -207,7 +207,7 @@ Components outside Debian (WordPress, wp-cli, Percona Server for MongoDB) are pi
 - Sites upgrade to their runtime's lock in their own update. The first site that fails to upgrade halts the wave (`update-wave-halted`): later sites of that runtime skip that snapshot until a newer one is promoted.
 - No promotion for two days logs `snapshot-stale`.
 - A Debian security fix therefore reaches sites within about one to two days, and only after a canary ran it.
-- Canaries are rebuilt from their config and are not backed up (14.4).
+- Canaries are rebuilt from their config and are not backed up (14.4). Every update acknowledges them in the platform's health report (`health-manager ack`, with the reason), which would otherwise report a stopped, unbacked canary every day; a canary that fails its run still alerts through `canary-failed`.
 
 ### 7.4 Custom templates (D16)
 
@@ -263,7 +263,7 @@ This extends inspection (8.2), which judges a release once, when it comes in.
 ### 9.1 Containers (D2, D9)
 
 - Unprivileged LXC from the stock template: no device passthrough, no privileged containers. `nesting=1` stays on (without it systemd boots degraded).
-- `openssh-server` is removed at install and on every update. The module reaches a site only through `pct exec` on the node that hosts it, found with `pvesh` across the configured nodes.
+- The SSH server, client and SFTP server packages are removed at install and on every update, in sites and in the webhost container. The module reaches a site only through `pct exec` on the node that hosts it, found with `pvesh` across the configured nodes.
 - A site listens on `:80` and nothing else beyond loopback; internal ports bind to loopback or a unix socket.
 - Sites take VMIDs from `siteVmidRange` (default 6300–6499).
 
@@ -553,6 +553,8 @@ Each row is retired when the gap is closed upstream.
 
 | Gap | Upstream state | What the module does |
 |---|---|---|
+| A module not backed up on purpose | a disabled backup always counts as critical | the module acknowledges its canaries in the health report (7.3) |
+| Suspended modules in other health checks | only the module check honours the suspended mark; a silent host, probes, DNS targets and CVE scans do not | the same acknowledgement |
 | Per-guest backup retention | the platform records the value only | webhost deletes its own guests' expired restore points (14.3) |
 | A guest leaving the backup job | #972, fixed upstream | canaries have backups off and are reconciled out of the job; the clean-up deletes any restore points they have |
 | Container volumes | #894, open | site data on the root disk |

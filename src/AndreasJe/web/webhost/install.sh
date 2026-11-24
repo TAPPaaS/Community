@@ -49,7 +49,7 @@ apt-get update -qq
 apt-get full-upgrade -y -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
 apt-get install -y -qq -o Dpkg::Options::=--force-confold curl jq git ca-certificates unattended-upgrades apt-cacher-ng python3
 apt-get install -y -qq -t trixie-backports caddy
-apt-get purge -y -qq openssh-server >/dev/null 2>&1 || true
+apt-get purge -y -qq openssh-server openssh-client openssh-sftp-server >/dev/null 2>&1 || true
 systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
 id webhost-mirror >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin webhost-mirror
 id webhost-portal >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin -G webhost-mirror webhost-portal
@@ -257,6 +257,14 @@ canary_no_backup() {
     fi
 }
 
+# canary_ack <name> — a canary is stopped and not backed up on purpose. The platform's health report counts a
+# disabled backup as critical and a silent host as a warning; this acknowledges them, with the reason, on every update.
+canary_ack() {
+    command -v health-manager >/dev/null 2>&1 || return 0
+    health-manager ack "lxc/$1" --sticky --note "webhost canary: a stopped test site, rebuilt from its config and not backed up, on purpose" \
+        >/dev/null 2>&1 || true
+}
+
 canary_ensure() {
     local rt="$1" tpl="$2" site="canary-$1" base decl fixture cur
     cur="$(jq -r '.template // empty' "${WEBHOST_DECL_DIR}/${site}/website.json" 2>/dev/null || true)"
@@ -319,6 +327,7 @@ if [[ "$(basename "$0")" == update.sh ]]; then
         if in_use "${rt}"; then
             canary_ensure "${rt}" "$(canary_template "${rt}")"
             canary_no_backup "canary-${rt}"
+            canary_ack "canary-${rt}"
         elif [[ -f "${WEBHOST_CONFIG_DIR}/canary-${rt}.json" ]]; then
             canary_remove "canary-${rt}"
         fi

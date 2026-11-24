@@ -145,6 +145,8 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
 - **Unlisted dependencies.** `assess()` in `webhost-inspect` runs OSV-Scanner at most twice per release: over its own lockfiles, and over lockfiles it writes into a temporary directory for what none lists (`server/composer.lock` from `installed.json` and the PHP version constants, `server-py/requirements.txt` from `dist-info`, `server-node/package-lock.json` copied from npm's hidden lockfile, `browser/package-lock.json` for exact CDN versions RetireJS does not name). Findings name where each package was found. `--all-packages` gives every package, which the SBOM lists; webhost writes the SBOM itself.
 - **Platform settings.** `portal_baseline` (`lib/portal.sh`) runs `runtimes/_guest/site-baseline.sh <runtime>` in every running site through `pct exec` when `/srv/webhost/portal/baseline.json` is older than 6 hours; the webhost install marks the file stale so the next sync checks again. The script uses `ss`, `nft`, `mariadb`, `psql` and `systemctl` read-only and prints `[{id, title, ok, detail}]`.
 
+- **Canaries in the health report.** `canary_ack` (`install.sh`) runs `health-manager ack lxc/canary-<runtime> --sticky` with a note on every update, after the canary's backup is turned off.
+
 ## Site state
 
 - `portal_sites` reads each guest's real status once per sync (`pvesh get /cluster/resources` from the first node that answers). A site whose config carries the platform's `suspended` mark but whose guest runs is shown as live with `recorded_suspended` (started outside `module-manager resume`, so the nightly update skips it; installers see it under Needs a person). A guest stopped without the mark is `stopped`. When no node answers, the mark decides as before.

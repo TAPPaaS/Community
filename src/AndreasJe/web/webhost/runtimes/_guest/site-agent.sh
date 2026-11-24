@@ -123,7 +123,7 @@ FULL="$("${GIT[@]}" ls-remote "${REPO}" "refs/heads/${REF}" "refs/tags/${REF}" "
     | awk '$2 ~ /\^\{\}$/ {p=$1} !f {f=$1} END {print p ? p : f}')" || FULL=""
 if [[ ! "${FULL}" =~ ^[0-9a-f]{40}$ ]]; then
     log "content-pull-failed reason=fetch" daemon.err
-    exit 1
+    exit 0   # the mirror may be restarting: content-pull-failed alerts when it lasts; the agent has not failed
 fi
 REV="${FULL:0:12}"
 CUR=""
@@ -147,7 +147,7 @@ if [[ ! -d "${REL}" ]]; then
     # Export the tree without .git; resolve and contain SUBDIR inside it.
     rm -rf "${SRC}"
     "${GIT[@]}" clone --quiet --bare --no-tags -- "${REPO}" "${SRC}" \
-        || { rm -rf "${SRC}" "${TMP}"; log "content-pull-failed reason=clone" daemon.err; exit 1; }
+        || { rm -rf "${SRC}" "${TMP}"; log "content-pull-failed reason=clone" daemon.err; exit 0; }
     git -C "${SRC}" archive "${FULL}" | tar -x --no-same-owner -C "${TMP}"
     rm -rf "${SRC}"
     SUB="$(realpath -m "${TMP}/${SUBDIR:-.}")"

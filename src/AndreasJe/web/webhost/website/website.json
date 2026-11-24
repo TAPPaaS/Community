@@ -2,7 +2,7 @@
   "description": "A hosted website: one unprivileged LXC per site, runtime and settings from its declaration.",
   "displayName": "Website",
   "kind": "lxc",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "stack": "web-hosting",
   "releaseDate": "2026-10-30",
   "maintainer": "@AndreasJe",
