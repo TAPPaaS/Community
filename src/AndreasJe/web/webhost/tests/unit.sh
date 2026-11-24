@@ -499,6 +499,11 @@ echo "backup clean-up"
     pa() { jq -c -n --arg s "$1" --argjson v "$2" '[{action: "purge", site: $s, vmid: $v}]'; }
     { backups_apply "$(pa busy 6312)"; backups_apply "$(pa fresh 6311)"; backups_apply "$(pa nosuch 6310)"; backups_apply "$(pa old 6311)"; } >/dev/null 2>&1
     wc -l <"${S}/purges" >"${S}/o11"
+    # a canary whose backups are off keeps none
+    echo '{"vmid": 6303, "backup": {"enabled": false}}' >"${WORK}/canary-php.json"; : >"${S}/freed"
+    backups_plan | jq -r '([.[] | select(.vmid == 6303) | .reason] | unique | join(",")) + ":" + ([.[] | select(.vmid == 6303)] | length | tostring)' >"${S}/o16"
+    backups_apply "$(a canary-php 6303 "$(jq -r '.[0].volid' "${S}/fx/6303.json")")" >/dev/null 2>&1; wc -l <"${S}/freed" >"${S}/o17"
+    echo '{"vmid": 6303}' >"${WORK}/canary-php.json"
     # the portal's request
     export -f vol; req_set() { printf '%s|%s\n' "$2" "$3" >"${S}/status"; }; portal_log() { :; }; portal_backups() { :; }
     site_entry() { [[ "$1" == shop ]] && echo '{"name": "shop"}'; true; }
@@ -510,6 +515,9 @@ echo "backup clean-up"
     echo "$(del '["installer"]' "$(jq -r '.[0].volid' "${S}/fx/6302.json")")" >"${S}/o14"
     echo "$(del '["installer"]' "${old1}")" >"${S}/o15"
 )
+expect "backups: a canary with backups off has all its backups planned for deletion" "[[ \$(cat '${WORK}/bk/o16') == 'canaries are not backed up:2' ]]"
+expect "backups: and its newest one can go too" "[[ \$(cat '${WORK}/bk/o17') == 1 ]]"
+expect "backups: every update turns a canary's backups off" "grep -A1 'canary_ensure \"\${rt}\"' '${ROOT}/install.sh' | grep -q 'canary_no_backup \"canary-\${rt}\"'"
 expect "backups: periods parse as days (m = 30, y = 365) and junk is refused" "[[ \$(cat '${WORK}/bk/o1') == '35 90 365 14 400 ' ]]"
 expect "backups: the plan deletes expired backups and keeps the newest ones" "[[ \$(cat '${WORK}/bk/o2') == '6301:40,6301:50,6301:100' ]]"
 expect "backups: a site whose only backup is expired keeps it" "! grep -q 6302 '${WORK}/bk/o3'"

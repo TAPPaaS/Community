@@ -136,6 +136,7 @@ The list is `website/crawlers.json`.
 - The same actions are in the portal, behind a confirm checkbox.
 - How long backups are kept: nightly backups older than the retention period (set under Settings, for example `5w`) are deleted by a daily clean-up, but the newest backup of a site always stays. The backups of a deleted site are kept for its restore window (30 days by default) and then deleted. Installers can turn the clean-up off under Settings, Retention, and can delete a single backup (not the newest) on the site's page. A deleted backup cannot be restored.
 - `webhost-manager backups prune` shows what the clean-up would delete; `--apply` deletes it.
+- Canaries (webhost's own test sites, one per runtime in use) are rebuilt from their config, so they are not backed up; the clean-up removes their restore points.
 
 ## What runs on your cluster
 

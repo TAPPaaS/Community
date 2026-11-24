@@ -3,7 +3,8 @@
 # lib/backups.sh — clean-up of the webhost sites' backups by retention (ADR D28).
 # `backups_plan` says what would go; `backups_apply` does it. Only backups of
 # webhost guests (declared sites, canaries, deleted-site records) inside
-# siteVmidRange are ever touched, and the newest MIN_KEEP of each stay.
+# siteVmidRange are ever touched, and the newest MIN_KEEP of each stay (canaries,
+# whose backups are off, keep none).
 # Source from webhost-manager after lib/webhost.sh (needs site_backups, backup_store).
 #
 # shellcheck disable=SC2148
@@ -45,6 +46,15 @@ backups_live_sites() {
     return 0
 }
 
+# backups_keep <site> — restore points that always stay: none for a canary whose backups are off, else MIN_KEEP.
+backups_keep() {
+    if [[ "$1" == canary-* ]] && [[ "$(jq -r '.backup.enabled != false' "${WEBHOST_CONFIG_DIR}/$1.json" 2>/dev/null)" == false ]]; then
+        echo 0
+    else
+        echo "${BACKUPS_MIN_KEEP}"
+    fi
+}
+
 # backups_site_retention <site> — the period that applies: the declaration's, else the backup policy's.
 backups_site_retention() {
     local r
@@ -84,6 +94,12 @@ backups_plan() {
     live_ids="$(backups_live_sites)"
     while read -r s v kind; do
         [[ -n "${s}" ]] || continue
+        if [[ "$(backups_keep "${s}")" == 0 ]]; then
+            out="$(jq -c --argjson b "$(site_backups "${v}")" --arg s "${s}" --argjson v "${v}" --argjson now "${now}" '
+                . + ($b | map({action: "delete", site: $s, kind: "canary", vmid: $v, volid, time, size, age_days: ((($now - .time) / 86400) | floor),
+                               retention: "none", reason: "canaries are not backed up"}))' <<<"${out}")"
+            continue
+        fi
         ret="$(backups_site_retention "${s}")"
         if ! days="$(backups_period_days "${ret}")"; then warn "backups: no usable retention for ${s} (${ret:-none}); nothing planned"; continue; fi
         out="$(jq -c --argjson b "$(site_backups "${v}")" --arg s "${s}" --argjson v "${v}" --arg kind "${kind}" --arg ret "${ret}" \
@@ -133,7 +149,7 @@ backups_delete_one() {
     if ! backups_owned_vmid "${vmid}"; then warn "backups: refused ${volid} (VMID ${vmid} is not a webhost guest)"; return 1; fi
     list="$(site_backups "${vmid}")"
     pos="$(jq -r --arg v "${volid}" 'map(.volid) | index($v) // empty' <<<"${list}")"
-    if [[ -z "${pos}" || "${pos}" -lt "${BACKUPS_MIN_KEEP}" ]]; then warn "backups: refused ${volid} (unknown or among the newest ${BACKUPS_MIN_KEEP})"; return 1; fi
+    if [[ -z "${pos}" || "${pos}" -lt "$(backups_keep "${site}")" ]]; then warn "backups: refused ${volid} (unknown or among the newest kept)"; return 1; fi
     t="$(jq -r --arg v "${volid}" '.[] | select(.volid == $v) | .time' <<<"${list}")"
     age=$(((${BACKUPS_NOW:-$(date +%s)} - t) / 86400))
     ssh -n "${WEBHOST_SSH_OPTS[@]}" "root@${WEBHOST_NODE}" "pvesm free '${volid}'" >/dev/null 2>&1 || { warn "backups: could not delete ${volid}"; return 1; }

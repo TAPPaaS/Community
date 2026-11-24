@@ -254,6 +254,18 @@ canary_remove() {
     rm -rf "${WEBHOST_DECL_DIR:?}/$1"
 }
 
+# canary_no_backup <site> — a canary is rebuilt from its config, so it is not backed up.
+canary_no_backup() {
+    [[ -f "${WEBHOST_CONFIG_DIR}/$1.json" ]] || return 0
+    [[ "$(jq -r '.backup.enabled != false' "${WEBHOST_CONFIG_DIR}/$1.json")" == false ]] && return 0
+    if backup-manager modify "$1" --enabled false >"/home/tappaas/logs/webhost-$1-backup.log" 2>&1 \
+        && backup-manager delete "$1" >>"/home/tappaas/logs/webhost-$1-backup.log" 2>&1; then
+        info "webhost: $1 is not backed up (a canary is rebuilt from its config)"
+    else
+        warn "could not turn off backups for $1 — see /home/tappaas/logs/webhost-$1-backup.log"
+    fi
+}
+
 canary_ensure() {
     local rt="$1" tpl="$2" site="canary-$1" base decl fixture cur
     cur="$(jq -r '.template // empty' "${WEBHOST_DECL_DIR}/${site}/website.json" 2>/dev/null || true)"
@@ -315,6 +327,7 @@ if [[ "$(basename "$0")" == update.sh ]]; then
     for rt in "${WEBHOST_RUNTIMES[@]}"; do
         if in_use "${rt}"; then
             canary_ensure "${rt}" "$(canary_template "${rt}")"
+            canary_no_backup "canary-${rt}"
         elif [[ -f "${WEBHOST_CONFIG_DIR}/canary-${rt}.json" ]]; then
             canary_remove "canary-${rt}"
         fi
