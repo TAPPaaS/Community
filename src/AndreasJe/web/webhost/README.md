@@ -292,10 +292,14 @@ Sites also depend on this module's own `webhost:packages` service, which gives t
 
 Any CI (Forgejo Actions, Woodpecker, GitHub Actions) builds the site and pushes the built output to a release branch, e.g. `release`. The site's `source.ref` points at that branch; webhost picks it up within a minute, inspects and publishes it. Private repositories need a deploy token (below).
 
-Minimal Woodpecker example:
+Minimal Woodpecker example, with a code check before the build:
 
 ```yaml
 steps:
+  check:
+    image: semgrep/semgrep
+    commands:
+      - semgrep scan --config p/security-audit --error
   build:
     image: node:22
     commands:
@@ -310,6 +314,8 @@ steps:
       - git -c user.name=ci -c user.email=ci@localhost commit -qm "release $${CI_COMMIT_SHA}"
       - git push -f "https://ci:$${TOKEN}@$${CI_REPO_CLONE_URL#https://}" release
 ```
+
+The `check` step scans your own code for common security mistakes (input passed unchecked into SQL, pages or shell commands; weak password hashing; secrets in the code) and stops the pipeline on a finding, so nothing reaches the release branch until it is fixed or marked as a false positive. It fetches its rules from the Semgrep registry; [Opengrep](https://github.com/opengrep/opengrep) is an open-source alternative with the same command line. webhost itself does not scan your code (see What is not included).
 
 ### Private repositories
 
