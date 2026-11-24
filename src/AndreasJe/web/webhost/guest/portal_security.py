@@ -20,10 +20,21 @@ def schedule(conf):
 def stale_after(conf):
     """Seconds after which a live release counts as not scanned: one interval plus 12 hours for a late run."""
     return (EVERY_HOURS[schedule(conf)] + 12) * 3600
-REASONS = {"static": "A static site runs no code on the server, so it has no dependencies to scan.",
-           "no-lockfile": "The release has no lockfile (composer.lock, package-lock.json, requirements.txt…), so its dependencies are not known.",
-           "no-scanner": "The scanner is not installed yet; the next webhost update installs it.",
+
+
+REASONS = {"no-dependencies": "No dependencies found: the release has no lockfile and loads no browser library webhost recognises.",
+           "static": "Scanned before browser libraries were checked; the next scan covers them.",
+           "no-lockfile": "Scanned before browser libraries were checked; the next scan covers them.",
+           "no-scanner": "The scanners are not installed yet; the next webhost update installs them.",
            "scan-failed": "The last scan did not finish; the next one tries again."}
+RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+
+
+def _severity(f):
+    if f.get("severity") in RANK:
+        return f["severity"]
+    score = float(f.get("score") or 0)
+    return "critical" if score >= 9 else "high" if score >= 7 else "medium" if score >= 4 else "low"
 
 
 def _n(n, one, many):
@@ -52,6 +63,8 @@ def pills(v):
         return pill("waiting", "not scanned yet")
     if not v.get("scanned"):
         return pill("waiting", "not scanned")
+    if not v.get("packages") and not v.get("findings"):
+        return pill("done", "none found")
     out = ""
     if v.get("critical"):
         out += pill("blocked", f"{v['critical']} critical")
@@ -65,12 +78,15 @@ def pills(v):
 
 
 def _findings(v):
-    fs = sorted((v or {}).get("findings") or [], key=lambda f: -float(f.get("score") or 0))
+    fs = sorted((v or {}).get("findings") or [], key=lambda f: (-RANK[_severity(f)], -float(f.get("score") or 0)))
     if not fs:
         return ""
-    word = {"block": "critical", "warn": "", "accepted": "accepted"}
-    rows = "".join(f"<li>{esc(f.get('package', '?'))} {esc(f.get('version', ''))}<span>{esc(', '.join(f.get('ids') or []))} · CVSS {esc(f.get('score') or 'unknown')}"
-                   f"{' · ' + word[f.get('level')] if word.get(f.get('level')) else ''} · {esc(f.get('file', ''))}</span></li>" for f in fs)
+
+    def how_bad(f):
+        sev = _severity(f) + (" (browser library)" if f.get("rule") == "vulnerable-browser-library" else "")
+        return (f"CVSS {esc(f['score'])} · {esc(sev)}" if f.get("score") else esc(sev)) + (" · accepted" if f.get("level") == "accepted" else "")
+    rows = "".join(f"<li>{esc(f.get('package', '?'))} {esc(f.get('version', ''))}<span>{esc(', '.join(f.get('ids') or []))} · {how_bad(f)}"
+                   f" · {esc(f.get('file', ''))}</span></li>" for f in fs)
     return f"<details style='font-size:13px'><summary>Show {'the finding' if len(fs) == 1 else f'all {len(fs)} findings'}</summary><ul class='files'>{rows}</ul></details>"
 
 
@@ -86,9 +102,11 @@ def site_card(name, v):
         body = "<p class='small mute'>Not scanned yet. The live release is scanned on a schedule and after each new release.</p>"
     elif not v.get("scanned"):
         body = f"<p class='small'>{esc(REASONS.get(v.get('reason'), 'Not scanned.'))}</p>"
+    elif not v.get("packages") and not v.get("findings"):
+        body = f"<p class='small'>{esc(REASONS['no-dependencies'])}</p>"
     elif v.get("critical"):
         body = (f"<p>{_n(v['critical'], 'known critical vulnerability', 'known critical vulnerabilities')} in the live release. The site keeps serving it. "
-                "Update the dependency and release again; a new release with it is blocked at inspection.</p>")
+                "Update the dependency or library and release again.</p>")
     elif v.get("high") or v.get("other"):
         body = "<p>Known vulnerabilities below the critical level. Worth updating at the next release.</p>"
     else:
@@ -165,13 +183,16 @@ def security(h, who):
     sites = _sites(h)
     owners = len({s.get("owner") for s in sites}) > 1
     head = ('<div><h1><b>Security.</b> What is known about what your sites run.</h1>'
-            f'<p class="sub">Read-only. Every new release is inspected before it goes live, and every live release is scanned again {WHEN[schedule(h.server.conf)]} against the OSV vulnerability database.</p></div>')
+            f'<p class="sub">Read-only. Every new release is inspected before it goes live, and every live release is scanned again {WHEN[schedule(h.server.conf)]} '
+            'against current vulnerability data: OSV for lockfile dependencies, RetireJS for browser libraries.</p></div>')
     rows, crit = "", 0
     for s in sorted(sites, key=lambda s: (-int((vulns(s["name"]) or {}).get("critical") or 0), s["name"])):
         name, v = s["name"], vulns(s["name"])
         crit += bool(v and v.get("critical"))
         who_line = f" · {esc(s.get('owner') or '')}" if owners else ""
-        if v and v.get("scanned"):
+        if v and v.get("scanned") and not v.get("packages") and not v.get("findings"):
+            line = f"{esc(REASONS['no-dependencies'])} Checked {ago(v.get('checked'))}."
+        elif v and v.get("scanned"):
             line = f"revision <span class='mono'>{esc(str(v.get('rev') or '')[:12])}</span> · checked {ago(v.get('checked'))}{_sbom_link(name, v)}"
         elif v:
             line = esc(REASONS.get(v.get("reason"), "Not scanned.")) + _sbom_link(name, v)
@@ -190,14 +211,19 @@ def security(h, who):
     locks = "".join(f"<dt class='mono'>{esc(x.get('runtime'))}</dt><dd>{esc(x.get('lock') or 'no lock')}"
                     f"{_age(x)}</dd>" for x in hl.get("snapshots") or [])
     covered = ("<section class='card' aria-labelledby='cov'><h2 id='cov'>What is covered</h2><ul class='plain'>"
-               "<li><b>Dependencies of each release</b><span class='src'>From its lockfiles (composer.lock, package-lock.json, yarn.lock, requirements.txt, poetry.lock…). "
+               "<li><b>Dependencies of each release</b><span class='src'>From its lockfiles (composer.lock, package-lock.json, yarn.lock, requirements.txt, poetry.lock…), "
+               "for sites that run code on the server. "
                f"Scanned when a release comes in and {WHEN[schedule(h.server.conf)]} (Settings).</span></li>"
-               "<li><b>New releases</b><span class='src'>A dependency with CVSS 9 or higher blocks the release at inspection; the site keeps its last good one.</span></li>"
+               "<li><b>Browser libraries</b><span class='src'>jQuery, Bootstrap, Angular and many more, in every site, static ones included: found in the release&rsquo;s "
+               ".js files by their version signatures, and in the scripts its pages load from a CDN by their address.</span></li>"
+               "<li><b>New releases</b><span class='src'>A dependency with CVSS 9 or higher blocks the release at inspection; the site keeps its last good one. "
+               "A vulnerable browser library only warns: the owner decides.</span></li>"
                "<li><b>Live releases</b><span class='src'>A critical vulnerability published later does not stop the site. It shows here, on the site&rsquo;s page and under Needs a person, and raises an alert.</span></li>"
                "<li><b>Operating system and runtimes</b><span class='src'>Debian packages, security updates included, come from a daily snapshot that is tried on a canary before any site gets it."
                + (f"</span><dl class='kv' style='margin-top:6px'>{locks}</dl></li>" if locks else "</span></li>")
-               + "<li><b>SBOM</b><span class='src'>CycloneDX 1.5, one per live release, listing its dependencies. It does not list the container&rsquo;s operating system packages.</span></li>"
-               "<li><b>Not scanned</b><span class='src'>Static sites (no server code) and WordPress, which updates its own code, plugins and themes.</span></li></ul></section>")
+               + "<li><b>SBOM</b><span class='src'>CycloneDX 1.5, one per live release, listing its dependencies and browser libraries. It does not list the container&rsquo;s operating system packages.</span></li>"
+               "<li><b>Not covered</b><span class='src'>WordPress, which updates its own code, plugins and themes; libraries bundled into a site&rsquo;s own scripts without a version signature; "
+               "scripts added by a page at run time.</span></li></ul></section>")
     body = (CSS + f'<div class="adm" style="display:contents">{head}{call}<div class="cols"><section class="card wide" aria-labelledby="live"><h2 id="live">Live releases</h2>{body_list}</section>'
             f'<aside class="aside">{covered}</aside></div></div>')
     h.send(200, page("Security", who["user"], body, nav="security", crumbs=[("Administration", "/admin/settings"), ("Security", None)], admin=True))

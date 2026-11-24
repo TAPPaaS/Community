@@ -80,9 +80,9 @@ check("health-first-scan-pending", "not scanned yet" in card and "card attn" not
 # calm: a scanned app and a static page
 wj(f"{WORK}/inspect/app.vulns.json", vuln(high=1))
 wj(f"{WORK}/inspect/app.sbom.json", {"bomFormat": "CycloneDX", "components": []})
-wj(f"{WORK}/inspect/page.vulns.json", vuln(scanned=False, reason="static", packages=0))
+wj(f"{WORK}/inspect/page.vulns.json", vuln(reason="no-dependencies", packages=0))
 body = text(run(h.admin_security, root)["body"])
-check("security-calm", "No live release has a known critical vulnerability" in body and "1 high" in body and "static site runs no code" in body)
+check("security-calm", "No live release has a known critical vulnerability" in body and "1 high" in body and "No dependencies found" in body and "none found" in body and "Browser libraries" in body)
 check("security-sbom-link", "href='/sites/app/sbom'" in out["body"] and "/sites/page/sbom" not in out["body"])
 card = S.health_card(h, NOW)
 check("health-calm", "card attn" not in card and "With dependencies scanned" in text(card) and "/admin/security" in card)
@@ -100,7 +100,12 @@ run(h.detail, ann, "app")
 check("site-status-says-vulnerable", "known critical vulnerability" in text(out["body"]).split("Dependencies")[0] and "Nothing needs doing" not in out["body"])
 check("site-dependencies-card", "Dependencies" in out["body"] and "1 critical" in out["body"] and "/sites/app/sbom" in out["body"])
 run(h.detail, ann, "page")
-check("static-site-card-explains", "static site runs no code" in text(out["body"]))
+check("static-site-card-explains", "No dependencies found" in text(out["body"]))
+lib = {"level": "warn", "rule": "vulnerable-browser-library", "file": "index.html → https://cdn.example/jquery/2.1.3/jquery.min.js", "detail": "jquery 2.1.3",
+       "ids": ["CVE-2020-11022"], "package": "jquery", "version": "2.1.3", "severity": "medium"}
+wj(f"{WORK}/inspect/page.vulns.json", dict(vuln(packages=1), findings=[lib], other=1))
+run(h.detail, ann, "page")
+check("browser-library-shown", "jquery 2.1.3" in text(out["body"]) and "medium (browser library)" in text(out["body"]) and "1 lower" in text(out["body"]))
 
 # stale scan
 wj(f"{WORK}/inspect/app.vulns.json", vuln(checked=NOW - 3 * 86400))

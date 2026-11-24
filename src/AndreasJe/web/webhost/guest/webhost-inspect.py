@@ -8,17 +8,20 @@ A finding of level "block" stops the release unless its rule or id is accepted
 
 Usage: webhost-inspect.py <dir> <template> <runtime> [accepted,ids,...]
        webhost-inspect.py --vulns <dir> <runtime> <accepted,ids,...|-> <sbom-file>
-The second form is the nightly scan of a live release: its dependencies only, as
+The second form is the scheduled scan of a live release: its lockfile dependencies
+(OSV-Scanner) and the browser libraries in its .js files (RetireJS's database), as
 {"scanned", "reason", "packages", "findings", "critical", "high", "other", "accepted"},
-and a CycloneDX SBOM of them written to <sbom-file> (removed when there is none).
+and a CycloneDX SBOM of both written to <sbom-file> (removed when there is none).
 """
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 
 MAX_FILE = 100 * 1024 * 1024          # one file
 MAX_TOTAL = 2 * 1024 * 1024 * 1024    # the whole release
@@ -39,6 +42,13 @@ SECRETS = [
 TEXT_SCAN_LIMIT = 2 * 1024 * 1024     # only the first 2 MB of a file is read for patterns
 SKIP_DIRS = {"node_modules", "vendor", ".git"}
 OSV = os.environ.get("WEBHOST_OSV", "/usr/local/bin/osv-scanner")
+RETIRE_DB = os.environ.get("WEBHOST_RETIRE_DB", "/var/lib/webhost/jsrepository.json")
+VERSION_RX = r"[0-9][0-9.a-z_\-]+"   # RetireJS's §§version§§
+BROWSER_BUDGET = 120                  # seconds for the browser library check of one release
+SEVERITIES = ("low", "medium", "high", "critical")
+PAGE_FILES = re.compile(r"\.(html?|php|twig|tpl)$", re.I)
+NPM_CDN = re.compile(r"/(?:npm/)?((?:@[^/@]+/)?[^/@]+)@([0-9][0-9.a-z_\-]*)/")   # jsDelivr, unpkg: /npm/<package>@<version>/
+SCRIPT_SRC = re.compile(r"<script\b[^>]*?\bsrc\s*=\s*[\"']([^\"'>\s]+)", re.I)
 
 
 def finding(level, rule, path, detail):
@@ -138,7 +148,148 @@ def dependencies(root, findings):
                 level = "block" if score >= 9.0 else "warn"
                 findings.append(finding(level, "vulnerable-dependency", source,
                                         f"{name} {version}: {', '.join(ids)} (CVSS {score or 'unknown'})")
-                                | {"ids": ids, "package": name, "version": version, "score": score})
+                                | {"ids": ids, "package": name, "version": version, "score": score, "severity": severity(score)})
+
+
+def severity(score):
+    return "critical" if score >= 9.0 else "high" if score >= 7.0 else "medium" if score >= 4.0 else "low"
+
+
+# ── browser libraries: RetireJS's database of library signatures and their known vulnerabilities ──
+
+def _comparable(part):
+    return int(part) if part.isdigit() else (part or 0)
+
+
+def at_or_above(a, b):
+    """RetireJS's version order: parts split on . and -, numbers compared as numbers, a number ranks above a word."""
+    pa, pb = re.split(r"[.\-]", a), re.split(r"[.\-]", b)
+    for i in range(max(len(pa), len(pb))):
+        x = _comparable(pa[i] if i < len(pa) else "")
+        y = _comparable(pb[i] if i < len(pb) else "")
+        if type(x) is not type(y):
+            return isinstance(x, int)
+        if x != y:
+            return x > y
+    return True
+
+
+def load_libraries():
+    """The compiled signatures of every library in the database, or None when it is not there."""
+    try:
+        with open(RETIRE_DB, encoding="utf-8") as fh:
+            db = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    libs = []
+    for name, lib in db.items():
+        if name == "retire-example" or not isinstance(lib, dict):
+            continue
+        ex = lib.get("extractors") or {}
+
+        def compiled(key):
+            out = []
+            for rx in ex.get(key) or []:
+                try:
+                    out.append(re.compile(rx.replace("§§version§§", VERSION_RX)))
+                except (re.error, AttributeError):
+                    pass
+            return out
+        libs.append({"name": name, "npm": lib.get("npmname"), "filename": compiled("filename"), "uri": compiled("uri"),
+                     "content": compiled("filecontent"), "hashes": ex.get("hashes") or {}, "vulns": lib.get("vulnerabilities") or []})
+    return libs
+
+
+def _version(m):
+    v = next((g for g in m.groups() if g), "") if m else ""
+    return v.rstrip(".-_")
+
+
+def _match(lib, subjects, digest=None):
+    v = lib["hashes"].get(digest, "") if digest else ""
+    for key, subject in subjects:
+        for rx in lib[key]:
+            if v:
+                return v
+            v = _version(rx.search(subject))
+    return v
+
+
+def browser_libraries(root, libs):
+    """{(name, version, file): library} for the known libraries in the release's .js files and in the scripts its pages
+    load from elsewhere (a CDN's <script src>, matched by its address); and whether the walk finished."""
+    found, start = {}, time.monotonic()
+    by_npm = {**{lib["name"]: lib for lib in libs}, **{lib["npm"]: lib for lib in libs if lib.get("npm")}}
+    for path in walk(root):
+        rel = os.path.relpath(path, root)
+        js, page = path.endswith(".js"), PAGE_FILES.search(path)
+        if set(rel.split(os.sep)) & SKIP_DIRS or not (js or page) or os.path.islink(path) or not os.path.isfile(path):
+            continue
+        if time.monotonic() - start > BROWSER_BUDGET:
+            return found, False
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read(TEXT_SCAN_LIMIT)
+        except OSError:
+            continue
+        text = data.decode("latin-1")
+        if js:
+            subjects = (("filename", os.path.basename(path)), ("uri", "/" + rel.replace(os.sep, "/")), ("content", text))
+            digest = hashlib.sha1(data).hexdigest()
+            for lib in libs:
+                v = _match(lib, subjects, digest)
+                if v and v[0].isdigit():
+                    found[(lib["name"], v, rel)] = lib
+            continue
+        for url in sorted(set(SCRIPT_SRC.findall(text))):
+            if not url.startswith(("http://", "https://", "//")):
+                continue
+            addr = url.split("?")[0].split("#")[0]
+            subjects = (("uri", addr), ("filename", addr.rsplit("/", 1)[-1]))
+            for lib in libs:
+                v = _match(lib, subjects)
+                if v and v[0].isdigit():
+                    found[(lib["name"], v, f"{rel} → {addr}")] = lib
+            m = NPM_CDN.search(addr)
+            if m and m.group(1) in by_npm:
+                lib = by_npm[m.group(1)]
+                found[(lib["name"], m.group(2).rstrip(".-_"), f"{rel} → {addr}")] = lib
+    return found, True
+
+
+def browser_findings(found, level_for):
+    """One finding per known vulnerability of each library version found, with every place it is used; level_for(severity) gives its level."""
+    out, where = [], {}
+    for (name, version, rel), lib in sorted(found.items()):
+        where.setdefault((name, version), (lib, []))[1].append(rel)
+    for (name, version), (lib, places) in sorted(where.items()):
+        rel = places[0] + (f" and {len(places) - 1} more" if len(places) > 1 else "")
+        for vu in lib["vulns"]:
+            if vu.get("atOrAbove") and not at_or_above(version, vu["atOrAbove"]):
+                continue
+            if vu.get("below") and at_or_above(version, vu["below"]):
+                continue
+            ident = vu.get("identifiers") or {}
+            ids = list(ident.get("CVE") or []) + ([ident["githubID"]] if ident.get("githubID") else [])
+            ids = ids or [f"{name}<{vu.get('below', '?')}"]
+            sev = vu.get("severity") if vu.get("severity") in SEVERITIES else "medium"
+            summary = str(ident.get("summary") or "").strip()
+            detail = f"{name} {version}: {', '.join(ids)} ({sev})" + (f": {summary[:160]}" if summary else "")
+            out.append(finding(level_for(sev), "vulnerable-browser-library", rel, detail)
+                       | {"ids": ids, "package": name, "version": version, "severity": sev, "files": places[:20]})
+    return out
+
+
+def browser(root, findings):
+    """Release inspection: known vulnerabilities in browser libraries only warn; the site's owner decides."""
+    libs = load_libraries()
+    if libs is None:
+        findings.append(finding("warn", "browser-scan-unavailable", ".", "the browser library database is not installed"))
+        return
+    found, complete = browser_libraries(root, libs)
+    findings.extend(browser_findings(found, lambda sev: "warn"))
+    if not complete:
+        findings.append(finding("warn", "browser-scan-unavailable", ".", f"stopped after {BROWSER_BUDGET} s; the rest of the release was not checked"))
 
 
 def accept(findings, accepted):
@@ -148,7 +299,7 @@ def accept(findings, accepted):
 
 
 def sbom(root, out):
-    """A CycloneDX SBOM of the release's dependencies; the number of components, 0 when there is none."""
+    """A CycloneDX SBOM of the release's lockfile dependencies; the number of components, 0 when there is none."""
     try:
         subprocess.run([OSV, "scan", "source", "--recursive", "--format", "cyclonedx-1-5", "--output-file", out, root],
                        capture_output=True, timeout=300)
@@ -161,32 +312,65 @@ def sbom(root, out):
     return n
 
 
+def sbom_add(out, found):
+    """Add the browser libraries found to the SBOM, creating it when the release has no lockfile; the number added."""
+    libs = {}
+    for (name, version, rel), lib in found.items():
+        libs.setdefault((name, version), {"npm": lib.get("npm"), "files": []})["files"].append(rel)
+    if not libs:
+        return 0
+    try:
+        with open(out, encoding="utf-8") as fh:
+            bom = json.load(fh)
+    except (OSError, ValueError):
+        bom = {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
+               "metadata": {"timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "tools": [{"name": "webhost-inspect"}]}}
+    comps = bom.setdefault("components", [])
+    for (name, version), info in sorted(libs.items()):
+        c = {"type": "library", "name": info["npm"] or name, "version": version, "bom-ref": f"browser:{name}@{version}",
+             "properties": [{"name": "webhost:found-in", "value": f} for f in sorted(info["files"])[:20]]}
+        if info["npm"]:
+            c["purl"] = f"pkg:npm/{info['npm']}@{version}"
+        comps.append(c)
+    with open(out, "w", encoding="utf-8") as fh:
+        json.dump(bom, fh)
+    return len(libs)
+
+
 def vulns(root, runtime, accepted, out):
-    """The nightly scan of a live release: known vulnerabilities in its dependencies, and its SBOM."""
+    """The scheduled scan of a live release: known vulnerabilities in its lockfile dependencies and browser libraries, and its SBOM."""
     res = {"scanned": False, "reason": None, "packages": 0, "findings": []}
-    if runtime == "static":
-        res["reason"] = "static"
-    elif not has_lockfile(root):
-        res["reason"] = "no-lockfile"
-    elif not shutil.which(OSV) and not os.access(OSV, os.X_OK):
-        res["reason"] = "no-scanner"
-    else:
-        found = []
-        dependencies(root, found)
-        if any(f["rule"] == "dependency-scan-unavailable" for f in found):
-            res["reason"] = "scan-failed"
+    findings, ran, failed = [], False, False
+    libs = load_libraries()
+    found = {}
+    if libs is not None:
+        found, complete = browser_libraries(root, libs)
+        findings += browser_findings(found, lambda sev: "block" if sev == "critical" else "warn")
+        ran, failed = True, not complete
+    osv = shutil.which(OSV) or os.access(OSV, os.X_OK)
+    lock = runtime != "static" and has_lockfile(root)
+    if lock and osv:
+        deps = []
+        dependencies(root, deps)
+        if any(f["rule"] == "dependency-scan-unavailable" for f in deps):
+            failed = True
         else:
-            res["scanned"] = True
-            accept(found, accepted)
-            res["findings"] = found
-    res["packages"] = sbom(root, out) if res["reason"] not in ("no-scanner", "scan-failed") and has_lockfile(root) else 0
-    if not res["packages"] and os.path.exists(out):
+            ran = True
+            findings += deps
+    accept(findings, accepted)
+    res["findings"] = findings
+    res["scanned"] = ran
+    n = sbom(root, out) if has_lockfile(root) and osv else 0
+    if not n and os.path.exists(out):
         os.remove(out)
-    fs = res["findings"]
+    res["packages"] = n + sbom_add(out, found)
+    res["reason"] = "scan-failed" if failed else (None if ran and res["packages"] else "no-dependencies" if ran else "no-scanner")
+    fs = [f for f in findings if f["level"] != "accepted"]
+    rank = lambda f: f.get("severity") or severity(float(f.get("score") or 0))
     res["critical"] = sum(f["level"] == "block" for f in fs)
-    res["accepted"] = sum(f["level"] == "accepted" for f in fs)
-    res["high"] = sum(f["level"] == "warn" and f.get("score", 0) >= 7.0 for f in fs)
-    res["other"] = sum(f["level"] == "warn" and f.get("score", 0) < 7.0 for f in fs)
+    res["accepted"] = sum(f["level"] == "accepted" for f in findings)
+    res["high"] = sum(f["level"] == "warn" and rank(f) == "high" for f in fs)
+    res["other"] = sum(f["level"] == "warn" and rank(f) in ("medium", "low") for f in fs)
     return res
 
 
@@ -205,6 +389,7 @@ def main():
     patterns(root, findings)
     if runtime != "static":
         dependencies(root, findings)
+    browser(root, findings)
     accept(findings, accepted)
     verdict = "block" if any(f["level"] == "block" for f in findings) else "pass"
     print(json.dumps({"verdict": verdict, "findings": findings}))

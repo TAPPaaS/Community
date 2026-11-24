@@ -81,15 +81,19 @@ with open(f"{WORK}/inspect/portfolio.history.jsonl", "w") as fh:
 open(f"{WORK}/inspect/portfolio.fetched", "w").close()
 # the nightly scan of live releases (portal_security): a static site, a PHP app with one high finding, a Node.js app with none
 _ts = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
-for _s, _v in {"portfolio": {"scanned": False, "reason": "static", "packages": 0, "findings": []},
-               "docs": {"scanned": False, "reason": "static", "packages": 0, "findings": []},
+for _s, _v in {"portfolio": {"scanned": True, "reason": None, "packages": 3, "findings": [
+                   {"level": "warn", "rule": "vulnerable-browser-library", "file": "about.html → https://cdnjs.example/ajax/libs/jquery/2.1.3/jquery.min.js and 6 more",
+                    "detail": "jquery 2.1.3: CVE-2020-11022 (medium)", "ids": ["CVE-2020-11022", "GHSA-gxr4-xjj5-5px2"], "package": "jquery", "version": "2.1.3", "severity": "medium"},
+                   {"level": "warn", "rule": "vulnerable-browser-library", "file": "about.html → https://cdnjs.example/ajax/libs/jquery/2.1.3/jquery.min.js and 6 more",
+                    "detail": "jquery 2.1.3: end of life (low)", "ids": ["jquery<2.999.999"], "package": "jquery", "version": "2.1.3", "severity": "low"}]},
+               "docs": {"scanned": True, "reason": "no-dependencies", "packages": 0, "findings": []},
                "shop": {"scanned": True, "reason": None, "packages": 34, "findings": [
                    {"level": "warn", "rule": "vulnerable-dependency", "file": "composer.lock", "detail": "guzzlehttp/guzzle 7.4.0: GHSA-q559-8m2m-g699 (CVSS 7.5)",
                     "ids": ["GHSA-q559-8m2m-g699"], "package": "guzzlehttp/guzzle", "version": "7.4.0", "score": 7.5}]},
                "api": {"scanned": True, "reason": None, "packages": 87, "findings": []}}.items():
     _v.update(rev="8890f8fd3bcb87a3cfa23442bb97999ebf7e9b8b", checked=_ts(now - 5 * 3600), accepted=0,
-              critical=sum(f["level"] == "block" for f in _v["findings"]), high=sum(f["level"] == "warn" and f["score"] >= 7 for f in _v["findings"]),
-              other=sum(f["level"] == "warn" and f["score"] < 7 for f in _v["findings"]))
+              critical=sum(f["level"] == "block" for f in _v["findings"]), high=sum(f["level"] == "warn" and f.get("score", 0) >= 7 for f in _v["findings"]),
+              other=sum(f["level"] == "warn" and f.get("score", 0) < 7 for f in _v["findings"]))
     wj(f"{WORK}/inspect/{_s}.vulns.json", _v)
     if _v["packages"]:
         wj(f"{WORK}/inspect/{_s}.sbom.json", {"bomFormat": "CycloneDX", "specVersion": "1.5", "components": []})

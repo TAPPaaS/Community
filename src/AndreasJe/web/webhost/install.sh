@@ -72,6 +72,18 @@ if [[ -n "${v}" ]] && ! /usr/local/bin/osv-scanner --version 2>/dev/null | grep 
     fi
     rm -f /tmp/osv-scanner
 fi
+
+# RetireJS's database of browser libraries and their known vulnerabilities (data only, read by
+# webhost-inspect); a failed fetch or an unreadable file keeps the previous copy.
+install -d -m 0755 /var/lib/webhost
+db=/var/lib/webhost/jsrepository.json
+if curl -fsSL --max-time 60 -o "${db}.new" https://raw.githubusercontent.com/RetireJS/retire.js/master/repository/jsrepository-v4.json \
+    && python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); sys.exit(0 if isinstance(d.get("jquery"), dict) and len(d) > 20 else 1)' "${db}.new"; then
+    chmod 0644 "${db}.new" && mv "${db}.new" "${db}"
+else
+    echo "browser library database: download failed or unreadable; keeping the installed one" >&2
+fi
+rm -f "${db}.new"
 EOF
 pct_push "${NODE}" "${VMID}" "${SCRIPT_DIR}/guest/acng.conf" /etc/apt-cacher-ng/acng.conf
 pct_push "${NODE}" "${VMID}" "${SCRIPT_DIR}/guest/Caddyfile" /etc/caddy/Caddyfile

@@ -8,7 +8,7 @@ Websites on TAPPaaS: each site in its own locked-down container, published by pu
 
 | Version | Status | Maintainer | Stack |
 |---|---|---|---|
-| 0.17.0 | Production | @AndreasJe | web-hosting |
+| 0.18.0 | Production | @AndreasJe | web-hosting |
 
 <p>
   <img src="docs/screenshots/dashboard.png" alt="The Sites dashboard: visitors right now, the week's numbers and a world map of where visitors come from" width="76%">
@@ -170,10 +170,12 @@ In the site's declaration:
 Three layers keep sites patched and their releases known:
 
 - **Operating system and runtimes.** Sites install Debian packages, security updates included, from a dated snapshot. Each night a newer snapshot is tried on a canary (a stopped test site on the heaviest template in use for its runtime) and promoted only if its tests pass; sites then take it in their own update. A security fix typically reaches sites within a day or two, and only after a test site ran it. A failed canary keeps the old snapshot and raises an alert.
-- **Every new release.** Inspected before it can go live: a dependency with a known critical vulnerability (CVSS 9 or higher, OSV-Scanner over the lockfiles) blocks it, as do web shells, leaked secrets and server code in a static site.
-- **Every live release, on a schedule.** Each live release's dependencies are scanned again against current vulnerability data: daily at 05:30 by default, or every 6 or 12 hours, or weekly (Settings, Vulnerability scan). A newly known critical vulnerability does not stop the site: it shows on the site's page, under Needs a person and on Administration, Security, and raises an alert (`vulnerability-found`). Owners update the dependency and release again, or accept the advisory with `inspection.accept`.
+- **Every new release.** Inspected before it can go live: a dependency with a known critical vulnerability (CVSS 9 or higher, OSV-Scanner over the lockfiles) blocks it, as do web shells, leaked secrets and server code in a static site. A browser library with a known vulnerability (old jQuery, Bootstrap…) only warns.
+- **Every live release, on a schedule.** Each live release's dependencies and browser libraries are scanned again against current vulnerability data: daily at 05:30 by default, or every 6 or 12 hours, or weekly (Settings, Vulnerability scan). A newly known critical vulnerability does not stop the site: it shows on the site's page, under Needs a person and on Administration, Security, and raises an alert (`vulnerability-found`). Owners update the dependency and release again, or accept the advisory with `inspection.accept`.
 
-Each live release with dependencies has an SBOM (CycloneDX 1.5) of them, downloadable from the site's page. It does not list the container's operating system packages; those follow the runtime's snapshot, whose age Health and Security show. Static sites (no server code) and WordPress (which updates its own code, plugins and themes) are not scanned.
+**Browser libraries** are checked in every site, static ones included, with RetireJS's open database of library signatures and their advisories: in the release's own `.js` files by their version signature, and in the scripts its pages load from a CDN (`<script src>`) by their address. Libraries bundled into a site's own scripts without a version signature are not recognised.
+
+Each live release has an SBOM (CycloneDX 1.5) of its lockfile dependencies and browser libraries, downloadable from the site's page. It does not list the container's operating system packages; those follow the runtime's snapshot, whose age Health and Security show. WordPress, which updates its own code, plugins and themes, is not scanned.
 
 <img src="docs/screenshots/security.png" alt="Administration, Security: each live release with its known vulnerabilities, revision, scan time and SBOM, and what is covered" width="100%">
 

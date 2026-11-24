@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Version** | 0.17 (module version 0.17.0) |
+| **Version** | 0.18 (module version 0.18.0) |
 | **Date** | 2026-11-24 |
 | **Status** | Production: built and tested on a TAPPaaS cluster |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships |
 | **Builds on** | ADR-007b (Apps), ADR-007f (Manager → Controller → Service), ADR-020 (declared-field changes), ADR-023 (proxy access rules), ADR-035 (module managers), ADR-038 (declarations; under review), ADR-039 (alert rules), ADR-044 (deployment sizes) |
-| **Changelog** | v0.17 (2026-11-24): the decision record is rewritten as this specification; the vulnerability scan's schedule is a setting (D30); module status Production. v0.16: nightly vulnerability scan, SBOMs and the Security page (D30). v0.15: documents tidied. v0.14: environments (D29). v0.13: backups deleted by retention; canaries not backed up (D28). v0.12: Administration pages (D28). v0.11: growth limits on sites (D11). v0.10: core's journal client (D11); crawlers built (D27). v0.9: fallbacks brought up to date with core. v0.8: crawlers (D27). v0.7: portal dashboard design (D24). v0.6: analytics insertion; first schema from the release (D25, D26). v0.5: visitor analytics (D25). v0.4: readable portal (D24). v0.3: data folders, PHP-FPM reload, deploy target (D21–D23). v0.2: site portal, release inspection (D17, D18). v0.1: first version. |
+| **Changelog** | v0.18 (2026-11-24): browser libraries are scanned in every release, static ones included, and listed in the SBOM (D30); the portal shows a site's real state. v0.17 (2026-11-24): the decision record is rewritten as this specification; the vulnerability scan's schedule is a setting (D30); module status Production. v0.16: nightly vulnerability scan, SBOMs and the Security page (D30). v0.15: documents tidied. v0.14: environments (D29). v0.13: backups deleted by retention; canaries not backed up (D28). v0.12: Administration pages (D28). v0.11: growth limits on sites (D11). v0.10: core's journal client (D11); crawlers built (D27). v0.9: fallbacks brought up to date with core. v0.8: crawlers (D27). v0.7: portal dashboard design (D24). v0.6: analytics insertion; first schema from the release (D25, D26). v0.5: visitor analytics (D25). v0.4: readable portal (D24). v0.3: data folders, PHP-FPM reload, deploy target (D21–D23). v0.2: site portal, release inspection (D17, D18). v0.1: first version. |
 
 This specification says what the module does and the rules it keeps. How each part is built is in [DESIGN.md](DESIGN.md); installing and operating it is in [INSTALL.md](INSTALL.md); what users get is in [README.md](README.md). Section headings carry the decision ids (D1–D30) that code comments and the other documents refer to; the index is in section 22.
 
@@ -97,7 +97,7 @@ git push / upload ──► webhost container                      site containe
 | MongoDB | Percona Server for MongoDB 8.0, through the webhost cache, key pinned in the module |
 | WordPress, wp-cli | upstream releases, pinned per runtime lock, vendor checksum verified |
 | Package cache | apt-cacher-ng in the webhost container |
-| Inspection, scanning, SBOM | OSV-Scanner, latest release, verified against its published SHA-256 list on every webhost update |
+| Inspection, scanning, SBOM | OSV-Scanner, latest release, verified against its published SHA-256 list on every webhost update; RetireJS's browser library database (`jsrepository-v4.json`, data only), fetched on every webhost update, the previous copy kept when a fetch fails |
 | Visitor analytics | Umami from nixpkgs (built on the mothership, copied as a closure), PostgreSQL from Debian |
 | Journal shipping | core's journal client (Alloy, `logging:logs`), version pinned by core |
 
@@ -234,20 +234,22 @@ Each new revision of a site's ref is inspected; only a pass is published to the 
 | secrets: private keys, AWS, GitHub, Slack, Stripe keys | |
 | a dependency with a known vulnerability of CVSS 9 or higher, found by OSV-Scanner in the lockfiles | |
 
-Lockfiles scanned: `composer.lock`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `requirements.txt`, `poetry.lock`, `uv.lock`, `Pipfile.lock`. `node_modules` and `vendor` are covered by the dependency scan, not the pattern scan. Static sites are not dependency-scanned (they run no server code). A block logs `inspection-blocked site=… rules=…` and raises an alert.
+Lockfiles scanned: `composer.lock`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `requirements.txt`, `poetry.lock`, `uv.lock`, `Pipfile.lock`. `node_modules` and `vendor` are covered by the dependency scan, not the pattern scan. Static sites are not lockfile-scanned (they run no server code). A block logs `inspection-blocked site=… rules=…` and raises an alert.
+
+**Browser libraries** (every site, static ones included): the release's `.js` files are matched against RetireJS's library signatures (file name, path, content, hash), and the scripts its pages (`.html`, `.htm`, `.php`, `.twig`, `.tpl`) load from elsewhere (`<script src>`) by their address, including `package@version` paths on npm CDNs. A known vulnerability in a browser library only warns at inspection, whatever its severity: it runs in the visitor's browser, and the owner decides. `node_modules` and `vendor` are left to the lockfile scan; one release gets at most 120 seconds.
 
 ### 8.3 Scheduled scan of live releases (D30)
 
 This extends inspection (8.2), which judges a release once, when it comes in.
 
-- On a schedule, and after each revision it publishes, the webhost container scans every site's live release (the served revision) against current vulnerability data, with the same lockfiles, levels and accepted findings as inspection.
+- On a schedule, and after each revision it publishes, the webhost container scans every site's live release (the served revision) against current vulnerability data, with the same lockfiles and accepted findings as inspection, and its browser libraries. A browser library advisory rated critical counts as critical here.
 - A finding does not stop the site. A newly known critical vulnerability (CVSS 9 or higher, not accepted) logs `vulnerability-found site=… ids=…` once per advisory and raises an alert. The site's page and the home page show it, and the owner updates the dependency and releases again; that release is inspected as usual.
 - The schedule is `security.scanEvery` in the manager declaration: `6h`, `12h`, `daily` (05:30, the default) or `weekly` (Mondays 05:30). Installers set it under Settings; it is applied to the container at once.
 - Results are in `/srv/webhost/inspect/<site>.vulns.json`.
 
 ### 8.4 SBOM and accepted findings (D30, D18)
 
-- Each live release with dependencies has a CycloneDX 1.5 SBOM of them (`/srv/webhost/inspect/<site>.sbom.json`), written by the same scan. Owners and installers download it from the site's page. It lists the release's dependencies, not the container's operating system packages, which follow the runtime's lock.
+- Each live release with dependencies or browser libraries has a CycloneDX 1.5 SBOM of them (`/srv/webhost/inspect/<site>.sbom.json`), written by the same scan: OSV-Scanner's components for the lockfiles, plus one component per browser library version found (with an npm package URL when the library has one, and where it was found). Owners and installers download it from the site's page. It does not list the container's operating system packages, which follow the runtime's lock.
 - `inspection.accept` in a site's declaration lists rule names or advisory ids accepted on purpose. Accepted findings are shown as accepted and do not block or count as critical.
 
 ## 9. Network and isolation
@@ -500,7 +502,8 @@ Rules are events and states, never `absent`: a stopped canary would otherwise al
 
 ### 18.2 Known limitations
 
-- Static sites and WordPress are not dependency-scanned; WordPress updates its own core, plugins and themes from `wordpress.org`.
+- WordPress is not scanned; it updates its own core, plugins and themes from `wordpress.org`.
+- Browser libraries bundled into a site's own scripts without a version signature, and scripts a page adds at run time, are not recognised.
 - Operating system packages are kept current by snapshot, not checked per advisory; a halted wave keeps a runtime's sites on the older lock until a newer snapshot is promoted.
 - Crawler verification depends on operators publishing their address ranges.
 - One hostname per site; no redirects or extra hostnames until the platform offers them.

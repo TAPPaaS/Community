@@ -311,8 +311,8 @@ case "$*" in
 esac
 SH
 chmod +x "${M}/bin/osv-scanner"; export WEBHOST_OSV="${M}/bin/osv-scanner"
-expect "a static live release is not scanned, and has no SBOM" \
-    "[[ \$(jq -r '.scanned,.reason' '${M}/inspect/up1.vulns.json' | tr '\n' ' ') == 'false static ' && ! -e '${M}/inspect/up1.sbom.json' ]]"
+expect "without the scanners a live release is not scanned, and has no SBOM" \
+    "[[ \$(jq -r '.scanned,.reason' '${M}/inspect/up1.vulns.json' | tr '\n' ' ') == 'false no-scanner ' && ! -e '${M}/inspect/up1.sbom.json' ]]"
 mkdir -p "${M}/git/app1.git" && git init -q --bare "${M}/git/app1.git"
 w="${M}/app1w"; git init -q -b main "${w}"; echo '{}' >"${w}/package-lock.json"; echo 'x' >"${w}/server.js"
 git -C "${w}" add -A && git -C "${w}" -c user.email=t@t -c user.name=t commit -qm app >/dev/null && git -C "${w}" push -q "${M}/git/app1.git" main
@@ -330,6 +330,34 @@ expect "a critical vulnerability already known is not logged again" "! grep -q v
 printf 'app1 https://example.invalid/app1.git main node-app node GHSA-crit-0001\n' >"${M}/list2"
 PATH="${M}/bin:${PATH}" bash "${M}/rescan2" >/dev/null 2>&1
 expect "an accepted vulnerability is not counted as critical" "[[ \$(jq -r '[.critical,.accepted] | join(\" \")' '${M}/inspect/app1.vulns.json') == '0 1' ]]"
+# browser libraries: a fake RetireJS database with jQuery, a medium and a critical advisory
+cat >"${M}/retire.json" <<'JSON'
+{"jquery": {"npmname": "jquery", "extractors": {"filecontent": ["/\\*! jQuery v(§§version§§)"], "uri": ["/(§§version§§)/jquery(\\.min)?\\.js"]},
+  "vulnerabilities": [{"below": "3.5.0", "severity": "medium", "identifiers": {"CVE": ["CVE-2020-11022"], "summary": "XSS"}},
+                      {"below": "1.9.0", "severity": "critical", "identifiers": {"CVE": ["CVE-0000-0001"]}}]}}
+JSON
+export WEBHOST_RETIRE_DB="${M}/retire.json"
+t="${M}/jsrel"; mkdir -p "${t}/js"; echo '/*! jQuery v1.8.0 | (c) jQuery Foundation */' >"${t}/js/jquery.js"
+echo '<script src="https://cdnjs.example/ajax/libs/jquery/3.4.1/jquery.min.js"></script>' >"${t}/index.html"
+r="$(python3 "${ROOT}/guest/webhost-inspect.py" "${t}" static static -)"
+expect "a vulnerable browser library warns at inspection and does not block" \
+    "[[ \$(jq -r '.verdict, ([.findings[] | select(.rule == \"vulnerable-browser-library\") | .level] | unique | join(\",\"))' <<<'${r}' | tr '\n' ' ') == 'pass warn ' ]]"
+expect "a browser library loaded from a CDN is recognised by its address" \
+    "jq -e '[.findings[] | select(.package == \"jquery\" and .version == \"3.4.1\")] | length == 1' <<<'${r}' >/dev/null"
+mkdir -p "${M}/git/js1.git" && git init -q --bare "${M}/git/js1.git"
+git init -q -b main "${M}/js1w" && cp -r "${t}/." "${M}/js1w/"
+git -C "${M}/js1w" add -A && git -C "${M}/js1w" -c user.email=t@t -c user.name=t commit -qm js >/dev/null && git -C "${M}/js1w" push -q "${M}/git/js1.git" main
+git -C "${M}/git/js1.git" symbolic-ref HEAD refs/heads/main
+printf 'js1 https://example.invalid/js1.git main static static -\n' >"${M}/list2"
+: >"${M}/logged"; PATH="${M}/bin:${PATH}" bash "${M}/rescan2" >/dev/null 2>&1
+expect "a static site is scanned for browser libraries: a critical and two lower findings" \
+    "[[ \$(jq -r '[.scanned,.critical,.other,.packages] | join(\" \")' '${M}/inspect/js1.vulns.json') == 'true 1 2 2' ]]"
+expect "a static site gets an SBOM of its browser libraries" \
+    "[[ \$(jq -r '[.components[] | \"\(.name)@\(.version)\"] | sort | join(\",\")' '${M}/inspect/js1.sbom.json') == 'jquery@1.8.0,jquery@3.4.1' ]]"
+expect "a critical browser library advisory is logged" "grep -q 'vulnerability-found site=js1 .*ids=CVE-0000-0001' '${M}/logged'"
+expect "browser library versions compare as RetireJS does" \
+    "python3 -c 'import importlib.util as u; s = u.spec_from_file_location(\"i\", \"${ROOT}/guest/webhost-inspect.py\"); m = u.module_from_spec(s); s.loader.exec_module(m); assert m.at_or_above(\"3.10.0\", \"3.9.1\") and not m.at_or_above(\"3.5.0-beta1\", \"3.5.0\") and m.at_or_above(\"2.1.3\", \"2.1\")'"
+unset WEBHOST_RETIRE_DB
 printf '#!/bin/sh\n:\n' >"${M}/bin/logger"; unset WEBHOST_OSV
 
 expect "the mirror logs each inspected revision" "[[ \$(wc -l <'${M}/inspect/site1.history.jsonl') -ge 2 && -f '${M}/inspect/site1.fetched' ]]"
