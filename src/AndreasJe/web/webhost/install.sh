@@ -332,6 +332,11 @@ if [[ "$(basename "$0")" == update.sh ]]; then
             canary_remove "canary-${rt}"
         fi
     done
+    # The platform takes guests whose backup is off out of the shared job (#972).
+    if compgen -G "${WEBHOST_CONFIG_DIR}/canary-*.json" >/dev/null; then
+        backup-manager reconcile --apply >/home/tappaas/logs/webhost-backup-reconcile.log 2>&1 \
+            || warn "backup reconcile failed — see /home/tappaas/logs/webhost-backup-reconcile.log"
+    fi
 fi
 
 ts="$(date -u -d '-1 hour' +%Y%m%dT%H0000Z)"

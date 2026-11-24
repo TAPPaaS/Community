@@ -517,6 +517,7 @@ echo "backup clean-up"
 )
 expect "backups: a canary with backups off has all its backups planned for deletion" "[[ \$(cat '${WORK}/bk/o16') == 'canaries are not backed up:2' ]]"
 expect "backups: and its newest one can go too" "[[ \$(cat '${WORK}/bk/o17') == 1 ]]"
+expect "backups: every update reconciles the backup job after the canaries" "grep -q 'backup-manager reconcile --apply' '${ROOT}/install.sh'"
 expect "backups: every update turns a canary's backups off" "grep -A1 'canary_ensure \"\${rt}\"' '${ROOT}/install.sh' | grep -q 'canary_no_backup \"canary-\${rt}\"'"
 expect "backups: periods parse as days (m = 30, y = 365) and junk is refused" "[[ \$(cat '${WORK}/bk/o1') == '35 90 365 14 400 ' ]]"
 expect "backups: the plan deletes expired backups and keeps the newest ones" "[[ \$(cat '${WORK}/bk/o2') == '6301:40,6301:50,6301:100' ]]"
