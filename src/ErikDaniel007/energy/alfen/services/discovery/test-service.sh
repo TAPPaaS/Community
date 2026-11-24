@@ -40,17 +40,14 @@ FAILURES=0
 # to connect to. Reachability is covered by the pinhole check below.
 info "  no TCP port declared — reachability check not applicable"
 
-# ── Pinhole rules (ports from pinhole.json) ──────────────────────────
+# ── Pinhole rules ────────────────────────────────────────────────────
 
-for PORT in 36549/UDP; do
-    RULE="tappaas-svcdep:${CONSUMER}:discovery:alfen:${PORT}"
-    if rules-manager list-rules --no-ssl-verify 2>/dev/null | grep -qF "${RULE}"; then
-        info "  Pinhole ${PORT} (${CONSUMER}→alfen): ${GN}present${CL}"
-    else
-        error "  Pinhole ${PORT} (${CONSUMER}→alfen): ${RD}MISSING${CL}"
-        (( FAILURES++ )) || true
-    fi
-done
+# Whether a rule is due depends on the consumer's zone, this zone's access-to and
+# services/*/pinhole.json, so ask the compiler instead of hand-building the rule
+# string: a consumer whose zone edge already covers the device needs no rule and
+# must not fail on one that was never written.
+
+check_service_pinholes "${CONSUMER}" "alfen:discovery" || (( FAILURES++ )) || true
 
 # ── Result ───────────────────────────────────────────────────────────
 

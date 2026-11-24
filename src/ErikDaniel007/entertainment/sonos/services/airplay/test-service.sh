@@ -59,17 +59,14 @@ else
     fi
 fi
 
-# ── Pinhole rules (ports from pinhole.json) ──────────────────────────
+# ── Pinhole rules ────────────────────────────────────────────────────
 
-for PORT in 7000 7000-7100/UDP; do
-    RULE="tappaas-svcdep:${CONSUMER}:airplay:sonos:${PORT}"
-    if rules-manager list-rules --no-ssl-verify 2>/dev/null | grep -qF "${RULE}"; then
-        info "  Pinhole ${PORT} (${CONSUMER}→sonos): ${GN}present${CL}"
-    else
-        error "  Pinhole ${PORT} (${CONSUMER}→sonos): ${RD}MISSING${CL}"
-        (( FAILURES++ )) || true
-    fi
-done
+# Whether a rule is due depends on the consumer's zone, this zone's access-to and
+# services/*/pinhole.json, so ask the compiler instead of hand-building the rule
+# string: a consumer whose zone edge already covers the device needs no rule and
+# must not fail on one that was never written.
+
+check_service_pinholes "${CONSUMER}" "sonos:airplay" || (( FAILURES++ )) || true
 
 # ── Result ───────────────────────────────────────────────────────────
 
