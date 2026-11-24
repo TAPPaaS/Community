@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Version** | 0.18 (module version 0.18.0) |
+| **Version** | 0.19 (module version 0.19.0) |
 | **Date** | 2026-11-24 |
 | **Status** | Production: built and tested on a TAPPaaS cluster |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships |
 | **Builds on** | ADR-007b (Apps), ADR-007f (Manager → Controller → Service), ADR-020 (declared-field changes), ADR-023 (proxy access rules), ADR-035 (module managers), ADR-038 (declarations; under review), ADR-039 (alert rules), ADR-044 (deployment sizes) |
-| **Changelog** | v0.18 (2026-11-24): browser libraries are scanned in every release, static ones included, and listed in the SBOM (D30); the portal shows a site's real state. v0.17 (2026-11-24): the decision record is rewritten as this specification; the vulnerability scan's schedule is a setting (D30); module status Production. v0.16: nightly vulnerability scan, SBOMs and the Security page (D30). v0.15: documents tidied. v0.14: environments (D29). v0.13: backups deleted by retention; canaries not backed up (D28). v0.12: Administration pages (D28). v0.11: growth limits on sites (D11). v0.10: core's journal client (D11); crawlers built (D27). v0.9: fallbacks brought up to date with core. v0.8: crawlers (D27). v0.7: portal dashboard design (D24). v0.6: analytics insertion; first schema from the release (D25, D26). v0.5: visitor analytics (D25). v0.4: readable portal (D24). v0.3: data folders, PHP-FPM reload, deploy target (D21–D23). v0.2: site portal, release inspection (D17, D18). v0.1: first version. |
+| **Changelog** | v0.19 (2026-11-24): dependencies without a lockfile and every third-party script are found, checked and listed in the SBOM; a platform settings checklist per template; PHP session and error hardening (D30). v0.18 (2026-11-24): browser libraries are scanned in every release, static ones included, and listed in the SBOM (D30); the portal shows a site's real state. v0.17 (2026-11-24): the decision record is rewritten as this specification; the vulnerability scan's schedule is a setting (D30); module status Production. v0.16: nightly vulnerability scan, SBOMs and the Security page (D30). v0.15: documents tidied. v0.14: environments (D29). v0.13: backups deleted by retention; canaries not backed up (D28). v0.12: Administration pages (D28). v0.11: growth limits on sites (D11). v0.10: core's journal client (D11); crawlers built (D27). v0.9: fallbacks brought up to date with core. v0.8: crawlers (D27). v0.7: portal dashboard design (D24). v0.6: analytics insertion; first schema from the release (D25, D26). v0.5: visitor analytics (D25). v0.4: readable portal (D24). v0.3: data folders, PHP-FPM reload, deploy target (D21–D23). v0.2: site portal, release inspection (D17, D18). v0.1: first version. |
 
 This specification says what the module does and the rules it keeps. How each part is built is in [DESIGN.md](DESIGN.md); installing and operating it is in [INSTALL.md](INSTALL.md); what users get is in [README.md](README.md). Section headings carry the decision ids (D1–D30) that code comments and the other documents refer to; the index is in section 22.
 
@@ -127,7 +127,7 @@ A template names a runtime and may only tighten its defaults. Runtimes run nativ
 | Runtime | Stack |
 |---|---|
 | `static` | Caddy |
-| `php` | PHP-FPM on a unix socket, MariaDB on loopback, Caddy |
+| `php` | PHP-FPM on a unix socket (errors and version hidden, no URL includes, session cookies HttpOnly, Secure, SameSite=Lax, strict mode), MariaDB on loopback, Caddy |
 | `node` | the app as `site-app.service` on 127.0.0.1:3000, Caddy in front |
 | `python` | gunicorn as `site-app.service` on 127.0.0.1:3000, Caddy in front |
 
@@ -247,9 +247,13 @@ This extends inspection (8.2), which judges a release once, when it comes in.
 - The schedule is `security.scanEvery` in the manager declaration: `6h`, `12h`, `daily` (05:30, the default) or `weekly` (Mondays 05:30). Installers set it under Settings; it is applied to the container at once.
 - Results are in `/srv/webhost/inspect/<site>.vulns.json`.
 
+**Dependencies without a lockfile** (sites that run code on the server): Composer's `vendor/composer/installed.json` when there is no `composer.lock`; libraries copied into PHP code, by the version constant in a file of their own (PHPMailer, TCPDF, Smarty, HTML Purifier, Twig); npm's `node_modules/.package-lock.json` when there is no lockfile; Python packages by their `*.dist-info/METADATA` when there is no Python lockfile. webhost writes lockfiles for them and OSV-Scanner checks those as it checks the release's own, with the same levels.
+
+**CDN packages**: a script a page loads from an npm CDN (`package@version`) or from cdnjs or Google (`/ajax/libs/<name>/<version>/`) that RetireJS does not name is checked against OSV as an npm package when its version is exact; like every browser library, it only warns at inspection.
+
 ### 8.4 SBOM and accepted findings (D30, D18)
 
-- Each live release with dependencies or browser libraries has a CycloneDX 1.5 SBOM of them (`/srv/webhost/inspect/<site>.sbom.json`), written by the same scan: OSV-Scanner's components for the lockfiles, plus one component per browser library version found (with an npm package URL when the library has one, and where it was found). Owners and installers download it from the site's page. It does not list the container's operating system packages, which follow the runtime's lock.
+- Each live release has a CycloneDX 1.5 SBOM (`/srv/webhost/inspect/<site>.sbom.json`), written by webhost from the same scan: every package in its lockfiles (OSV-Scanner with `--all-packages`), the dependencies found without a lockfile, the browser libraries RetireJS names, CDN packages, scripts named by their own banner (`/*! Name v1.2.3`) and outside scripts without a version (by address). Each component carries a package URL where there is one, how it was found (`webhost:identified-by`) and where (`webhost:found-in`). The site's own scripts are not components. Owners and installers download it from the site's page. It does not list the container's operating system packages, which follow the runtime's lock.
 - `inspection.accept` in a site's declaration lists rule names or advisory ids accepted on purpose. Accepted findings are shown as accepted and do not block or count as critical.
 
 ## 9. Network and isolation
@@ -275,6 +279,25 @@ A site may connect to DNS, DHCP, the webhost container, the logging host's ports
 ### 9.4 TLS (D13)
 
 A site with no `public.tls` follows its environment's `dnsMode`. In a `wildcard` environment, a name under the environment's primary domain uses core's wildcard certificate; any other name gets `http01`, which needs port 80 from the internet. `dns01` needs no inbound port.
+
+### 9.5 Platform settings checklist (D30)
+
+Every 6 hours, and after a webhost update, the portal sync reads each running site's settings back from its container (`runtimes/_guest/site-baseline.sh`, read-only, through `pct exec`) into `/srv/webhost/portal/baseline.json`:
+
+| Check | Applies to |
+|---|---|
+| No SSH server | every site |
+| Only port 80 open, everything else on loopback | every site |
+| Outbound traffic filtered (the egress table is loaded) | every site |
+| Security headers on every response (HSTS, CSP, `X-Content-Type-Options`, `Referrer-Policy`) | every site |
+| Local logs capped | every site |
+| PHP hides its version and errors, and includes no URLs | `php` |
+| PHP session cookies: HttpOnly, Secure, SameSite, strict mode | `php` |
+| Database on loopback only | sites with MariaDB, PostgreSQL or MongoDB |
+| Database users have rights on their own database only; no PostgreSQL superuser; MongoDB requires a login | the same |
+| The app runs as its own user, not root | `node`, `python` |
+
+A setting that is off shows on the site page and on Security; the site's next update puts it back. The checklist verifies webhost's own settings; it does not judge the app's code.
 
 ## 10. Environments (D29)
 
@@ -316,7 +339,7 @@ A site with no `public.tls` follows its environment's `dnsMode`. In a `wildcard`
 ### 11.3 Pages (D20, D24)
 
 - **Sites (home).** What needs a person (blocked releases, failed requests, sites without a backup in 48 hours, live releases with a known critical vulnerability; for installers, sites running while the platform still records them as suspended); visitor numbers summed over counting sites with pages viewed right now; a world map of visitor countries with continent views; the sites list (cards on a phone, a table on wider screens; installers see the owner and can filter by environment); deleted sites that can be restored.
-- **Site page.** Status in one sentence; how to update (an upload site takes a new package here); Recent pulls (the last 20 inspected revisions and when the mirror last looked); visitors; crawlers; database schema; last inspection; Dependencies (known vulnerabilities and the SBOM); backups with restore; what the site gets; delete.
+- **Site page.** Status in one sentence; how to update (an upload site takes a new package here); Recent pulls (the last 20 inspected revisions and when the mirror last looked); visitors; crawlers; database schema; last inspection; Dependencies (known vulnerabilities, what the release uses, the SBOM); Platform settings (the checklist, 9.5); backups with restore; what the site gets; delete.
 - **Site analytics.** 24 hours, 7, 30 or 90 days (section 12).
 - **New site.** Template, name and address (grouped by environment when there are several), content from git or an upload, public or not.
 - **Design rules.** Every page opens with a sentence stating the situation. A failed or blocked request says what happened, what to do and that a live site is unaffected, with the log as a detail. Each inspection rule has a plain explanation and fix. Layouts are mobile-first and follow their container's width. Times are relative with the exact UTC time on hover. A user menu behind the signed-in name shows the role and Log out.
@@ -344,7 +367,8 @@ Shown and served only to the admin groups; everyone else gets a 403 page.
   - A summary line: sites with a known critical vulnerability; otherwise "nothing critical" with the number of lower findings; otherwise no known vulnerabilities.
   - Every live release with a pill per severity (critical, high, lower, accepted; "none known", or "none found" when nothing is recognisable), its revision, scan time and SBOM.
   - Findings grouped per package or library version: each advisory with its severity, summary and CVE or GHSA ids, then where the version is used (the file, or the page and the CDN address).
-  - What is covered: lockfile dependencies, browser libraries, intake and scheduled scans, operating system packages through snapshots (with each runtime's lock age), the SBOM, and what is not covered.
+  - Which platform settings are off, per site (9.5).
+  - What is covered: lockfile and unlisted dependencies, browser libraries, platform settings, intake and scheduled scans, operating system packages through snapshots (with each runtime's lock age), the SBOM, and what is not covered.
   The site page's Dependencies card shows the same for one site.
 
 ## 12. Visitor analytics (D25)
@@ -442,6 +466,8 @@ Schema `manager/webhost-manager/schema.json` (ADR-038 subset). The webhost updat
 | `/srv/webhost/www/snapshots`, `artefacts` | runtime locks and pinned components |
 | `/srv/webhost/inspect/<site>.json`, `.history.jsonl`, `.fetched` | last inspection, the last 20 inspected revisions, last fetch |
 | `/srv/webhost/inspect/<site>.vulns.json`, `.sbom.json` | scan result and SBOM |
+| `/srv/webhost/portal/baseline.json` | platform settings checklist of every running site |
+| `/var/lib/webhost/jsrepository.json` | RetireJS's browser library database |
 | `/srv/webhost/portal/requests`, `uploads`, `tokens` | the portal's requests, uploaded packages, tokens in transit |
 | `/srv/webhost/portal/portal.json`, `health.json`, `backups.json`, `sites.json`, `crawlers.json` | state the sync hands the portal |
 | `/etc/webhost/mirrors.list`, `retain.list`, `tokens/` | the mirror's site list, deleted sites kept for restore, deploy tokens |
@@ -509,6 +535,8 @@ Rules are events and states, never `absent`: a stopped canary would otherwise al
 
 - WordPress is not scanned; it updates its own core, plugins and themes from `wordpress.org`.
 - Browser libraries bundled into a site's own scripts without a version signature, and scripts a page adds at run time, are not recognised.
+- Libraries copied into PHP code are found only for the libraries webhost knows by their version constant.
+- The app's own code is not analysed (no static code analysis); the design of its sign-up, password reset and second-factor flows needs a person.
 - Operating system packages are kept current by snapshot, not checked per advisory; a halted wave keeps a runtime's sites on the older lock until a newer snapshot is promoted.
 - Crawler verification depends on operators publishing their address ranges.
 - One hostname per site; no redirects or extra hostnames until the platform offers them.

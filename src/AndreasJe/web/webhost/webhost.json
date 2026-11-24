@@ -2,7 +2,7 @@
   "description": "Web hosting for TAPPaaS: the shared services (package cache, snapshots, inspected git mirrors), the site portal and the manager behind the website module.",
   "displayName": "Webhost",
   "kind": "lxc",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "stack": "web-hosting",
   "releaseDate": "2026-10-30",
   "maintainer": "@AndreasJe",

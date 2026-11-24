@@ -8,7 +8,7 @@ Websites on TAPPaaS: each site in its own locked-down container, published by pu
 
 | Version | Status | Maintainer | Stack |
 |---|---|---|---|
-| 0.18.0 | Production | @AndreasJe | web-hosting |
+| 0.19.0 | Production | @AndreasJe | web-hosting |
 
 <p>
   <img src="docs/screenshots/dashboard.png" alt="The Sites dashboard: visitors right now, the week's numbers and a world map of where visitors come from" width="76%">
@@ -175,7 +175,11 @@ Three layers keep sites patched and their releases known:
 
 **Browser libraries** are checked in every site, static ones included, with RetireJS's open database of library signatures and their advisories: in the release's own `.js` files by their version signature, and in the scripts its pages load from a CDN (`<script src>`) by their address. Libraries bundled into a site's own scripts without a version signature are not recognised.
 
-Each live release has an SBOM (CycloneDX 1.5) of its lockfile dependencies and browser libraries, downloadable from the site's page. It does not list the container's operating system packages; those follow the runtime's snapshot, whose age Health and Security show. WordPress, which updates its own code, plugins and themes, is not scanned.
+**Dependencies without a lockfile** are found too, since plain PHP apps rarely have one: Composer's `vendor/composer/installed.json`, libraries copied into the code by their version constant (PHPMailer, TCPDF, Smarty, HTML Purifier, Twig), npm's `node_modules/.package-lock.json` and Python's `*.dist-info`. They are checked against OSV like a lockfile, and so are the npm packages a page loads from a CDN that RetireJS does not know.
+
+Each live release has an SBOM (CycloneDX 1.5) listing everything it uses: lockfile and unlisted dependencies, browser libraries, CDN packages, scripts named by their own banner, and outside scripts without a version (by address), each with how it was found. The site page lists the same under "What the release uses", and the SBOM downloads from there. It does not list the container's operating system packages; those follow the runtime's snapshot, whose age Health and Security show. WordPress, which updates its own code, plugins and themes, is not scanned.
+
+**Platform settings.** Every 6 hours each running site is checked against what webhost sets up for its template, read back from the container: no SSH server, only port 80 open, outbound traffic filtered, the security headers, capped local logs; for PHP hidden errors and version, no URL includes, and session cookies that are HttpOnly, Secure and SameSite with strict mode; databases on loopback with users limited to their own database (no superuser in PostgreSQL, a login in MongoDB); apps not running as root. The site page shows the checklist, and Security which settings are off. The next update of the site puts them back.
 
 **Administration, Security** puts it together for installers: a summary line (anything critical, else how many lower findings), every live release with a pill per severity and its SBOM, the findings grouped per library or package version with each advisory's severity, summary and ids and where the version is used, and what is and is not covered, with each runtime's snapshot age.
 
