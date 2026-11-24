@@ -698,14 +698,14 @@ portal_webhost_settings() {
         whole("deletedSiteBackups"; 1; 365; "Deleted-site restore window"), whole("analyticsMonths"; 0; 60; "Analytics retention"), whole("siteLogDays"; 1; 30; "Site log retention"),
         whole("siteLimit"; 1; 100; "Sites per owner"), whole("maxUploadMb"; 10; 2000; "Largest upload"), whole("snapshotRefresh"; 1; 720; "Package snapshot refresh"),
         (if has("analytics") and (.analytics | type) != "boolean" then "Analytics default must be on or off." else empty end),
-        (if has("crawlers") and ((.crawlers | type) != "string" or ((["allow", "no-training", "no-ai"] | index(.crawlers)) == null)) then "Crawler policy must be allow, no-training or no-ai." else empty end),
+        (if has("crawlers") and ((.crawlers | type) != "string" or (.crawlers as $v | ["allow", "no-training", "no-ai"] | index($v)) == null) then "Crawler policy must be allow, no-training or no-ai." else empty end),
         (if has("environments") and ((.environments | type) != "object" or any(.environments | to_entries[];
             . as $e | ($envs | map(.name) | index($e.key)) == null or ($e.value | type) != "array" or ($e.value | length) > 50
             or any($e.value[]; type != "string" or (test("^[A-Za-z0-9_.-]{1,64}$") | not))))
             then "Environment access is a list of group names per environment that has a domain." else empty end),
         (if has("prune") and (.prune | type) != "boolean" then "Removing unlisted sites must be on or off." else empty end),
         (if has("backupPrune") and (.backupPrune | type) != "boolean" then "Deleting backups past their retention must be on or off." else empty end),
-        (if has("scanEvery") and ((.scanEvery | type) != "string" or ((["6h", "12h", "daily", "weekly"] | index(.scanEvery)) == null)) then "The vulnerability scan runs every 6h, 12h, daily or weekly." else empty end)' <<<"${s}" | head -n 1)"
+        (if has("scanEvery") and ((.scanEvery | type) != "string" or (.scanEvery as $v | ["6h", "12h", "daily", "weekly"] | index($v)) == null) then "The vulnerability scan runs every 6h, 12h, daily or weekly." else empty end)' <<<"${s}" | head -n 1)"
     [[ -z "${bad}" ]] || { req_set "${id}" rejected "${bad}"; return; }
 
     req_set "${id}" applying "Checking and writing the settings."
@@ -874,18 +874,21 @@ EOF
         id="$(jq -r .id <<<"${req}")"
         [[ "${id}" =~ ^[0-9TZ]+-[0-9a-f]{6}$ ]] || continue
         kind="$(jq -r .kind <<<"${req}")"
-        case "${kind}" in
-            create) portal_create "${id}" "${req}" ;;
-            delete) portal_delete "${id}" "${req}" ;;
-            token)  portal_token "${id}" "${req}" ;;
-            analytics) portal_analytics "${id}" "${req}" ;;
-            crawlers) portal_crawlers "${id}" "${req}" ;;
-            dbinit) portal_dbinit "${id}" "${req}" ;;
-            restore) portal_restore "${id}" "${req}" ;;
-            webhost-settings) portal_webhost_settings "${id}" "${req}" ;;
-            backup-delete) portal_backup_delete "${id}" "${req}" ;;
-            *) req_set "${id}" rejected "Unknown request." ;;
-        esac
+        # In a subshell: a request that fails unexpectedly is marked failed and the others go on.
+        (
+            case "${kind}" in
+                create) portal_create "${id}" "${req}" ;;
+                delete) portal_delete "${id}" "${req}" ;;
+                token)  portal_token "${id}" "${req}" ;;
+                analytics) portal_analytics "${id}" "${req}" ;;
+                crawlers) portal_crawlers "${id}" "${req}" ;;
+                dbinit) portal_dbinit "${id}" "${req}" ;;
+                restore) portal_restore "${id}" "${req}" ;;
+                webhost-settings) portal_webhost_settings "${id}" "${req}" ;;
+                backup-delete) portal_backup_delete "${id}" "${req}" ;;
+                *) req_set "${id}" rejected "Unknown request." ;;
+            esac
+        ) || req_set "${id}" failed "The request could not be processed. Nothing else is affected; an installer can see why in the sync's log (journalctl --user -u webhost-portal-sync)."
     done <<<"${reqs}"
 
     if [[ -n "${reqs}" ]]; then portal_backups force; else portal_backups; fi

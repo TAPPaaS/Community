@@ -111,6 +111,25 @@ st="$(status "${id}")"; [[ "${st}" == done* ]]; res "the change is done" $? "${s
 "${M}" validate >/dev/null 2>&1; res "the declaration still validates" $?
 [[ "$(portal_conf '[.site_limit, .max_upload_mb, .snapshot_refresh] | join(",")')" == 11,150,22 ]]; res "the portal has the new values" $?
 
+echo "the scan schedule"
+scan0="$(jq -r '.security.scanEvery // "daily"' "${DECL}")"
+timer_cal() { webhost_sh <<<'systemctl show tappaas-webhost-rescan.timer -p TimersCalendar --value'; }
+id="$(request "$(settings root '["installer"]' '{"scanEvery": "6h"}')")"
+settle "${id}"
+st="$(status "${id}")"; [[ "${st}" == done* ]]; res "the change is done" $? "${st}"
+[[ "$(jq -r '.security.scanEvery' "${DECL}")" == 6h ]]; res "it is in the manager declaration" $?
+"${M}" validate >/dev/null 2>&1; res "the declaration still validates" $?
+[[ "$(portal_conf '.security.scan_every')" == 6h ]]; res "the portal has it" $?
+cal="$(timer_cal)"; [[ "${cal}" == *"05/6:30:00"* ]]; res "the scan timer in the container follows it at once" $? "${cal}"
+id="$(request "$(settings root '["installer"]' '{"scanEvery": "hourly"}')")"
+settle "${id}"
+st="$(status "${id}")"; [[ "${st}" == rejected* && "$(jq -r '.security.scanEvery' "${DECL}")" == 6h ]]; res "an unknown schedule is refused" $? "${st}"
+id="$(request "$(settings root '["installer"]' "{\"scanEvery\": \"${scan0}\"}")")"
+settle "${id}"
+cal="$(timer_cal)"
+want="$(case "${scan0}" in 6h) echo '05/6:30:00' ;; 12h) echo '05/12:30:00' ;; weekly) echo 'Mon *-*-* 05:30:00' ;; *) echo '*-*-* 05:30:00' ;; esac)"
+[[ "$(jq -r '.security.scanEvery // "daily"' "${DECL}")" == "${scan0}" && "${cal}" == *"${want}"* ]]; res "the schedule it had is put back" $? "${cal}"
+
 echo "health report"
 sync
 [[ "$(webhost_sh <<'EOF'
