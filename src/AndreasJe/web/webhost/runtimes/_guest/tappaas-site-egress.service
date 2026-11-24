@@ -6,6 +6,7 @@ Before=tappaas-site-agent.service
 
 [Service]
 Type=oneshot
+LogLevelMax=notice
 ExecStart=/usr/local/sbin/site-egress
 
 [Install]

@@ -161,6 +161,37 @@ expect "a database with tables is left alone" "[[ ! -e '${A}/loaded.sql' ]] && j
 rm -f "${A}/root/data/.db-init"; sed -i 's#^DB_INIT=.*#DB_INIT=../../x.sql#' "${A}/conf"; agent
 expect "a schema file outside the release is refused" "jq -e '.result == \"refused\"' '${A}/root/data/.db-init'"
 
+echo "site agent: quiet runs, no kept clone, alert lines"
+printf 'SITE=t\nREPO=file://%s/origin\nREF=main\nSUBDIR=web\nKEEP=2\n' "${A}" >"${A}/conf"
+mkdir -p "${A}/root/repo" && echo x >"${A}/root/repo/old"
+agent; expect "an old full clone in the site is removed" "[[ ! -e '${A}/root/repo' && ! -e '${A}/root/.src' ]]"
+expect "the live release stays valid" "[[ -L '${A}/root/current' && -f '${A}/root/current/index.html' ]]"
+commit v9; agent
+expect "a new commit goes live and no clone is kept" "[[ \$(live) == v9 && ! -e '${A}/root/.src' && ! -e '${A}/root/repo' ]]"
+: >"${A}/log"
+out="$(agent 2>&1)"
+expect "a run with nothing changed prints and logs nothing" "[[ -z '${out}' && ! -s '${A}/log' ]]"
+commit v10; agent
+expect "a release is logged at notice" "grep -q -- '-p daemon.notice released rev=' '${A}/log'"
+touch "${A}/fail"; commit v11; agent
+expect "rollback is logged at err (alert: rollback)" "grep -q -- '-p daemon.err rollback rev=.* http=502 site=t' '${A}/log'"
+rm -f "${A}/fail"
+sed -i "s#^REPO=.*#REPO=file://${A}/gone#" "${A}/conf"; : >"${A}/log"; agent
+expect "an unreadable repository is logged at err (alert: content-pull-failed)" "grep -q -- '-p daemon.err content-pull-failed reason=fetch site=t' '${A}/log'"
+expect "the agent and egress units cap their log level" "grep -qx 'LogLevelMax=notice' '${ROOT}/runtimes/_guest/tappaas-site-agent.service' && grep -qx 'LogLevelMax=notice' '${ROOT}/runtimes/_guest/tappaas-site-egress.service'"
+expect "egress-not-applied is logged at err" "grep -q 'logger -t tappaas-site -p daemon.err \"egress-not-applied' '${ROOT}/runtimes/_guest/site-egress.sh'"
+
+echo "guest hygiene"
+expect "the webhost mirror unit caps its log level too" "grep -qx LogLevelMax=notice '${ROOT}/guest/tappaas-webhost-mirror.service'"
+expect "journal drop-in caps disk and memory" "[[ \$(journald_conf) == *SystemMaxUse=64M* && \$(journald_conf) == *RuntimeMaxUse=16M* ]]"
+expect "journal retention defaults to 7 days" "[[ \$(journald_conf /nonexistent) == *MaxRetentionSec=7day* ]]"
+echo '{"retention":{"siteLogDays":3}}' >"${WORK}/mgr.json"
+expect "journal retention follows retention.siteLogDays" "[[ \$(journald_conf ${WORK}/mgr.json) == *MaxRetentionSec=3day* ]]"
+echo '{"retention":{"siteLogDays":"x"}}' >"${WORK}/mgr.json"
+expect "a bad retention value falls back to 7 days" "[[ \$(journald_conf ${WORK}/mgr.json) == *MaxRetentionSec=7day* ]]"
+expect "apt keeps no downloaded packages" "[[ \$(apt_clean_conf) == *'APT::Keep-Downloaded-Packages \"false\"'* && \$(apt_clean_conf) == *'Binary::apt::APT::Keep-Downloaded-Packages \"false\"'* ]]"
+expect "every site install and the webhost apply the hygiene" "grep -q install_guest_hygiene '${ROOT}/install.sh' && sed -n '/^install_site_agent()/,/^}/p' '${ROOT}/runtimes/_common.sh' | grep -q install_guest_hygiene"
+
 echo "journal client"
 expect "the apt cache passes Grafana's package repository through, and only that" "[[ \$(grep -c '^PassThroughPattern' '${ROOT}/guest/acng.conf') -eq 1 ]] && grep -qF 'PassThroughPattern: ^apt\.grafana\.com:443\$' '${ROOT}/guest/acng.conf'"
 expect "sites reach it through the cache" "grep -q 'Acquire::https::Proxy::apt.grafana.com' '${ROOT}/lib/webhost.sh'"

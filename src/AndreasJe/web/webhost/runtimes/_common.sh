@@ -30,6 +30,36 @@ install -d -m 0700 /etc/secrets
 EOF
 }
 
+# journald_conf [declaration] — the journal drop-in every guest gets: a short local buffer,
+# the full stream is in Loki. MaxRetentionSec follows retention.siteLogDays
+# of the manager declaration (default 7).
+journald_conf() {
+    local days
+    days="$(jq -r '.retention.siteLogDays // 7' "${1:-${WEBHOST_MANAGER_DECL}}" 2>/dev/null || true)"
+    [[ "${days}" =~ ^[0-9]+$ && "${days}" -ge 1 ]] || days=7
+    printf '[Journal]\nSystemMaxUse=64M\nRuntimeMaxUse=16M\nMaxRetentionSec=%sday\n' "${days}"
+}
+
+# apt_clean_conf — packages are not kept after install: the webhost's apt cache has them.
+apt_clean_conf() {
+    printf 'APT::Keep-Downloaded-Packages "false";\nBinary::apt::APT::Keep-Downloaded-Packages "false";\nDPkg::Post-Invoke { "rm -f /var/cache/apt/archives/*.deb /var/cache/apt/archives/partial/* || true"; };\n'
+}
+
+# install_guest_hygiene <node> <vmid> — journal cap and apt cache clean-up, applied on every create and update.
+install_guest_hygiene() {
+    pct_exec_script "$1" "$2" "$(journald_conf)" "$(apt_clean_conf)" <<'EOF'
+set -euo pipefail
+install -d /etc/systemd/journald.conf.d
+if [[ "$(cat /etc/systemd/journald.conf.d/50-webhost.conf 2>/dev/null)" != "$1" ]]; then
+    printf '%s\n' "$1" >/etc/systemd/journald.conf.d/50-webhost.conf
+    systemctl restart systemd-journald
+fi
+journalctl --vacuum-size=64M --vacuum-time="$(sed -n 's/^MaxRetentionSec=//p' /etc/systemd/journald.conf.d/50-webhost.conf)" >/dev/null 2>&1 || true
+printf '%s\n' "$2" >/etc/apt/apt.conf.d/02webhost-clean
+apt-get clean
+EOF
+}
+
 # install_egress <node> <vmid> <site> <template.json> — outbound filter.
 install_egress() {
     local node="$1" vmid="$2" site="$3" tj="$4" conf f
@@ -75,6 +105,7 @@ set -euo pipefail
 systemctl daemon-reload
 systemctl enable --now tappaas-site-agent.timer
 EOF
+    install_guest_hygiene "${node}" "${vmid}"
 }
 
 # analytics_line <site> — the analytics script line for a site with analytics

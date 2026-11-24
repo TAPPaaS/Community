@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+LogLevelMax=notice
 User=webhost-mirror
 ExecStart=/usr/local/sbin/webhost-mirror
 NoNewPrivileges=yes

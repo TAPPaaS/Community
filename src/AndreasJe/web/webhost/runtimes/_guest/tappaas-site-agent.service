@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+LogLevelMax=notice
 ExecStart=/usr/local/sbin/site-agent
 NoNewPrivileges=yes
 PrivateTmp=yes

@@ -176,6 +176,7 @@ analytics_sync || warn "visitor analytics could not be set up; sites keep servin
 info "webhost: crawler address ranges ($(crawlers_refresh | grep -c ' ranges$') operators read)"
 
 install_log_shipper "${NODE}" "${VMID}" "${NAME}"
+install_guest_hygiene "${NODE}" "${VMID}"
 set_guest_notes "${NODE}" "${VMID}" "A TAPPaaS configured container: package snapshots, git mirrors and artefacts for website instances"
 
 # ── Canaries ─────────────────────────────────────────────────────────
