@@ -44,7 +44,8 @@ usage() {
 webhost-manager — the sites of a webhost instance, from its declaration
 
 Usage:
-  webhost-manager site add <name> <site.json>       add a site to the declaration and create it
+  webhost-manager site add <name> <site.json> [--environment ENV]
+                                                    add a site to the declaration and create it (in ENV, else the default environment)
   webhost-manager site list [--json]                every declared and deployed site, with its state
   webhost-manager site show <name> [--json]         a site's declaration and its deployment
   webhost-manager site modify <name> --set PATH=VALUE... [--unset PATH]...
@@ -73,7 +74,7 @@ Options:
 EOF
 }
 
-CLI_SPEC='site add:
+CLI_SPEC='site add: --environment=
 site list: --json
 site show: --json
 site modify: --set= --unset=
@@ -217,7 +218,7 @@ reconcile_site() {
         echo "${site}: ok"; rm -f "${want}"; return 0
     fi
     local k
-    for k in template runtime; do
+    for k in template runtime environment; do
         if [[ -f "${cur}" && "$(jq -r ".${k}" "${cur}")" != "$(jq -r ".${k}" "${want}")" ]]; then
             echo "${site}: refused: ${k} is immutable ($(jq -r ".${k}" "${cur}") -> $(jq -r ".${k}" "${want}"))"
             rm -f "${want}"; return 0
@@ -300,7 +301,8 @@ cmd_site_add() {
     [[ -z "$(site_entry "${name}")" ]] || die "site '${name}' is already declared"
     jq -e . "${src}" >/dev/null 2>&1 || die "${src} is not valid JSON"
     tmp="$(mktemp)"
-    jq --arg n "${name}" --slurpfile s "${src}" '.sites += [{name: $n} + ($s[0] | del(.name))]' "${HM_DECL}" >"${tmp}"
+    jq --arg n "${name}" --arg e "${OPT_ENV}" --slurpfile s "${src}" \
+        '.sites += [{name: $n} + ($s[0] | del(.name)) + (if $e != "" then {environment: $e} else {} end)]' "${HM_DECL}" >"${tmp}"
     hm_write "${tmp}" || { rm -f "${tmp}"; die "invalid site '${name}'"; }
     rm -f "${tmp}"
     reconcile_site "${name}" 1
@@ -344,7 +346,7 @@ cmd_site_modify() {
                    p="${2%%=*}"; v="${2#*=}"
                    [[ "${p}" =~ ^[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z][A-Za-z0-9-]*)*$ ]] || die "bad path '${p}'"
                    [[ "${p}" != name && "${p}" != state ]] || die "'${p}' is not changed with modify"
-                   if [[ "${p}" =~ ^(template|runtime)$ && -f "${WEBHOST_CONFIG_DIR}/${name}.json" ]]; then
+                   if [[ "${p}" =~ ^(template|runtime|environment)$ && -f "${WEBHOST_CONFIG_DIR}/${name}.json" ]]; then
                        echo "${name}: refused: ${p} is immutable"; exit 1
                    fi
                    jq -e . >/dev/null 2>&1 <<<"${v}" || v="$(jq -Rn --arg v "${v}" '$v')"
@@ -551,7 +553,7 @@ if [[ "${1:-}" == --help && "${2:-}" == --json ]]; then cat "${HERE}/help.json";
 if [[ $# -eq 0 || "$1" == --help || "$1" == -h ]]; then usage; exit 0; fi
 cli_gate usage "${CLI_SPEC}" "$@"
 
-OPT_JSON=0; OPT_REMOVE=0; OPT_APPLY=0; OPT_KEY=""; OPT_RUNTIME=""; OPT_BACKUP=""
+OPT_JSON=0; OPT_REMOVE=0; OPT_APPLY=0; OPT_KEY=""; OPT_RUNTIME=""; OPT_BACKUP=""; OPT_ENV=""
 declare -a POS=() REST=()
 verb="$1"; shift
 [[ "${verb}" =~ ^(site|media|snapshots|template|portal|backups)$ && $# -gt 0 ]] && { verb+=" $1"; shift; }
@@ -561,6 +563,7 @@ while [[ $# -gt 0 ]]; do
         --remove) OPT_REMOVE=1; shift ;;
         --apply) OPT_APPLY=1; shift ;;
         --key) OPT_KEY="${2:-}"; shift 2 ;;
+        --environment) OPT_ENV="${2:-}"; shift 2 ;;
         --backup) OPT_BACKUP="${2:-}"; shift 2 ;;
         --runtime) OPT_RUNTIME="${2:-}"; shift 2 ;;
         --set|--unset) REST+=("$1" "${2:-}"); shift 2 ;;

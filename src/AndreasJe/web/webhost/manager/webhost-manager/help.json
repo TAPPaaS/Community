@@ -13,7 +13,7 @@
           "add"
         ]
       ],
-      "usage": "site add <name> <site.json>",
+      "usage": "site add <name> <site.json> [--environment ENV]",
       "note": "Add a site to the declaration and create it.",
       "details": null,
       "positionals": [
@@ -23,10 +23,19 @@
         },
         {
           "name": "site.json",
-          "description": "The site's declaration (template, runtime, source, public, size, options, csp)"
+          "description": "The site's declaration (template, runtime, source, public, size, options, csp, environment)"
         }
       ],
-      "options": []
+      "options": [
+        {
+          "flag": "--environment",
+          "takesValue": true,
+          "arg": "ENV",
+          "choices": null,
+          "repeatable": false,
+          "description": "The TAPPaaS environment to create the site in; overrides 'environment' in site.json. Default: the default environment."
+        }
+      ]
     },
     {
       "verb": "site list",

@@ -168,5 +168,21 @@ check("health-problems-named", all(x in t for x in ("more than 7 days old", "tim
 wj(f"{WORK}/health.json", dict(HL, analytics={"wanted": False, "service": "inactive", "heartbeat": False}))
 check("health-analytics-off-is-fine", "no site counts visitors" in text(run(h.admin_health, root)["body"]))
 
+# environments card and request
+conf_env = h.server.conf
+conf_env["environments"] = [{"name": "main", "displayName": "Main", "primary": "example.com", "aliases": ["example.net"], "groups": [], "default": True},
+                            {"name": "labs", "displayName": "Labs", "primary": "example.org", "aliases": [], "groups": ["webhost", "staff"], "default": False}]
+body = run(h.admin_settings, root)["body"]
+check("env-card-shows-domains-and-groups", "Environments" in body and "example.com" in body and "example.net" in body and "name='env_groups_labs' value='webhost, staff'" in body
+      and "name='env_groups_main' value=''" in body and "site-manager" in body)
+o = run(h.admin_settings_save, root, dict(same, env_groups_main="staff, ops", env_groups_labs="webhost, staff"))
+check("env-post-requests-only-changed", o["req"]["settings"] == {"environments": {"main": ["ops", "staff"]}})
+o = run(h.admin_settings_save, root, dict(same, env_groups_labs=""))
+check("env-post-empty-means-everyone", o["req"]["settings"] == {"environments": {"labs": []}})
+o = run(h.admin_settings_save, root, dict(same, env_groups_labs="bad group!"))
+check("env-post-bad-group-refused", o["code"] == 400 and "req" not in o and 'aria-invalid="true"' in o["body"] and 'href="#env_groups_labs"' in o["body"])
+del conf_env["environments"]
+check("env-card-absent-without-environments", "Who may create sites here" not in run(h.admin_settings, root)["body"])
+
 print(f"test_admin: {len(fails)} failed")
 sys.exit(1 if fails else 0)

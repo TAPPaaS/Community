@@ -47,7 +47,7 @@ def fake(path, ttl=3600):
     return (NOW, [{"x": "", "y": 50}])
 
 
-def render(sites, counting=(), admin=False, user="ann", backups=None, cached=fake, verdicts=None, query=None):
+def render(sites, counting=(), admin=False, user="ann", backups=None, cached=fake, verdicts=None, query=None, envs=None):
     for s in sites:
         s["analytics"] = s["name"] in counting
     wj(f"{WORK}/portal/sites.json", sites)
@@ -59,7 +59,7 @@ def render(sites, counting=(), admin=False, user="ann", backups=None, cached=fak
     C.Umami.cached = staticmethod(cached)
     got = {}
     h = P.Portal.__new__(P.Portal)
-    h.server = type("S", (), {"conf": {"templates": [{"name": "static", "label": "Static files"}]}})
+    h.server = type("S", (), {"conf": {"templates": [{"name": "static", "label": "Static files"}], "environments": envs or []}})
     h.send = lambda code, body, *a, **k: got.update(code=code, body=body)
     who = {"user": user, "groups": ["installer" if admin else "webhost"], "admin": admin, "csrf": "c"}
     h.home(who, query)
@@ -160,6 +160,19 @@ check("map-no-script", "<script" not in html and re.search(r"\son[a-z]+=", html)
 
 page = render(mine, counting=["alpha"], query={"map": ["europe"]})
 check("home-map-param-reaches-map", f'viewBox="{" ".join(map(str, portal_geo.REGIONS["europe"]))}"' in page and "Where visitors come from" in page)
+
+# environments: shown and filterable only when more than one has a domain
+E2 = [{"name": "main", "displayName": "Main"}, {"name": "labs", "displayName": "Labs"}]
+es = [site("alpha", environment="main"), site("beta", environment="labs"), site("gamma", environment="main")]
+page = render(es, envs=E2, query={"map": ["europe"]})
+check("env-shown-with-two-environments", "alpha.x.dk · Static files · Main" in text(page) and "beta.x.dk · Static files · Labs" in text(page))
+check("env-filter-links-keep-other-params", 'aria-label="Environment"' in page and 'href="?map=europe&amp;env=labs"' in page and 'href="?map=europe"' in page)
+page = render(es, envs=E2, query={"env": ["labs"]})
+check("env-filter-limits-the-list", 'href="/sites/beta"' in page and 'href="/sites/alpha"' not in page and '<a href="?env=labs" aria-current="true">Labs</a>' in page)
+page = render(es, envs=E2[:1])
+check("env-hidden-with-one-environment", "Environment" not in text(page) and "· Main" not in text(page))
+page = render(es)
+check("env-hidden-without-environments", 'aria-label="Environment"' not in page)
 
 print("")
 sys.exit(1 if fails else 0)

@@ -68,6 +68,24 @@
         }
       }
     },
+    "environments": {
+      "type": "object",
+      "description": "Who may create sites in each TAPPaaS environment (by environment name). An environment not listed here, or listed without groups, is open to every portal user; installers may always use every environment.",
+      "propertyNames": {"pattern": "^[a-z][a-z0-9-]{0,30}$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "groups": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 50,
+            "items": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$"},
+            "description": "Authentik groups whose members may create sites in this environment. Empty or absent: everyone with portal access."
+          }
+        }
+      }
+    },
     "retention": {
       "type": "object",
       "additionalProperties": false,
@@ -635,6 +653,13 @@
                 }
               }
             }
+          },
+          "environment": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,30}$",
+            "changeClass": "immutable",
+            "changeNote": "The environment is chosen when the site is created.",
+            "description": "The TAPPaaS environment the site is installed into (its domains, certificates, retention and residency). Absent: the default environment."
           },
           "owner": {
             "type": "string",

@@ -48,6 +48,53 @@ portal_max_upload() { jq -r --argjson d "${PORTAL_MAX_UPLOAD_MB}" '.portal.maxUp
 # portal_retention_get <key> <default> — a retention value of the declaration.
 portal_retention_get() { jq -r --arg k "$1" --arg d "$2" '.retention[$k] // $d' "${HM_DECL}"; }
 
+# portal_default_environment — site.json's defaultEnvironment, else the only environment with a public domain.
+portal_default_environment() {
+    local d n
+    d="$(jq -r '.defaultEnvironment // empty' "${WEBHOST_CONFIG_DIR}/site.json" 2>/dev/null || true)"
+    if [[ -z "${d}" ]]; then
+        n="$(portal_environments | jq -r 'if length == 1 then .[0].name else empty end')"
+        d="${n}"
+    fi
+    printf '%s\n' "${d}"
+}
+
+# portal_environments — the TAPPaaS environments with a public domain (others are internal), each with the
+# groups the declaration allows to create sites there (none listed: everyone).
+portal_environments() {
+    local -a files=("${WEBHOST_CONFIG_DIR}"/environments/*.json)
+    [[ -f "${files[0]}" ]] || { echo '[]'; return 0; }
+    jq -sc --slurpfile d "${HM_DECL}" --arg def "$(jq -r '.defaultEnvironment // empty' "${WEBHOST_CONFIG_DIR}/site.json" 2>/dev/null || true)" '
+        [.[] | select((.domains.primary // "") != "")
+         | {name, displayName: (.displayName // .name), primary: .domains.primary, aliases: (.domains.aliases // []),
+            dnsMode: (.domains.dnsMode // "per-service"), groups: ($d[0].environments[.name].groups // []), default: (.name == $def)}]
+        | sort_by([(.default | not), .name])
+        | if (map(.default) | any) then . elif length == 1 then map(.default = true) else . end' "${files[@]}"
+}
+
+# portal_address <request> — the environment a create request lands in, as {environment} or {error}: the
+# environment exists and has domains, the requester's groups may use it (installers always), and the domain is
+# one name under the environment's domains (or the domain itself), or an own domain outside every environment's.
+portal_address() {
+    jq -c --argjson envs "$(portal_environments)" --arg def "$(portal_default_environment)" --argjson adm "${PORTAL_ADMIN_GROUPS}" '
+        def under($d): . == $d or endswith("." + $d);
+        def doms: [.primary] + .aliases;
+        def hit($dom): any(doms[]; . as $d | $dom | under($d));
+        (.domain // "") as $dom | (.groups // []) as $g
+        | (if (.environment // "") != "" then .environment else ([$envs[] | select(hit($dom)) | .name] | first // $def) end) as $en
+        | ($envs | map(select(.name == $en)) | first) as $e
+        | if $e == null then {error: (if $en == "" then "No environment is available for sites." else "Unknown environment \($en | .[:40])." end)}
+          elif (($g - ($g - $adm)) | length) == 0 and ($e.groups | length) > 0 and (($e.groups - ($e.groups - $g)) | length) == 0
+            then {error: "You may not create sites in \($e.displayName)."}
+          else ([$envs[] | select(hit($dom))]) as $in
+            | if ($in | length) == 0 then {environment: $en}
+              elif ($in | map(.name) | index($en)) == null then {error: "\($dom) belongs to \($in[0].displayName); choose that environment."}
+              elif ($e | any(doms[]; . as $d | $dom == $d or ($dom | test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?\\." + ($d | gsub("\\."; "\\.")) + "$"))))
+                then {environment: $en}
+              else {error: "\($dom) must be one name directly under \($e.primary) or its aliases, or a domain of your own."} end
+          end' <<<"$1"
+}
+
 # portal_settings — what the portal shows and enforces. retention_enforced.siteBackups follows retention.prune:
 # webhost deletes backups past their retention itself (lib/backups.sh); off, the datastore's own prune job decides.
 portal_settings() {
@@ -66,7 +113,8 @@ portal_settings() {
     for tj in "${WEBHOST_ROOT}"/templates/*/template.json "${CUSTOM_TEMPLATE_DIR}"/*/template.json; do
         [[ -f "${tj}" ]] || continue; jq -c '{name: .template, runtime, summary, group, label, guide: (.guide // []), hint: (.hint // null), database: (.database // "none"), app: (.app // null)}' "${tj}"
     done | jq -sc --arg fw "${fw}" --arg base "${base}" --arg addr "$(portal_domain)" --argjson g "${PORTAL_GROUPS}" --argjson a "${PORTAL_ADMIN_GROUPS}" --argjson d "${decl}" \
-        '{listen: "0.0.0.0:8080", firewall: $fw, base_domain: $base, address: ("https://" + $addr), groups: $g, admin_groups: $a, templates: .} + $d'
+        --argjson envs "$(portal_environments)" \
+        '{listen: "0.0.0.0:8080", firewall: $fw, base_domain: $base, environments: $envs, default_environment: ($envs | map(select(.default)) | first | .name // ""), address: ("https://" + $addr), groups: $g, admin_groups: $a, templates: .} + $d'
 }
 
 # portal_push_conf — hand the portal its settings now, ahead of the next sync.
@@ -79,7 +127,8 @@ EOF
 
 # portal_sites — every declared site, as the portal lists it.
 portal_sites() {
-    local s state cfg out="[]"
+    local s state cfg out="[]" defenv
+    defenv="$(portal_default_environment)"
     for s in $(declared_sites); do
         cfg="${WEBHOST_CONFIG_DIR}/${s}.json"
         state="$(site_entry "${s}" | jq -r '.state // "active"')"
@@ -88,8 +137,8 @@ portal_sites() {
             elif [[ "$(jq -r '.suspended // false' "${cfg}")" == true ]]; then state=suspended
             else state=live; fi
         fi
-        out="$(jq --argjson e "$(site_entry "${s}")" --arg st "${state}" \
-            '. + [{name: $e.name, owner: ($e.owner // null), template: $e.template, runtime: $e.runtime,
+        out="$(jq --argjson e "$(site_entry "${s}")" --arg st "${state}" --arg env "${defenv}" \
+            '. + [{name: $e.name, owner: ($e.owner // null), environment: ($e.environment // $env), template: $e.template, runtime: $e.runtime,
                    domain: $e.public.domain, public: (($e.public.zones // []) | index("internet") != null),
                    source: ($e.source // {}), analytics: ($e.options.analytics // false), crawlers: ($e.options.crawlers // "allow"), dbInit: ($e.options.dbInit // null), state: $st}]' <<<"${out}")"
     done
@@ -351,7 +400,7 @@ portal_token() {
 }
 
 portal_create() {
-    local id="$1" req="$2" site user tpl tj rt domain entry n lim tmp insp rules msg line v log pid
+    local id="$1" req="$2" site user tpl tj rt domain entry n lim tmp insp rules msg line v log pid addr env
     site="$(jq -r .site <<<"${req}")"; user="$(jq -r .user <<<"${req}")"
     tpl="$(jq -r .template <<<"${req}")"; domain="$(jq -r .domain <<<"${req}")"
     req_set "${id}" checking "Checking the request."
@@ -364,19 +413,26 @@ portal_create() {
     [[ -f "${tj}" ]] || tj="${CUSTOM_TEMPLATE_DIR}/${tpl}/template.json"
     [[ "${tpl}" =~ ^[a-z][a-z0-9-]*$ && -f "${tj}" ]] || { portal_reject "${id}" "${site}" "Unknown template ${tpl}."; return; }
     rt="$(jq -r .runtime "${tj}")"
+    [[ "${domain}" =~ ${V_DOMAIN_RE} ]] || { portal_reject "${id}" "${site}" "${domain:0:80} is not a valid address."; return; }
     if jq -e --arg d "${domain}" '[.sites[] | .public.domain] | index($d)' "${HM_DECL}" >/dev/null; then
         portal_reject "${id}" "${site}" "${domain} is used by another site."; return
     fi
+    addr="$(portal_address "${req}")"
+    msg="$(jq -r '.error // empty' <<<"${addr}")"
+    [[ -z "${msg}" ]] || { portal_reject "${id}" "${site}" "${msg}"; return; }
+    env="$(jq -r '.environment' <<<"${addr}")"
     if ! jq -e '.groups | index("installer")' <<<"${req}" >/dev/null; then
         n="$(jq --arg u "${user}" '[.sites[] | select(.owner == $u)] | length' "${HM_DECL}")"
         lim="$(portal_site_limit)"
         (( n < lim )) || { portal_reject "${id}" "${site}" "The limit of ${lim} sites is reached."; return; }
     fi
     entry="$(jq -c --arg n "${site}" --arg u "${user}" --arg t "${tpl}" --arg rt "${rt}" --arg d "${domain}" \
+        --arg env "$([[ "${env}" == "$(portal_default_environment)" ]] || printf '%s' "${env}")" \
         '{name: $n, owner: $u, template: $t, runtime: $rt, public: ({domain: $d} + (if .public then {zones: ["internet"]} else {} end))}
          + (if .source.repo then {source: {repo: .source.repo, ref: (.source.ref // "main")}}
             elif .source.upload then {source: {upload: true}} else {} end)
-         + (if (.dbInit // "") != "" then {options: {dbInit: .dbInit}} else {} end)' <<<"${req}")"
+         + (if (.dbInit // "") != "" then {options: {dbInit: .dbInit}} else {} end)
+         + (if $env != "" then {environment: $env} else {} end)' <<<"${req}")"
     tmp="$(mktemp)"
     jq --argjson e "${entry}" '.sites += [$e]' "${HM_DECL}" >"${tmp}"
     if ! line="$(hm_write "${tmp}" 2>&1)"; then
@@ -572,9 +628,9 @@ portal_webhost_settings() {
     fi
     s="$(jq -c '.settings // {}' <<<"${req}")"
     jq -e 'type == "object" and length > 0' <<<"${s}" >/dev/null || { req_set "${id}" rejected "The request does not validate: no setting was given."; return; }
-    key="$(jq -r '[keys[] | select(. as $k | ["siteLimit", "maxUploadMb", "snapshotRefresh", "analytics", "crawlers", "prune", "backupPrune", "siteBackups", "deletedSiteBackups", "analyticsMonths", "siteLogDays"] | index($k) | not)] | first // empty' <<<"${s}")"
+    key="$(jq -r '[keys[] | select(. as $k | ["siteLimit", "maxUploadMb", "snapshotRefresh", "analytics", "crawlers", "prune", "backupPrune", "siteBackups", "deletedSiteBackups", "analyticsMonths", "siteLogDays", "environments"] | index($k) | not)] | first // empty' <<<"${s}")"
     [[ -z "${key}" ]] || { req_set "${id}" rejected "Unknown setting ${key:0:40}."; return; }
-    bad="$(jq -r '
+    bad="$(jq -r --argjson envs "$(portal_environments)" '
         def whole($k; $lo; $hi; $n): if has($k) and ((.[$k] | type) != "number" or .[$k] != (.[$k] | floor) or .[$k] < $lo or .[$k] > $hi)
             then "\($n) must be a whole number from \($lo) to \($hi)." else empty end;
         def period: type == "string" and test("^[0-9]{1,4}[dwmy]$") and (((.[:-1] | tonumber) * ({d: 1, w: 7, m: 30, y: 365}[.[-1:]])) | . >= 7 and . <= 3650);
@@ -583,6 +639,10 @@ portal_webhost_settings() {
         whole("siteLimit"; 1; 100; "Sites per owner"), whole("maxUploadMb"; 10; 2000; "Largest upload"), whole("snapshotRefresh"; 1; 720; "Package snapshot refresh"),
         (if has("analytics") and (.analytics | type) != "boolean" then "Analytics default must be on or off." else empty end),
         (if has("crawlers") and ((.crawlers | type) != "string" or ((["allow", "no-training", "no-ai"] | index(.crawlers)) == null)) then "Crawler policy must be allow, no-training or no-ai." else empty end),
+        (if has("environments") and ((.environments | type) != "object" or any(.environments | to_entries[];
+            . as $e | ($envs | map(.name) | index($e.key)) == null or ($e.value | type) != "array" or ($e.value | length) > 50
+            or any($e.value[]; type != "string" or (test("^[A-Za-z0-9_.-]{1,64}$") | not))))
+            then "Environment access is a list of group names per environment that has a domain." else empty end),
         (if has("prune") and (.prune | type) != "boolean" then "Removing unlisted sites must be on or off." else empty end),
         (if has("backupPrune") and (.backupPrune | type) != "boolean" then "Deleting backups past their retention must be on or off." else empty end)' <<<"${s}" | head -n 1)"
     [[ -z "${bad}" ]] || { req_set "${id}" rejected "${bad}"; return; }
@@ -605,6 +665,8 @@ portal_webhost_settings() {
         | (if $s | has("deletedSiteBackups") then .retention.deletedSiteBackups = $s.deletedSiteBackups else . end)
         | (if $s | has("analyticsMonths") then .retention.analyticsMonths = $s.analyticsMonths else . end)
         | (if $s | has("siteLogDays") then .retention.siteLogDays = $s.siteLogDays else . end)
+        | (if $s | has("environments") then reduce ($s.environments | to_entries[]) as $e (.; if ($e.value | length) == 0 then del(.environments[$e.key]) else .environments[$e.key].groups = ($e.value | unique) end) else . end)
+        | (if ((.environments // {}) == {}) then del(.environments) else . end)
         | (if ((.siteDefaults.options // {}) == {}) then del(.siteDefaults.options) else . end)' "${HM_DECL}" >"${tmp}"
     if ! line="$(hm_write "${tmp}" 2>&1)"; then
         [[ -f "${HM_DECL}" ]] && cmp -s "${backup}" "${HM_DECL}" || install -m 0644 "${backup}" "${HM_DECL}"
@@ -617,7 +679,8 @@ portal_webhost_settings() {
                     analytics: ($d.siteDefaults.options.analytics // false), crawlers: ($d.siteDefaults.options.crawlers // "allow"), prune: ($d.prune // false),
                     backupPrune: (($d.retention // {}) | if has("prune") then .prune else true end),
                     siteBackups: ($d.retention.siteBackups // ""), deletedSiteBackups: ($d.retention.deletedSiteBackups // 30),
-                    analyticsMonths: ($d.retention.analyticsMonths // 0), siteLogDays: ($d.retention.siteLogDays // 7)};
+                    analyticsMonths: ($d.retention.analyticsMonths // 0), siteLogDays: ($d.retention.siteLogDays // 7),
+                    environments: (($d.environments // {}) | map_values(.groups // []))};
         v($a[0]) as $x | v($b[0]) as $y | $s | keys[] | "[Info] \(.): \($x[.]) -> \($y[.])"' >>"${log}"
     rm -f "${tmp}" "${backup}"
     na="$(hm_get '.siteDefaults.options.analytics // false')"; nc="$(hm_get '.siteDefaults.options.crawlers // "allow"')"
@@ -640,7 +703,7 @@ portal_webhost_settings() {
          elif .key == "snapshotRefresh" then "snapshot refresh \(.value) h" elif .key == "analytics" then "analytics default \(if .value then "on" else "off" end)"
          elif .key == "crawlers" then "crawler default \(.value)" elif .key == "siteBackups" then "backups kept \(if .value == "" then "per site" else .value end)"
          elif .key == "deletedSiteBackups" then "deleted sites restorable \(.value) days" elif .key == "analyticsMonths" then "analytics \(if .value == 0 then "kept forever" else "kept \(.value) months" end)"
-         elif .key == "siteLogDays" then "site logs \(.value) days" elif .key == "backupPrune" then "delete backups past their retention \(if .value then "on" else "off" end)" else "remove unlisted sites \(if .value then "on" else "off" end)" end)) | join(", ")')"
+         elif .key == "siteLogDays" then "site logs \(.value) days" elif .key == "environments" then "environment access updated" elif .key == "backupPrune" then "delete backups past their retention \(if .value then "on" else "off" end)" else "remove unlisted sites \(if .value then "on" else "off" end)" end)) | join(", ")')"
     req_set "${id}" "done" "Saved: ${msg}."
 }
 

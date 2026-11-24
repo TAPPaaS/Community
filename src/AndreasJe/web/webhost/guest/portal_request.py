@@ -694,5 +694,5 @@ def retry(h, who, rid):
         return h.fail(409, f"You have reached the limit of {conf.get('site_limit', 10)} sites.")
     # An administrator retrying someone's site must not become its owner.
     new = h.write_request({"kind": "create", "user": r.get("user"), "groups": r.get("groups", []), "site": site, "template": tpl["name"],
-                              "runtime": tpl["runtime"], "domain": r.get("domain"), "public": bool(r.get("public")), "source": r.get("source") or {}})
+                              "runtime": tpl["runtime"], "domain": r.get("domain"), "environment": r.get("environment", ""), "public": bool(r.get("public")), "source": r.get("source") or {}})
     h.redirect(f"/requests/{new}")

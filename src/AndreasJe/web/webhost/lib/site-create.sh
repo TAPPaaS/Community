@@ -54,8 +54,15 @@ main() {
     # In a wildcard environment, core's certificate covers *.<base> and <base>;
     # any other name needs its own (http01) unless the declaration says. A
     # per-service environment issues http01 for every domain anyway.
-    local env vcfg base domain tmp
-    env="$(jq -r '.defaultEnvironment // empty' "${WEBHOST_CONFIG_DIR}/site.json" 2>/dev/null)"
+    local env defenv vcfg base domain tmp
+    defenv="$(jq -r '.defaultEnvironment // empty' "${WEBHOST_CONFIG_DIR}/site.json" 2>/dev/null)"
+    env="$(jq -r '.environment // empty' "${dest}")"
+    if [[ -n "${env}" ]]; then
+        [[ "$(jq -r '.domains.primary // empty' "${WEBHOST_CONFIG_DIR}/environments/${env}.json" 2>/dev/null)" != "" ]] \
+            || { rm -f "${dest}"; die "environment '${env}' does not exist or has no public domain"; }
+    else
+        env="${defenv}"
+    fi
     vcfg="$(get_variant_config "${env}" 2>/dev/null || echo '{}')"
     base="$(jq -r '.domain // empty' <<<"${vcfg}")"
     domain="$(jq -r '.public.domain' "${dest}")"
@@ -78,6 +85,9 @@ main() {
     [[ -z "$(jq -r '.diskSize // empty' <<<"${size}")" ]] || ov+=(--diskSize "$(jq -r '.diskSize' <<<"${size}")")
     [[ -z "$(jq -r '.public.tls // empty' "${dest}")" ]] || ov+=(--proxyTls "$(jq -r '.public.tls' "${dest}")")
     [[ -z "$(jq -r '.public.zones // empty' "${dest}")" ]] || ov+=(--proxyAllowedZones "$(jq -c '.public.zones' "${dest}")")
+
+    # --instance keeps config/<site>.json; --environment records the environment on it (a suffix applies only without --instance).
+    [[ -z "${env}" || "${env}" == "${defenv}" ]] || ov+=(--environment "${env}")
 
     info "Installing site '${site}' (VMID ${vmid})"
     # install-module.sh finds a module outside the catalogue from the cwd.

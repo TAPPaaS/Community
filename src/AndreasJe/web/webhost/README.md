@@ -39,6 +39,7 @@ People who are not administrators can create their own sites at `https://webhost
 - All times are relative ("3 h ago") with the exact UTC time on hover. Technical detail is only under "Show technical log". The pages use no scripts and no web fonts.
 - Installers also get an Administration group in the menu: Settings (sites per owner, largest upload, snapshot refresh, defaults for sites that set none, removal of unlisted sites; saved as a `webhost-settings` request) and Health (snapshots, mirrors, analytics, crawler ranges, portal and backups; read-only).
 - Your name (or avatar, on a phone) at the top right opens a menu with your role and Log out.
+- The address is a name under one of your organisation's domains (the name of the site when you leave it empty), or a domain of your own: point it at the site's public address and it gets its own certificate. Where the platform has several environments, the domains are listed by environment, and the environment decides certificates, backup retention and where data lives. You see the environments your groups allow; installers see all. Installers set the groups under Settings, Environments. The sites list shows each site's environment and can be filtered by it.
 - Members of the `webhost` group see only their own sites, at most 10 (Settings changes the limit). Members of `installer` see and manage all.
 - The portal is reached only from your own zones and the admin VPN, behind the Authentik login. It is not on the internet, and it can only ask for sites: every request is checked and every release inspected.
 

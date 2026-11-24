@@ -6,12 +6,13 @@ Its declaration is `config/declarations/<instance>/webhost-manager.json` (ADR-03
 
 | Key | Meaning |
 |---|---|
-| `sites` | One entry per site, keyed by `name`: the website declaration (`template`, `runtime`, `source`, `public`, `size`, `options`, `csp`) plus `state` (`active` or `quarantined`). |
+| `sites` | One entry per site, keyed by `name`: the website declaration (`template`, `runtime`, `source`, `public`, `size`, `options`, `csp`, `environment`) plus `state` (`active` or `quarantined`). |
 | `siteDefaults` | Merged under every site's own values: existing sites that set no value of their own follow a change. |
 | `siteVmidRange` | VMIDs new sites take. |
 | `runtimes` | Runtimes that get snapshots and a canary. |
 | `snapshotRefresh` | Hours after which a lock is due for a new candidate. |
 | `portal` | `siteLimit` (sites per owner, default 10) and `maxUploadMb` (largest upload, default 100) of the site portal. Installers change them, `snapshotRefresh`, `prune` and two `siteDefaults` options on the portal's Settings page. |
+| `environments` | Per TAPPaaS environment, `groups`: the Authentik groups whose members may create sites in it from the portal (missing or empty: everyone with portal access; installers always). Installers change it under Settings, Environments. |
 | `prune` | Archive deployed sites that are no longer listed. Off: they are reported as orphaned. |
 
 On first use the copy is seeded from the release file (`webhost-manager.json`), and every deployed site is adopted. Keys a later release adds are merged in.
@@ -23,10 +24,12 @@ On first use the copy is seeded from the release file (`webhost-manager.json`), 
 | `ok` | deployed and matches its entry |
 | `created` / `modified` | applied in this run |
 | `blocked: <reason>` | the entry does not validate; nothing is done, other sites go on |
-| `refused: <field> is immutable` | `template` or `runtime` changed; create a new site instead |
+| `refused: <field> is immutable` | `template`, `runtime` or `environment` changed; create a new site instead |
 | `quarantined` | suspended, its content mirror removed, its disk kept |
 | `orphaned` | deployed but not declared; archived only with `prune: true` |
 | `failed: …` | the platform verb failed; for a modify the site's declaration is put back |
+
+`site add <name> <site.json> [--environment ENV]` creates the site in a TAPPaaS environment (default: the default environment); the environment cannot be changed afterwards.
 
 Changes to `public.domain`, `public.tls`, `public.zones` and `size` go through `module-manager modify`. Everything else is applied with the site's own update.
 
@@ -53,7 +56,7 @@ Per site, `owner` names the portal user who created it, `source.upload: true` ma
 `webhost-manager portal sync` serves the site portal. A user timer, `webhost-portal-sync.timer`, runs it every minute. It:
 
 - writes the portal's settings (`/etc/webhost/portal.json`), the gate key (`/etc/webhost/portal-gate.json`, read from Authentik's API with `~/.authentik-credentials.txt`, refreshed hourly) and the site list (`/srv/webhost/portal/sites.json`)
-- validates each request: name free, domain unused, template exists, owner's limit
+- validates each request: name free, domain unused, template exists, owner's limit, the environment exists and the requester's groups may use it, the domain fits the environment (or is an own domain under none)
 - adds the site to the declaration with its `owner`, has its content inspected, and creates it only if the inspection passes; a blocked inspection rejects the request with the findings before any container exists
 - pushes the log of a running create or restore to `/srv/webhost/portal/logs/<request>.log` every 10 s, with colour codes stripped and secrets hidden
 - handles backup and restore requests from the owner or an installer

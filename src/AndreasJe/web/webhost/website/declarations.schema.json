@@ -114,6 +114,11 @@
       },
       "additionalProperties": false
     },
+    "environment": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,30}$",
+      "description": "The TAPPaaS environment the site is installed into. Absent: the default environment."
+    },
     "public": {
       "type": "object",
       "required": [

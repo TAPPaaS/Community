@@ -103,6 +103,40 @@ check("schema-field-in-hidden-by-default-pane", re.search(r'class="f pane-db"><l
 check("field-names-kept", all(f'name="{n}"' in body for n in ("name", "template", "domain", "public", "mode", "repo", "ref", "token", "package", "dbInit", "csrf")))
 check("no-script", "<script" not in body)
 
+
+# environments: one usable environment keeps today's form; several offer optgroups, own domains and an environment
+ENVS = [{"name": "main", "displayName": "Main", "primary": "example.com", "aliases": ["example.net"], "groups": [], "default": True},
+        {"name": "labs", "displayName": "Labs", "primary": "example.org", "aliases": [], "groups": ["webhost"], "default": False},
+        {"name": "staff", "displayName": "Staff", "primary": "staff.example.com", "aliases": [], "groups": ["staff"], "default": False}]
+conf.update(environments=[ENVS[1]], default_environment="labs")
+h.new(ann); one = got["body"]
+check("env-single-keeps-today-form", 'name="domain"' in one and "optgroup" not in one and 'name="addr"' not in one and "my-site.example.org" in one)
+sent = {}
+h.write_request = lambda r, token=None: (sent.update(r), "rid1")[1]
+h.create(ann, dict(GOOD, name="plain"), {})
+check("env-single-request-carries-environment-and-domain", sent.get("environment") == "labs" and sent.get("domain") == "plain.example.org")
+conf["environments"] = ENVS
+h.new(ann); b = got["body"]
+check("env-multi-optgroups-only-allowed", b.count("<optgroup") == 2 and 'label="Main"' in b and 'label="Labs"' in b and 'label="Staff"' not in b)
+check("env-multi-lists-primary-then-aliases", b.index('value="example.com"') < b.index('value="example.net"') < b.index('value="example.org"'))
+check("env-multi-own-domain-fields-by-css", 'id="addr-own"' in b and '#addr-own:checked) .pane-own{display:flex}' in b and 'name="environment"' in b and "<script" not in b)
+check("env-multi-own-domain-text", "Point your domain at this site" in b and "own certificate" in b)
+check("env-subdomain-placeholder-is-name", 'name="subdomain"' in b and 'placeholder="my-site"' in b)
+h.new(root); check("env-admin-sees-all", got["body"].count("<optgroup") == 3)
+h.new(dict(ann, groups=["staff"])); check("env-group-decides", 'label="Staff"' in got["body"] and 'label="Labs"' not in got["body"])
+sent.clear(); h.create(ann, dict(GOOD, name="bake", subdomain="", domain_base="example.net", addr="under"), {})
+check("env-under-empty-subdomain-uses-name", sent.get("domain") == "bake.example.net" and sent.get("environment") == "main")
+sent.clear(); h.create(ann, dict(GOOD, name="bake", subdomain="shop", domain_base="example.org"), {})
+check("env-under-labs", sent.get("domain") == "shop.example.org" and sent.get("environment") == "labs")
+sent.clear(); h.create(ann, dict(GOOD, name="bake", addr="own", domain="www.my-shop.example", environment="labs"), {})
+check("env-own-domain-payload", sent.get("domain") == "www.my-shop.example" and sent.get("environment") == "labs")
+for label, over, fid in (("domain-base-not-offered", dict(domain_base="staff.example.com"), "domain_base"), ("dotted-subdomain", dict(subdomain="a.b", domain_base="example.org"), "subdomain"),
+                         ("own-without-domain", dict(addr="own", domain=""), "domain"), ("own-environment-not-allowed", dict(addr="own", domain="x.example.io", environment="staff"), "environment")):
+    sent.clear(); got.clear(); h.create(ann, dict(GOOD, name="bake", **over), {})
+    check(f"env-refused-{label}", got.get("code") == 400 and not sent and f'href="#{fid}"' in got["body"])
+conf.pop("environments"); conf.pop("default_environment")
+del h.write_request
+
 # retry prefill
 json.dump({"id": "20260101T000000Z-aaaaaa", "kind": "create", "user": "ann", "site": "demo", "template": "lamp", "domain": "demo.x.dk", "public": True,
            "source": {"repo": "https://x.example/a.git", "ref": "dev"}, "dbInit": "db/schema.sql"}, open(f"{TMP}/requests/20260101T000000Z-aaaaaa.json", "w"))

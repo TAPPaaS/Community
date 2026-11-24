@@ -539,6 +539,63 @@ expect "backup-delete: an installer deletes an older backup" "[[ \$(cat '${WORK}
 echo "crawlers"
 if bash "${ROOT}/tests/crawlers.sh" >"${WORK}/crawlers.out" 2>&1; then ok "crawler list, rules and statistics ($(tail -n 1 "${WORK}/crawlers.out"))"; else bad "crawler list, rules and statistics"; grep FAIL "${WORK}/crawlers.out" | head -5; fi
 
+echo "environments"
+(
+    S="${WORK}/envs"; mkdir -p "${S}/logs" "${WORK}/environments"
+    HM_DECL="${S}/decl.json"; HM_SCHEMA="${ROOT}/manager/webhost-manager/schema.json"; WEBHOST_ROOT="${ROOT}"
+    eval "$(sed -n '/^hm_findings() /p; /^hm_write() {/,/^}/p; /^hm_get() /p' "${MGR}")"
+    # shellcheck source=../lib/portal.sh
+    . "${ROOT}/lib/portal.sh"
+    jq -n '{name: "main", displayName: "Main", domains: {primary: "example.com", aliases: ["example.net"], dnsMode: "wildcard"}}' >"${WORK}/environments/main.json"
+    jq -n '{name: "labs", displayName: "Labs", domains: {primary: "example.org"}}' >"${WORK}/environments/labs.json"
+    jq -n '{name: "mgmt", displayName: "Mgmt"}' >"${WORK}/environments/mgmt.json"
+    jq -n '{defaultEnvironment: "main"}' >"${WORK}/site.json"
+    cp "${ROOT}/webhost-manager.json" "${HM_DECL}"
+    jq '.environments = {labs: {groups: ["staff"]}}' "${HM_DECL}" >"${S}/d" && cp "${S}/d" "${HM_DECL}"
+    addr() { # <environment> <domain> <groups json>
+        portal_address "$(jq -n -c --arg e "$1" --arg d "$2" --argjson g "$3" '{environment: $e, domain: $d, groups: $g}')" | jq -r '.error // .environment'
+    }
+    {
+        echo "list|$(portal_environments | jq -c 'map(.name)')|$(portal_environments | jq -c 'map(select(.default).name)')|$(portal_environments | jq -c '.[] | select(.name == "labs").groups')"
+        echo "under|$(addr main shop.example.com '["webhost"]')|$(addr main shop.example.net '["webhost"]')|$(addr main example.com '["webhost"]')"
+        echo "own|$(addr main www.bakery.example '["webhost"]')|$(addr labs www.bakery.example '["staff"]')"
+        echo "group|$(addr labs shop.example.org '["webhost"]')|$(addr labs shop.example.org '["staff"]')|$(addr labs shop.example.org '["installer"]')"
+        echo "other-env|$(addr main shop.example.org '["webhost"]')"
+        echo "own-under-other|$(addr labs www.example.net '["staff"]')|$(addr main a.example.org '["staff"]')"
+        echo "deep|$(addr main a.b.example.com '["webhost"]')"
+        echo "unknown|$(addr nope x.example.com '["webhost"]')|$(addr mgmt x.example.com '["installer"]')"
+        echo "default|$(addr '' shop.example.org '["staff"]')|$(addr '' www.bakery.example '["webhost"]')"
+    } >"${S}/o"
+    run() { rm -f "${S}/status"; cp "${S}/d" "${HM_DECL}" 2>/dev/null; portal_webhost_settings x "$(jq -n -c --argjson g "$1" --argjson s "$2" '{kind: "webhost-settings", user: "u", groups: $g, settings: $s}')" 2>/dev/null; cat "${S}/status"; }
+    req_set() { printf '%s|%s\n' "$2" "$3" >"${S}/status"; }
+    portal_log() { :; }; portal_push_conf() { :; }; declared_sites() { :; }
+    eval "$(declare -f portal_webhost_settings | sed "s#/home/tappaas/logs#${S}/logs#")"
+    cp "${HM_DECL}" "${S}/d"
+    r="$(run '["installer"]' '{"environments": {"main": ["ops", "staff"], "labs": []}}')"
+    echo "set|${r%%|*}|$(jq -c .environments "${HM_DECL}")" >"${S}/o2"
+    for bad in '{"environments": {"nope": ["a"]}}' '{"environments": {"mgmt": ["a"]}}' '{"environments": {"main": ["a b"]}}' '{"environments": {"main": "staff"}}'; do
+        r="$(run '["installer"]' "${bad}")"; echo "${r%%|*}"
+    done >"${S}/o3"
+    r="$(run '["webhost"]' '{"environments": {"main": ["x"]}}')"; echo "${r%%|*}" >"${S}/o4"
+)
+expect "environments: those with domains are listed, the default marked, groups attached" "[[ \$(sed -n 1p '${WORK}/envs/o') == 'list|[\"labs\",\"main\"]|[\"main\"]|[\"staff\"]'  || \$(sed -n 1p '${WORK}/envs/o') == 'list|[\"main\",\"labs\"]|[\"main\"]|[\"staff\"]' ]]"
+expect "environments: a name under the primary or an alias, or the domain itself, is accepted" "[[ \$(sed -n 2p '${WORK}/envs/o') == 'under|main|main|main' ]]"
+expect "environments: an own domain outside every environment is accepted" "[[ \$(sed -n 3p '${WORK}/envs/o') == 'own|main|labs' ]]"
+expect "environments: group access decides, installers always may" "[[ \$(sed -n 4p '${WORK}/envs/o') == 'group|You may not create sites in Labs.|labs|labs' ]]"
+expect "environments: a domain of another environment is refused for this one" "sed -n 5p '${WORK}/envs/o' | grep -q 'belongs to Labs'"
+expect "environments: an own domain under another environment's domain is refused" "sed -n 6p '${WORK}/envs/o' | grep -q 'belongs to Main.*belongs to Labs'"
+expect "environments: a deeper name under an environment domain is refused" "sed -n 7p '${WORK}/envs/o' | grep -q 'one name directly under'"
+expect "environments: an unknown or domain-less environment is refused" "[[ \$(sed -n 8p '${WORK}/envs/o') == 'unknown|Unknown environment nope.|Unknown environment mgmt.' ]]"
+expect "environments: without one, the domain's environment (else the default) is used" "[[ \$(sed -n 9p '${WORK}/envs/o') == 'default|labs|main' ]]"
+expect "environments: the settings request writes groups, empty removes an entry" "[[ \$(cat '${WORK}/envs/o2') == 'set|done|{\"main\":{\"groups\":[\"ops\",\"staff\"]}}' ]]"
+expect "environments: unknown names and malformed groups in the settings request are refused" "[[ \$(sort -u '${WORK}/envs/o3') == rejected && \$(wc -l <'${WORK}/envs/o3') -eq 4 ]]"
+expect "environments: only an installer may change them" "[[ \$(cat '${WORK}/envs/o4') == rejected ]]"
+dd() { jq "$1" "${ROOT}/examples/static.json" >"${WORK}/d.json"; echo "${WORK}/d.json"; }
+expect "environment: a name is valid in a declaration" "validate_declaration '$(dd '.environment="labs"')'"
+expect "environment: a malformed name is refused" "! validate_declaration '$(dd '.environment="Bad Env"')'"
+expect "manager schema: environment and environments are accepted" "[[ -z \$(jq '.environments = {labs: {groups: [\"a.b\"]}} | .sites[0].environment = \"labs\"' '${ROOT}/webhost-manager.json' | jq -r --slurpfile s '${ROOT}/manager/webhost-manager/schema.json' -f '${ROOT}/lib/declaration.jq' | grep -v '^sites') ]]"
+expect "manager schema: a malformed group or environment name is refused" "[[ \$(jq '.environments = {Labs: {groups: [\"a b\"]}}' '${ROOT}/webhost-manager.json' | jq -r --slurpfile s '${ROOT}/manager/webhost-manager/schema.json' -f '${ROOT}/lib/declaration.jq' | wc -l) -eq 2 ]]"
+
 echo "custom templates"
 # shellcheck source=../lib/templates.sh
 . "${ROOT}/lib/templates.sh"

@@ -34,7 +34,7 @@ Write the site's declaration, for example `blog.json`:
 
     webhost-manager site add blog blog.json
 
-The site is created and live in about two minutes. `public.zones: ["internet"]` makes it public; leave it out to reach the site only from your own zones. Every field is described in [website/declarations.schema.json](./website/declarations.schema.json); [examples/](./examples/) has a static site and a WordPress site.
+Add `"environment": "<name>"` (or `--environment <name>` to `site add`) to create the site in another TAPPaaS environment than the default; its domain should then lie under that environment's domains or be a domain of your own. The site is created and live in about two minutes. `public.zones: ["internet"]` makes it public; leave it out to reach the site only from your own zones. Every field is described in [website/declarations.schema.json](./website/declarations.schema.json); [examples/](./examples/) has a static site and a WordPress site.
 
 ## Site portal
 

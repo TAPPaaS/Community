@@ -175,8 +175,27 @@ def template_name(h, s):
     return t.get("label") or s.get("template") or ""
 
 
-def sites_list(h, who, sites, insp, flagged, state, nums):
+def env_names(h):
+    """{environment: display name} when more than one environment has a domain, else {} (nothing to tell apart)."""
+    envs = (getattr(getattr(h, "server", None), "conf", None) or {}).get("environments") or []
+    return {e["name"]: e.get("displayName") or e["name"] for e in envs} if len(envs) > 1 else {}
+
+
+def env_nav(names, current, query):
+    keep = [(k, v) for k, v in (query or {}).items() if k != "env"]
+    cur = ' aria-current="true"'
+    links = "".join(f'<a href="?{esc(urlencode(keep + ([("env", n)] if n else []), doseq=True))}"{cur if n == current else ""}>{esc(label)}</a>'
+                    for n, label in [("", "All environments")] + list(names.items()))
+    return f'<nav class="regions" aria-label="Environment">{links}</nav>'
+
+
+def sites_list(h, who, sites, insp, flagged, state, nums, query=None):
     inst = who["admin"]
+    names = env_names(h)
+    cur = ((query or {}).get("env") or [""])[0] if names else ""
+    cur = cur if cur in names else ""
+    if cur:
+        sites = [s for s in sites if s.get("environment") == cur]
     head = ("<div class='hd' role='row'><span role='columnheader'>Site</span>" + ("<span role='columnheader' class='c-own'>Owner</span>" if inst else "")
             + "<span role='columnheader'>State</span><span role='columnheader'>Latest release</span><span role='columnheader'>Visitors, 7 days</span>"
             "<span role='columnheader'>Now</span><span role='columnheader'>Newest backup</span>"
@@ -220,7 +239,8 @@ def sites_list(h, who, sites, insp, flagged, state, nums):
         bk = f'<span class="{"down" if stale else ""}" style="font-size:13px">{ago(last) if last else "None yet"}</span>'
         owner = esc(s["owner"]) if s.get("owner") else '<span class="off">Not set</span>'
         rows += (f'<div class="rw{" attn" if kind else ""}" role="row"><div class="c-name" role="cell"><a class="mono" href="{link}" style="color:var(--ink);font-weight:500;font-size:15px">{esc(name)}</a>'
-                 f'<div class="src">{esc(s.get("domain", ""))} · {esc(template_name(h, s))}' + (f'<span class="own-inline"> · {owner}</span>' if inst else "") + "</div></div>"
+                 f'<div class="src">{esc(s.get("domain", ""))} · {esc(template_name(h, s))}' + (f" · {esc(names.get(s.get('environment'), ''))}" if names.get(s.get("environment")) else "")
+                 + (f'<span class="own-inline"> · {owner}</span>' if inst else "") + "</div></div>"
                  + (f'<div class="c-own" role="cell">{owner}</div>' if inst else "")
                  + f'<div class="c-state" role="cell">{pill(s.get("state", "?"))}</div><div class="c-say" role="cell">{say}</div>'
                  f'<div class="c-rel" role="cell">{rel}<div class="src">{when}</div></div><div class="c-vis" role="cell">{vis_cell}</div>'
@@ -229,7 +249,8 @@ def sites_list(h, who, sites, insp, flagged, state, nums):
                  f'<dt>Now</dt><dd>{esc(now_long)}</dd><dt>Newest backup</dt><dd class="{"down" if stale else ""}">{ago(last) if last else "None yet"}</dd></dl></details>'
                  f'<div class="c-act" role="cell"><a class="btn{" pri" if kind else ""}" href="{target}"><span class="phone-label">{esc(btn)}</span><span class="wide-label">Open</span></a></div></div>')
     title = "All sites" if inst else "Your sites"
-    return f'<div class="frame"><div class="tbl{" inst" if inst else ""}" role="table" aria-labelledby="yours"><h2 id="yours" class="ttl">{title}</h2>{head}{rows}</div></div>'
+    nav = env_nav(names, cur, query) if names else ""
+    return f'{nav}<div class="frame"><div class="tbl{" inst" if inst else ""}" role="table" aria-labelledby="yours"><h2 id="yours" class="ttl">{title}</h2>{head}{rows}</div></div>'
 
 
 # ── the dashboard blocks ─────────────────────────────────────────────
@@ -520,7 +541,7 @@ def home(h, who, query=None):
 
     sub = "You see every owner’s sites because you installed webhost." if who["admin"] else "Each site runs in its own container. webhost checks every release before it goes live."
     body = (CSS + f"<div class='hhead'><div><h1>{headline(h, who, sites, flagged)}</h1><p class='sub'>{sub}</p></div><a class='btn' href='/new'>New site</a></div>"
-            + alert + block + sites_list(h, who, sites, insp, flagged, state, nums)
+            + alert + block + sites_list(h, who, sites, insp, flagged, state, nums, query)
             + (f"<div class='grid2' style='align-items:start'>{in_progress(h, who)}{deleted_card(who, gone, h.server.conf)}</div>" if in_progress(h, who) or gone else "")
             + "<p class='src'>Visitor numbers come from Umami on this server, read every hour. Umami sets no cookies and stores no names or IP addresses.</p>")
     h.send(200, page("Sites", who["user"], body, refresh=60, installer=who["admin"]))

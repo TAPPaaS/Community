@@ -59,6 +59,9 @@ validate_declaration() {
     if [[ -n "${v}" && ! "${v}" =~ ${V_DOMAIN_RE} ]]; then _vfail "public.domain: not a valid hostname ('${v}')"; rc=1; fi
     [[ -n "${v}" ]] || { _vfail "public.domain: required"; rc=1; }
 
+    v="$(jq -r '.environment // empty' "${f}")"
+    if [[ -n "${v}" && ! "${v}" =~ ^[a-z][a-z0-9-]{0,30}$ ]]; then _vfail "environment: a TAPPaaS environment name (got '${v}')"; rc=1; fi
+
     local fixture
     fixture="$(jq -r '.source.fixture // empty' "${f}")"
     if [[ -n "${fixture}" && ! ( "${fixture}" =~ ^[a-z]+$ && -d "$(dirname "${BASH_SOURCE[0]}")/../fixtures/${fixture}" ) ]]; then

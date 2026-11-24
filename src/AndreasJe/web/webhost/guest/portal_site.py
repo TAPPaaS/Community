@@ -304,6 +304,13 @@ def guide_fold(conf, template):
             f"<div class='guide'>{cards}</div></details></section>")
 
 
+def env_label(h, s):
+    """' · <environment>' when more than one environment has a domain, else nothing."""
+    envs = (getattr(getattr(h, "server", None), "conf", None) or {}).get("environments") or []
+    names = {e["name"]: e.get("displayName") or e["name"] for e in envs} if len(envs) > 1 else {}
+    return f" · {names[s['environment']]}" if s.get("environment") in names else ""
+
+
 def detail(h, who, name):
     s = h.site(who, name)
     if not s:
@@ -318,7 +325,7 @@ def detail(h, who, name):
     url = f"https://{esc(s['domain'])}"
     pills = pill(state) + (pill("blocked", "newest release blocked") if stopped else "") + scope_pill(s.get("public"))
     head = (f"<div class='row'><div class='grow'><h1><span class='mono'>{esc(name)}</span></h1>"
-            f"<div class='acts' style='margin-top:8px'><a class='mono' href='{url}'>{esc(s['domain'])}</a>{pills}<span class='src'>{esc(label)}</span></div></div>"
+            f"<div class='acts' style='margin-top:8px'><a class='mono' href='{url}'>{esc(s['domain'])}</a>{pills}<span class='src'>{esc(label)}{esc(env_label(h, s))}</span></div></div>"
             f"<a class='btn ghost' href='{url}'>Open site</a></div>")
     db = h.database_card(who, s)
     main = (status_block(s, insp, src, running, stopped, is_wp) + (findings_view(insp, src) if stopped else "")

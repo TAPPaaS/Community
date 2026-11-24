@@ -47,7 +47,10 @@ def check($s; $p):
             | select(($s.additionalProperties // false) == false)
             | "\(where($p + [$k])): not allowed here"),
          ($v | to_entries[] | .key as $k | select(($s.properties // {}) | has($k))
-            | .value | check($s.properties[$k]; $p + [$k]))
+            | .value | check($s.properties[$k]; $p + [$k])),
+         ($v | to_entries[] | .key as $k | select((($s.properties // {}) | has($k) | not) and (($s.additionalProperties // false) | type) == "object")
+            | .value | check($s.additionalProperties; $p + [$k])),
+         (if $s.propertyNames.pattern then ($v | keys_unsorted[] | select(test($s.propertyNames.pattern) | not) | "\(where($p)): name '\(.)' does not match \($s.propertyNames.pattern)") else empty end)
        else empty end)
     end;
 

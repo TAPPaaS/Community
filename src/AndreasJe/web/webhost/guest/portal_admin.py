@@ -7,6 +7,7 @@ from portal_site import POLICIES
 
 LIMITS = {"siteLimit": (1, 100), "maxUploadMb": (10, 2000), "snapshotRefresh": (1, 720), "deletedSiteBackups": (1, 365), "analyticsMonths": (1, 60), "siteLogDays": (1, 30)}
 PERIOD_RE = re.compile(r"[0-9]{1,4}[dwmy]")
+GROUP_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 PERIOD_DAYS = {"d": 1, "w": 7, "m": 30, "y": 365}
 FIELDS = (("siteLimit", "site_limit", "Sites per owner"), ("maxUploadMb", "max_upload_mb", "Largest upload"),
           ("snapshotRefresh", "snapshot_refresh", "Package snapshot refresh"))
@@ -21,6 +22,7 @@ CSS = """<style>
 .adm .opts label b{font-weight:600}.adm .opts label span.src{display:block}
 .adm ul.plain li{display:flex;flex-direction:column;gap:2px;padding-top:10px;border-top:1px solid var(--div)}.adm ul.plain li:first-child{padding-top:0;border:0}
 .adm .hdr{align-items:center;flex-wrap:nowrap;gap:8px}.adm .hdr h2{min-width:0}
+.adm .envs{display:flex;flex-direction:column;gap:14px}.adm .env{display:flex;flex-direction:column;gap:6px;padding:14px;border-radius:12px;background:var(--soft);min-width:0}.adm .env .src{overflow-wrap:anywhere}
 </style>"""
 
 
@@ -36,6 +38,7 @@ def current(conf):
     d.update({k: conf[k] for k in ("site_limit", "max_upload_mb", "snapshot_refresh", "prune") if k in conf})
     d["defaults"] = {**DEFAULTS["defaults"], **(conf.get("defaults") or {})}
     d["retention"] = {**DEFAULTS["retention"], **(conf.get("retention") or {})}
+    d["environments"] = conf.get("environments") or []
     return d
 
 
@@ -89,6 +92,18 @@ def parse_form(fields, cur):
         months, errors["analytics_mode"] = None, "Choose keep forever or a limit."
     if months is not None and months != int(ret["analyticsMonths"]):
         want["analyticsMonths"] = months
+    envs = {}
+    for e in cur["environments"]:
+        raw = fields.get(f"env_groups_{e['name']}")
+        if raw is None:
+            continue
+        groups = sorted({g for g in re.split(r"[,\s]+", raw.strip()) if g})
+        if len(groups) > 50 or not all(GROUP_RE.fullmatch(g) for g in groups):
+            errors[f"env_groups_{e['name']}"] = "Groups are names of letters, digits, dots, hyphens and underscores, separated by commas."
+        elif groups != sorted(e.get("groups") or []):
+            envs[e["name"]] = groups
+    if envs:
+        want["environments"] = envs
     prune = bool(fields.get("prune"))
     if prune != bool(cur["prune"]):
         want["prune"] = prune
@@ -121,6 +136,27 @@ def _readonly(conf):
             f"<dl class='kv'><dt>Portal groups</dt><dd>{join(conf.get('groups') or [])}</dd><dt>Administrator groups</dt><dd>{join(conf.get('admin_groups') or [])}</dd>"
             f"<dt>Site VMIDs</dt><dd>{esc(rng.get('min', '?'))} to {esc(rng.get('max', '?'))}</dd><dt>Runtimes</dt><dd>{join(conf.get('runtimes') or [])}</dd>"
             f"<dt>Template sources</dt><dd>{srcs}</dd></dl></section>")
+
+
+def _environments(conf, v, at):
+    """The Environments card: each environment's domains (read-only) and who may create sites in it."""
+    cards = ""
+    for e in conf.get("environments") or []:
+        fid = f"env_groups_{e['name']}"
+        doms = ", ".join(f"<span class='mono'>{esc(d)}</span>" for d in [e.get("primary")] + list(e.get("aliases") or []) if d)
+        bad = ' aria-invalid="true"' if at.get(fid) else ""
+        note = (f"<small id='{fid}-msg' class='err'>{esc(at[fid])}</small>" if at.get(fid)
+                else f"<small id='{fid}-msg'>Group names separated by commas. Empty: everyone with portal access. Installers always may.</small>")
+        cards += (f"<div class='env'><div class='hdr'><b>{esc(e.get('displayName') or e['name'])}</b>{pill('done', 'default') if e.get('default') else ''}</div>"
+                  f"<p class='src'>{doms}</p><label class='f' for='{fid}'>Who may create sites here"
+                  f"<input id='{fid}' type='text' name='{fid}' value='{esc(v.get(fid, ', '.join(e.get('groups') or [])))}' placeholder='everyone' autocomplete='off' "
+                  f"maxlength='1000' aria-describedby='{fid}-msg'{bad}>{note}</label></div>")
+    if not cards:
+        return ""
+    return ("<section class='card' aria-labelledby='envs'><div><h2 id='envs'>Environments</h2>"
+            "<p class='src' style='margin-top:2px'>A new site is created in one environment, which decides its domains, certificates, backup retention and data residency. "
+            "The environments themselves are managed by the platform (site-manager), not here. Changing who may create sites does not touch existing sites.</p></div>"
+            f"<div class='envs'>{cards}</div></section>")
 
 
 def settings(h, who, error=None, values=None):
@@ -189,7 +225,7 @@ def settings(h, who, error=None, values=None):
     body = (CSS + '<div class="adm" style="display:contents"><div><h1><b>Settings.</b> What the portal and the platform follow.</h1>'
             '<p class="sub">Saving makes a request, like any other change. It is checked and applied within a minute, and you can follow it on the next page.</p></div>' + top
             + f'<div class="cols"><form class="wide" method="post" action="/admin/settings"><input type="hidden" name="csrf" value="{esc(who["csrf"])}">'
-            + limits + snaps + defaults + retention + prune
+            + limits + _environments(h.server.conf, v, at) + snaps + defaults + retention + prune
             + '<div class="actions"><button class="btn" type="submit">Save settings</button></div></form>'
             + f'<aside class="aside">{_readonly(h.server.conf)}</aside></div></div>')
     h.send(400 if at else 200, page("Settings", who["user"], body, nav="settings", crumbs=[("Administration", "/admin/settings"), ("Settings", None)], admin=True))
