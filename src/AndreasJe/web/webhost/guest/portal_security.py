@@ -125,7 +125,25 @@ def _findings(v):
 def _sbom_link(name, v):
     if not (v or {}).get("packages") or not os.path.exists(sbom_path(name)):
         return ""
-    return f" · <a href='/sites/{esc(name)}/sbom'>SBOM</a> ({_n(int(v['packages']), 'dependency', 'dependencies')})"
+    return f" · <a href='/sites/{esc(name)}/sbom'>SBOM</a> ({_n(int(v['packages']), 'component', 'components')})"
+
+
+HOW = {"lockfile": "lockfile", "composer-installed": "Composer", "version-in-code": "copied into the code", "dist-info": "Python package",
+       "npm-hidden-lockfile": "npm", "retirejs": "browser library", "cdn-address": "from a CDN", "banner": "script banner",
+       "external-script": "outside script"}
+
+
+def _uses(name):
+    """What the live release uses, from its SBOM: one line per component with how it was found."""
+    comps = (load(sbom_path(name), {}) or {}).get("components") or []
+    if not comps:
+        return ""
+    how = lambda c: next((p.get("value") for p in c.get("properties") or [] if p.get("name") == "webhost:identified-by"), "")
+    rows = "".join(f"<li><span class='mono'>{esc(c.get('name', '?'))}</span><span>{esc(c.get('version') or '')}"
+                   f"{' · ' if c.get('version') else ''}{esc(HOW.get(how(c), how(c)))}</span></li>"
+                   for c in sorted(comps, key=lambda c: (how(c) == "external-script", c.get("name", "").lower())))
+    return (f"<details style='font-size:13px'><summary>What the release uses ({len(comps)})</summary>"
+            f"<ul class='files' style='margin-top:6px'>{rows}</ul></details>")
 
 
 def site_card(name, v):

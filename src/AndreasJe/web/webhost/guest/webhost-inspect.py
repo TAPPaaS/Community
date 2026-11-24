@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 MAX_FILE = 100 * 1024 * 1024          # one file
@@ -115,40 +116,224 @@ def patterns(root, findings):
 
 LOCKFILES = ("composer.lock", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml",
              "requirements.txt", "poetry.lock", "uv.lock", "Pipfile.lock")
+ECO_PURL = {"npm": "npm", "Packagist": "composer", "PyPI": "pypi", "Go": "golang", "crates.io": "cargo", "RubyGems": "gem", "Maven": "maven", "NuGet": "nuget"}
+EXACT = re.compile(r"\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z.\-]+)?")
+# Libraries copied into a PHP app, found by the version in one of their own files: (file name, pattern, Packagist name, path hint)
+PHP_LIBS = (
+    ("PHPMailer.php", re.compile(r"const\s+VERSION\s*=\s*'([0-9][0-9.]*)'"), "phpmailer/phpmailer", ""),
+    ("class.phpmailer.php", re.compile(r"\$Version\s*=\s*'([0-9][0-9.]*)'"), "phpmailer/phpmailer", ""),
+    ("tcpdf_static.php", re.compile(r"\$tcpdf_version\s*=\s*'([0-9][0-9.]*)'"), "tecnickcom/tcpdf", ""),
+    ("Smarty.class.php", re.compile(r"SMARTY_VERSION\s*=\s*'([0-9][0-9.]*)'"), "smarty/smarty", ""),
+    ("HTMLPurifier.php", re.compile(r"\$version\s*=\s*'([0-9][0-9.]*)'"), "ezyang/htmlpurifier", ""),
+    ("Environment.php", re.compile(r"const\s+VERSION\s*=\s*'([0-9][0-9.]*)'"), "twig/twig", "twig"),
+)
+# A script's own banner: /*! Name v1.2.3 */, /*! Flickity PACKAGED v2.3.0 */
+BANNER = re.compile(r"\A\s*/\*!?[\s*]*([A-Za-z][\w.\-]*(?: [A-Za-z][\w.\-]*){0,2}?)(?: PACKAGED)?,?\s+v?(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?)\b")
+CDN_LIBS = re.compile(r"/ajax/libs/([a-z0-9][\w.\-]*)/(\d[\w.\-]*)/")   # cdnjs, Google: /ajax/libs/<name>/<version>/
 
 
 def has_lockfile(root):
     return any(os.path.basename(p) in LOCKFILES for p in walk(root) if "node_modules" not in p)
 
 
-def dependencies(root, findings):
-    if not has_lockfile(root):
-        return
-    if not shutil.which(OSV) and not os.access(OSV, os.X_OK):
-        findings.append(finding("warn", "dependency-scan-unavailable", ".", "osv-scanner is not installed"))
-        return
+def osv_available():
+    return bool(shutil.which(OSV)) or os.access(OSV, os.X_OK)
+
+
+def osv_packages(root):
+    """Every package OSV-Scanner reads in root's lockfiles, with its advisory groups: [{source, name, version, ecosystem, groups}];
+    None when the scan failed."""
     try:
-        out = subprocess.run([OSV, "scan", "source", "--recursive", "--format", "json", root],
+        out = subprocess.run([OSV, "scan", "source", "--recursive", "--all-packages", "--format", "json", root],
                              capture_output=True, text=True, timeout=300).stdout
         report = json.loads(out or "{}")
-    except (subprocess.SubprocessError, ValueError, OSError) as err:
-        findings.append(finding("warn", "dependency-scan-unavailable", ".", f"osv-scanner failed: {err}"))
-        return
+    except (subprocess.SubprocessError, ValueError, OSError):
+        return None
+    pkgs = []
     for result in report.get("results") or []:
         source = os.path.relpath((result.get("source") or {}).get("path", root), root)
         for pkg in result.get("packages") or []:
-            name = (pkg.get("package") or {}).get("name", "?")
-            version = (pkg.get("package") or {}).get("version", "?")
-            for group in pkg.get("groups") or []:
+            p = pkg.get("package") or {}
+            pkgs.append({"source": source, "name": p.get("name", "?"), "version": p.get("version", "?"),
+                         "ecosystem": p.get("ecosystem"), "groups": pkg.get("groups") or []})
+    return pkgs
+
+
+def package_findings(pkgs, rule, level_for, where):
+    """A finding per advisory group of each package; level_for(score) gives its level, where(package) the place it is used."""
+    out = []
+    for p in pkgs:
+        for group in p["groups"]:
+            try:
+                score = float(group.get("max_severity") or 0)
+            except ValueError:
+                score = 0.0
+            ids = group.get("ids") or []
+            out.append(finding(level_for(score), rule, where(p), f"{p['name']} {p['version']}: {', '.join(ids)} (CVSS {score or 'unknown'})")
+                       | {"ids": ids, "package": p["name"], "version": p["version"], "score": score, "severity": severity(score)})
+    return out
+
+
+def _json(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def unlisted(root):
+    """Server-side packages of a release that no lockfile lists: {"php": [(name, version, place)], "python": [...], "node": hidden lockfile or None}."""
+    names = {os.path.basename(p) for p in walk(root) if "node_modules" not in p}
+    composer = "composer.lock" in names
+    out = {"php": [], "python": [], "node": None}
+    for path in walk(root):
+        rel = os.path.relpath(path, root)
+        parts = rel.split(os.sep)
+        base = parts[-1]
+        if ".git" in parts or os.path.islink(path) or not os.path.isfile(path):
+            continue
+        if base == "installed.json" and parts[-2:-1] == ["composer"] and not composer:
+            data = _json(path)
+            for p in (data.get("packages") if isinstance(data, dict) else data) or []:
+                if isinstance(p, dict) and p.get("name") and p.get("version"):
+                    out["php"].append((p["name"], str(p["version"]).lstrip("v"), rel))
+            continue
+        if base == ".package-lock.json" and parts[:-1] == ["node_modules"] and not names & {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"}:
+            out["node"] = path
+            continue
+        if base == "METADATA" and len(parts) > 1 and parts[-2].endswith(".dist-info") and not names & {"requirements.txt", "poetry.lock", "uv.lock", "Pipfile.lock"}:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    head = fh.read(4096)
+            except OSError:
+                continue
+            n, v = re.search(r"^Name:\s*(\S+)", head, re.M), re.search(r"^Version:\s*(\S+)", head, re.M)
+            if n and v:
+                out["python"].append((n.group(1), v.group(1), os.path.dirname(rel)))
+            continue
+        if "vendor" in parts and composer:
+            continue
+        for fname, rx, package, hint in PHP_LIBS:
+            if base == fname and hint in rel.lower():
                 try:
-                    score = float(group.get("max_severity") or 0)
-                except ValueError:
-                    score = 0.0
-                ids = group.get("ids") or []
-                level = "block" if score >= 9.0 else "warn"
-                findings.append(finding(level, "vulnerable-dependency", source,
-                                        f"{name} {version}: {', '.join(ids)} (CVSS {score or 'unknown'})")
-                                | {"ids": ids, "package": name, "version": version, "score": score, "severity": severity(score)})
+                    with open(path, "rb") as fh:
+                        m = rx.search(fh.read(TEXT_SCAN_LIMIT).decode("latin-1"))
+                except OSError:
+                    m = None
+                if m:
+                    out["php"].append((package, m.group(1), rel))
+    return out
+
+
+def write_derived(tmp, server, cdn):
+    """Lockfiles for OSV-Scanner of what the release lists nowhere; {(kind, name): places} for naming where each is used."""
+    places = {}
+    if server["php"]:
+        os.makedirs(f"{tmp}/server", exist_ok=True)
+        pk = {}
+        for n, v, rel in server["php"]:
+            pk.setdefault((n, v), []).append(rel)
+            places.setdefault(("server", n), []).append(rel)
+        with open(f"{tmp}/server/composer.lock", "w") as fh:
+            json.dump({"packages": [{"name": n, "version": v} for (n, v) in pk], "packages-dev": []}, fh)
+    if server["python"]:
+        os.makedirs(f"{tmp}/server-py", exist_ok=True)
+        with open(f"{tmp}/server-py/requirements.txt", "w") as fh:
+            for n, v, rel in server["python"]:
+                fh.write(f"{n}=={v}\n")
+                places.setdefault(("server-py", n), []).append(rel)
+    if server["node"]:
+        os.makedirs(f"{tmp}/server-node", exist_ok=True)
+        shutil.copy(server["node"], f"{tmp}/server-node/package-lock.json")
+    exact = {(n, v): p for (n, v), p in cdn.items() if EXACT.fullmatch(v)}
+    if exact:
+        os.makedirs(f"{tmp}/browser", exist_ok=True)
+        lock = {"name": "cdn", "lockfileVersion": 3, "packages": {"": {}}}
+        for (n, v), p in exact.items():
+            lock["packages"][f"node_modules/{n}"] = {"version": v}
+            places[("browser", n)] = p
+        with open(f"{tmp}/browser/package-lock.json", "w") as fh:
+            json.dump(lock, fh)
+    return places
+
+
+def _where(places):
+    return places[0] + (f" and {len(places) - 1} more" if len(places) > 1 else "") if places else "."
+
+
+def component(name, version, eco, how, places):
+    c = {"type": "library", "name": name, "bom-ref": f"{how}:{eco or ''}:{name}@{version or ''}",
+         "properties": [{"name": "webhost:identified-by", "value": how}] + [{"name": "webhost:found-in", "value": p} for p in sorted(set(places))[:20]]}
+    if version:
+        c["version"] = version
+    if eco in ECO_PURL and version:
+        c["purl"] = f"pkg:{ECO_PURL[eco]}/{name.replace('@', '%40', 1) if name.startswith('@') else name}@{version}"
+    return c
+
+
+def assess(root, runtime, scan):
+    """Known vulnerabilities in a release's dependencies and browser libraries, and the components for its SBOM.
+    scan=False is the inspection of a new release; scan=True the scheduled scan of a live one.
+    Returns (findings, components, ran, failed)."""
+    findings, comps, ran, failed = [], [], False, False
+    server_level = lambda score: "block" if score >= 9.0 else "warn"
+    browser_level = (lambda score: "block" if score >= 9.0 else "warn") if scan else (lambda score: "warn")
+    libs = load_libraries()
+    found, extra = {}, {"cdn": {}, "banner": {}, "external": {}}
+    if libs is not None:
+        found, extra, complete = browser_libraries(root, libs)
+        findings += browser_findings(found, (lambda sev: "block" if sev == "critical" else "warn") if scan else (lambda sev: "warn"))
+        ran, failed = True, failed or not complete
+        if not complete and not scan:
+            findings.append(finding("warn", "browser-scan-unavailable", ".", f"stopped after {BROWSER_BUDGET} s; the rest of the release was not checked"))
+    elif not scan:
+        findings.append(finding("warn", "browser-scan-unavailable", ".", "the browser library database is not installed"))
+    where = {}
+    for (name, version, rel), lib in found.items():
+        where.setdefault((lib.get("npm") or name, version, lib.get("npm") and "npm"), []).append(rel)
+    comps += [component(n, v, eco, "retirejs", p) for (n, v, eco), p in sorted(where.items())]
+    known = {n for (n, v, eco) in where}
+    cdn = {k: p for k, p in extra["cdn"].items() if k[0] not in known}
+    comps += [component(n, v, "npm", "cdn-address", p) for (n, v), p in sorted(cdn.items())]
+    comps += [component(n, v, None, "banner", p) for (n, v), p in sorted(extra["banner"].items())]
+    comps += [component(a, None, None, "external-script", p) for a, p in sorted(extra["external"].items())]
+    server = unlisted(root) if runtime != "static" else {"php": [], "python": [], "node": None}
+    comps += [component(n, v, "Packagist", "version-in-code" if not rel.endswith("installed.json") else "composer-installed", [rel]) for n, v, rel in server["php"]]
+    comps += [component(n, v, "PyPI", "dist-info", [rel]) for n, v, rel in server["python"]]
+    if not osv_available():
+        if not scan and (has_lockfile(root) or server["php"] or server["python"] or server["node"] or cdn):
+            findings.append(finding("warn", "dependency-scan-unavailable", ".", "osv-scanner is not installed"))
+        return findings, comps, ran, failed
+    if runtime != "static" and has_lockfile(root):
+        pkgs = osv_packages(root)
+        if pkgs is None:
+            failed = True
+            if not scan:
+                findings.append(finding("warn", "dependency-scan-unavailable", ".", "osv-scanner failed"))
+        else:
+            ran = True
+            findings += package_findings(pkgs, "vulnerable-dependency", server_level, lambda p: p["source"])
+            comps += [component(p["name"], p["version"], p["ecosystem"], "lockfile", [p["source"]]) for p in pkgs]
+    tmp = tempfile.mkdtemp(prefix="webhost-derived-")
+    try:
+        places = write_derived(tmp, server, cdn)
+        if places or server["node"]:
+            pkgs = osv_packages(tmp)
+            if pkgs is None:
+                failed = True
+            else:
+                ran = True
+                for kind, rule, level in (("server", "vulnerable-dependency", server_level), ("server-py", "vulnerable-dependency", server_level),
+                                          ("server-node", "vulnerable-dependency", server_level), ("browser", "vulnerable-browser-library", browser_level)):
+                    mine = [p for p in pkgs if p["source"].split(os.sep)[0] == kind]
+                    label = (lambda p: "node_modules/.package-lock.json") if kind == "server-node" else (lambda p, k=kind: _where(places.get((k, p["name"]), [])))
+                    findings += package_findings(mine, rule, level, label)
+                    if kind == "server-node":
+                        comps += [component(p["name"], p["version"], p["ecosystem"], "npm-hidden-lockfile", ["node_modules/.package-lock.json"]) for p in mine]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return findings, comps, ran, failed
 
 
 def severity(score):
@@ -217,8 +402,11 @@ def _match(lib, subjects, digest=None):
 
 def browser_libraries(root, libs):
     """{(name, version, file): library} for the known libraries in the release's .js files and in the scripts its pages
-    load from elsewhere (a CDN's <script src>, matched by its address); and whether the walk finished."""
+    load from elsewhere (a CDN's <script src>, matched by its address); the other third-party scripts
+    ({"cdn": {(npm name, version): places}, "banner": {(name, version): files}, "external": {address: places}});
+    and whether the walk finished."""
     found, start = {}, time.monotonic()
+    extra = {"cdn": {}, "banner": {}, "external": {}}
     by_npm = {**{lib["name"]: lib for lib in libs}, **{lib["npm"]: lib for lib in libs if lib.get("npm")}}
     for path in walk(root):
         rel = os.path.relpath(path, root)
@@ -226,7 +414,7 @@ def browser_libraries(root, libs):
         if set(rel.split(os.sep)) & SKIP_DIRS or not (js or page) or os.path.islink(path) or not os.path.isfile(path):
             continue
         if time.monotonic() - start > BROWSER_BUDGET:
-            return found, False
+            return found, extra, False
         try:
             with open(path, "rb") as fh:
                 data = fh.read(TEXT_SCAN_LIMIT)
@@ -236,25 +424,38 @@ def browser_libraries(root, libs):
         if js:
             subjects = (("filename", os.path.basename(path)), ("uri", "/" + rel.replace(os.sep, "/")), ("content", text))
             digest = hashlib.sha1(data).hexdigest()
+            hit = False
             for lib in libs:
                 v = _match(lib, subjects, digest)
                 if v and v[0].isdigit():
                     found[(lib["name"], v, rel)] = lib
+                    hit = True
+            m = None if hit else BANNER.match(text[:600])
+            if m and m.group(1).lower() not in ("copyright", "license", "licensed", "version"):
+                extra["banner"].setdefault((m.group(1).strip(), m.group(2)), []).append(rel)
             continue
         for url in sorted(set(SCRIPT_SRC.findall(text))):
             if not url.startswith(("http://", "https://", "//")):
                 continue
             addr = url.split("?")[0].split("#")[0]
             subjects = (("uri", addr), ("filename", addr.rsplit("/", 1)[-1]))
+            place, hit = f"{rel} → {addr}", False
             for lib in libs:
                 v = _match(lib, subjects)
                 if v and v[0].isdigit():
-                    found[(lib["name"], v, f"{rel} → {addr}")] = lib
+                    found[(lib["name"], v, place)] = lib
+                    hit = True
             m = NPM_CDN.search(addr)
             if m and m.group(1) in by_npm:
-                lib = by_npm[m.group(1)]
-                found[(lib["name"], m.group(2).rstrip(".-_"), f"{rel} → {addr}")] = lib
-    return found, True
+                found[(by_npm[m.group(1)]["name"], m.group(2).rstrip(".-_"), place)] = by_npm[m.group(1)]
+            elif m and not hit:
+                extra["cdn"].setdefault((m.group(1), m.group(2).rstrip(".-_")), []).append(place)
+            elif not hit and CDN_LIBS.search(addr):
+                c = CDN_LIBS.search(addr)
+                extra["cdn"].setdefault((c.group(1), c.group(2).rstrip(".-_")), []).append(place)
+            elif not hit:
+                extra["external"].setdefault(addr, []).append(rel)
+    return found, extra, True
 
 
 def browser_findings(found, level_for):
@@ -280,90 +481,37 @@ def browser_findings(found, level_for):
     return out
 
 
-def browser(root, findings):
-    """Release inspection: known vulnerabilities in browser libraries only warn; the site's owner decides."""
-    libs = load_libraries()
-    if libs is None:
-        findings.append(finding("warn", "browser-scan-unavailable", ".", "the browser library database is not installed"))
-        return
-    found, complete = browser_libraries(root, libs)
-    findings.extend(browser_findings(found, lambda sev: "warn"))
-    if not complete:
-        findings.append(finding("warn", "browser-scan-unavailable", ".", f"stopped after {BROWSER_BUDGET} s; the rest of the release was not checked"))
-
-
 def accept(findings, accepted):
     for f in findings:
         if f["level"] == "block" and (f["rule"] in accepted or accepted & set(f.get("ids", []))):
             f["level"] = "accepted"
 
 
-def sbom(root, out):
-    """A CycloneDX SBOM of the release's lockfile dependencies; the number of components, 0 when there is none."""
-    try:
-        subprocess.run([OSV, "scan", "source", "--recursive", "--format", "cyclonedx-1-5", "--output-file", out, root],
-                       capture_output=True, timeout=300)
-        with open(out, encoding="utf-8") as fh:
-            n = len(json.load(fh).get("components") or [])
-    except (subprocess.SubprocessError, ValueError, OSError):
-        n = 0
-    if not n and os.path.exists(out):
-        os.remove(out)
-    return n
-
-
-def sbom_add(out, found):
-    """Add the browser libraries found to the SBOM, creating it when the release has no lockfile; the number added."""
-    libs = {}
-    for (name, version, rel), lib in found.items():
-        libs.setdefault((name, version), {"npm": lib.get("npm"), "files": []})["files"].append(rel)
-    if not libs:
+def write_sbom(out, comps):
+    """The release's CycloneDX 1.5 SBOM; the number of components (the file is removed when there are none)."""
+    seen, unique = set(), []
+    for c in comps:
+        key = (c["name"], c.get("version"), c.get("purl"))
+        if key not in seen:
+            seen.add(key)
+            unique.append(c)
+    if not unique:
+        if os.path.exists(out):
+            os.remove(out)
         return 0
-    try:
-        with open(out, encoding="utf-8") as fh:
-            bom = json.load(fh)
-    except (OSError, ValueError):
-        bom = {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
-               "metadata": {"timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "tools": [{"name": "webhost-inspect"}]}}
-    comps = bom.setdefault("components", [])
-    for (name, version), info in sorted(libs.items()):
-        c = {"type": "library", "name": info["npm"] or name, "version": version, "bom-ref": f"browser:{name}@{version}",
-             "properties": [{"name": "webhost:found-in", "value": f} for f in sorted(info["files"])[:20]]}
-        if info["npm"]:
-            c["purl"] = f"pkg:npm/{info['npm']}@{version}"
-        comps.append(c)
+    bom = {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
+           "metadata": {"timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "tools": [{"name": "webhost-inspect"}]},
+           "components": unique}
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(bom, fh)
-    return len(libs)
+    return len(unique)
 
 
 def vulns(root, runtime, accepted, out):
-    """The scheduled scan of a live release: known vulnerabilities in its lockfile dependencies and browser libraries, and its SBOM."""
-    res = {"scanned": False, "reason": None, "packages": 0, "findings": []}
-    findings, ran, failed = [], False, False
-    libs = load_libraries()
-    found = {}
-    if libs is not None:
-        found, complete = browser_libraries(root, libs)
-        findings += browser_findings(found, lambda sev: "block" if sev == "critical" else "warn")
-        ran, failed = True, not complete
-    osv = shutil.which(OSV) or os.access(OSV, os.X_OK)
-    lock = runtime != "static" and has_lockfile(root)
-    if lock and osv:
-        deps = []
-        dependencies(root, deps)
-        if any(f["rule"] == "dependency-scan-unavailable" for f in deps):
-            failed = True
-        else:
-            ran = True
-            findings += deps
+    """The scheduled scan of a live release: known vulnerabilities in its dependencies and browser libraries, and its SBOM."""
+    findings, comps, ran, failed = assess(root, runtime, scan=True)
     accept(findings, accepted)
-    res["findings"] = findings
-    res["scanned"] = ran
-    n = sbom(root, out) if has_lockfile(root) and osv else 0
-    if not n and os.path.exists(out):
-        os.remove(out)
-    res["packages"] = n + sbom_add(out, found)
+    res = {"scanned": ran, "findings": findings, "packages": write_sbom(out, comps)}
     res["reason"] = "scan-failed" if failed else (None if ran and res["packages"] else "no-dependencies" if ran else "no-scanner")
     fs = [f for f in findings if f["level"] != "accepted"]
     rank = lambda f: f.get("severity") or severity(float(f.get("score") or 0))
@@ -387,9 +535,7 @@ def main():
     findings = []
     files_and_links(root, template, findings)
     patterns(root, findings)
-    if runtime != "static":
-        dependencies(root, findings)
-    browser(root, findings)
+    findings += assess(root, runtime, scan=False)[0]
     accept(findings, accepted)
     verdict = "block" if any(f["level"] == "block" for f in findings) else "pass"
     print(json.dumps({"verdict": verdict, "findings": findings}))

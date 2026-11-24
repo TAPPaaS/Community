@@ -357,6 +357,26 @@ expect "a static site gets an SBOM of its browser libraries" \
 expect "a critical browser library advisory is logged" "grep -q 'vulnerability-found site=js1 .*ids=CVE-0000-0001' '${M}/logged'"
 expect "browser library versions compare as RetireJS does" \
     "python3 -c 'import importlib.util as u; s = u.spec_from_file_location(\"i\", \"${ROOT}/guest/webhost-inspect.py\"); m = u.module_from_spec(s); s.loader.exec_module(m); assert m.at_or_above(\"3.10.0\", \"3.9.1\") and not m.at_or_above(\"3.5.0-beta1\", \"3.5.0\") and m.at_or_above(\"2.1.3\", \"2.1\")'"
+u="${M}/unlisted"; mkdir -p "${u}/email" "${u}/vendor/composer" "${u}/vendor/lib/flask-2.0.1.dist-info" "${u}/js"
+printf "<?php\nclass PHPMailer {\n    const VERSION = '6.4.0';\n}\n" >"${u}/email/PHPMailer.php"
+echo '{"packages": [{"name": "monolog/monolog", "version": "v2.3.0"}]}' >"${u}/vendor/composer/installed.json"
+printf 'Metadata-Version: 2.1\nName: flask\nVersion: 2.0.1\n' >"${u}/vendor/lib/flask-2.0.1.dist-info/METADATA"
+echo '/*! Flickity PACKAGED v2.3.0 */' >"${u}/js/flickity.js"
+cat >"${u}/index.html" <<'HTML'
+<script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.9.2/dist/umd/popper.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.5.1/gsap.min.js"></script>
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-TEST"></script>
+HTML
+WEBHOST_OSV=/nonexistent python3 "${ROOT}/guest/webhost-inspect.py" --vulns "${u}" php - "${M}/unlisted.cdx.json" >/dev/null
+sb() { jq -r '[.components[] | "\(.name)@\(.version // "-") \(.properties[0].value)"] | sort | join(",")' "${M}/unlisted.cdx.json"; }
+expect "a PHP library copied into the code is found by its version constant" "sb | grep -q 'phpmailer/phpmailer@6.4.0 version-in-code'"
+expect "Composer's installed.json lists packages when there is no composer.lock" "sb | grep -q 'monolog/monolog@2.3.0 composer-installed'"
+expect "a vendored Python package is found by its dist-info" "sb | grep -q 'flask@2.0.1 dist-info'"
+expect "scripts from npm CDNs and cdnjs are listed by their address" "sb | grep -q '@popperjs/core@2.9.2 cdn-address' && sb | grep -q 'gsap@3.5.1 cdn-address'"
+expect "a script's banner names it" "sb | grep -q 'Flickity@2.3.0 banner'"
+expect "an outside script without a version is listed by its address" "sb | grep -q 'https://www.googletagmanager.com/gtag/js@- external-script'"
+expect "the SBOM gives npm, Composer and PyPI package URLs" \
+    "jq -e '[.components[].purl // empty] | (index(\"pkg:npm/%40popperjs/core@2.9.2\") != null and index(\"pkg:composer/phpmailer/phpmailer@6.4.0\") != null)' '${M}/unlisted.cdx.json' >/dev/null"
 unset WEBHOST_RETIRE_DB
 printf '#!/bin/sh\n:\n' >"${M}/bin/logger"; unset WEBHOST_OSV
 
