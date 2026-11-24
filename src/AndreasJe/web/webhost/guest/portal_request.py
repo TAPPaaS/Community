@@ -14,7 +14,7 @@ CSS = """<style>
 @media(min-width:760px){.rq-card h1{font-size:26px}}
 .rq-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;margin-top:6px}
 .rq-foot .actions{margin:0 0 0 auto}.rq-foot form{display:contents}
-.rq-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px}
+.rq-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:12px}
 .rq-steps li{border-top:4px solid var(--div);padding-top:10px;display:flex;flex-direction:column;gap:4px;min-width:0}
 .rq-steps li.done{border-color:var(--acc)}.rq-steps li.now{border-color:#c98a1a}.rq-steps li.stop{border-color:var(--bad)}
 .rq-steps .hd2{display:flex;align-items:center;gap:8px}
