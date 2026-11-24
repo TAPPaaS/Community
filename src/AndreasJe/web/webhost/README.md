@@ -6,6 +6,13 @@ Websites on TAPPaaS: each site in its own locked-down container, published by pu
 
 **webhost is where you deploy, not where you develop.** Bring a release: finished files, or an app with its dependencies included. webhost inspects it, runs it, gives it a database when the template has one and keeps the runtime patched. It runs no build steps: build React, Vue, Astro or any other frontend first and ship its output.
 
+**Why webhost**
+
+- **Safe by default, without being an expert.** Every release is inspected before it goes live, every package update is tried on a test site first, and each site is isolated: its own container, no SSH, no outbound internet.
+- **You know what your sites run.** Every release has an SBOM, and live releases are scanned again on a schedule for known vulnerabilities in their dependencies and browser libraries.
+- **Private by design.** Cookie-free analytics, crawler and AI-training control per site, and everything on your own hardware.
+- **It looks after itself.** Logs and backups are kept within limits, and the Health and Security pages show what is in order and what needs a person.
+
 | Version | Status | Maintainer | Stack |
 |---|---|---|---|
 | 0.19.0 | Production | @AndreasJe | web-hosting |
@@ -260,6 +267,7 @@ PHP, Node.js, Python, databases and WordPress exist only inside the sites that u
 - **SSH into sites.** Containers are reached only by the admin, through Proxmox.
 - **Other runtimes** (Ruby, Go, Java) and containers inside a site.
 - **Mail.** Sites cannot send mail.
+- **Code review.** webhost checks a release's dependencies, its libraries and its platform settings, not the code you wrote. Review and scan your own code before you release it.
 
 ## Requirements
 

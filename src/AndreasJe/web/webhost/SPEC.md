@@ -536,7 +536,7 @@ Rules are events and states, never `absent`: a stopped canary would otherwise al
 - WordPress is not scanned; it updates its own core, plugins and themes from `wordpress.org`.
 - Browser libraries bundled into a site's own scripts without a version signature, and scripts a page adds at run time, are not recognised.
 - Libraries copied into PHP code are found only for the libraries webhost knows by their version constant.
-- The app's own code is not analysed (no static code analysis); the design of its sign-up, password reset and second-factor flows needs a person.
+- The app's own code is not analysed: code review and code scanning belong in the owner's own process, before a release.
 - Operating system packages are kept current by snapshot, not checked per advisory; a halted wave keeps a runtime's sites on the older lock until a newer snapshot is promoted.
 - Crawler verification depends on operators publishing their address ranges.
 - One hostname per site; no redirects or extra hostnames until the platform offers them.
