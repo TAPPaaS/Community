@@ -169,31 +169,6 @@ UNIT
 systemctl --user daemon-reload
 systemctl --user enable --now webhost-backups-prune.timer >/dev/null 2>&1 || warn "could not enable webhost-backups-prune.timer"
 
-# Backups past their retention are deleted once a day (retention.prune off: the run only previews).
-info "webhost: backup clean-up timer"
-cat > "${UNIT_DIR}/webhost-backups-prune.service" <<UNIT
-[Unit]
-Description=TAPPaaS webhost: delete backups past their retention
-
-[Service]
-Type=oneshot
-Environment=PATH=${TAPPAAS_BIN:-/home/tappaas/bin}:/run/wrappers/bin:/etc/profiles/per-user/tappaas/bin:/run/current-system/sw/bin
-ExecStart=$(command -v bash) ${SCRIPT_DIR}/manager/webhost-manager/webhost-manager backups prune --apply
-UNIT
-cat > "${UNIT_DIR}/webhost-backups-prune.timer" <<UNIT
-[Unit]
-Description=Delete backups past their retention, daily
-
-[Timer]
-OnCalendar=*-*-* 04:15:00
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-UNIT
-systemctl --user daemon-reload
-systemctl --user enable --now webhost-backups-prune.timer >/dev/null 2>&1 || warn "could not enable webhost-backups-prune.timer"
-
 pct_push "${NODE}" "${VMID}" "${SCRIPT_DIR}/guest/webhost-upstreams.sh" /usr/local/sbin/webhost-upstreams 0755
 
 info "webhost: fixture repositories"
