@@ -256,7 +256,6 @@ lib/            common.sh webhost.sh analytics.sh crawlers.sh backups.sh validat
 runtimes/       _preamble.sh _common.sh _app.sh _db.sh _guest/ static/ php/ node/ python/
 templates/      static/ wordpress/ php-app/ node-app/ python-app/ lamp/ pern/ django/ mern/
 website/        website.json install/update/test/delete.sh declarations.schema.json crawlers.json
-migrations/     0001-sites-to-website.sh
 examples/
 tests/          unit.sh crawlers.sh portal/ (unit tests; pages/ holds the page tools) e2e.sh e2e-manager.sh e2e-presets.sh e2e-portal.sh e2e-admin.sh e2e-restore.sh e2e-analytics.sh e2e-crawlers.sh
 ```

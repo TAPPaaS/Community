@@ -194,9 +194,6 @@ To accept a finding on purpose, add `inspection.accept` to the site's entry in t
 
 Accepted findings are shown as "accepted". Uploaded packages are also refused if they contain absolute paths, `..`, links out of the package, device files, or more than 2 GB or 50,000 files.
 
-**Move a site from the previous `hosting` module.**
-A static site: `migrations/0001-sites-to-website.sh <old-site> [new-site] [media-dir]`, one site at a time. It creates the new site under a staging name and leaves the old one untouched; switch the domain over once the new site is checked. A WordPress site is moved by hand: create a `wordpress` site, then `wp db export` / `wp db import` and copy `wp-content`.
-
 **A portal request fails with "<tool> not found on PATH".**
 The sync service needs `~/bin` on its `PATH`; `install.sh` sets it. The service runs the manager through `bash`, so a checkout without executable bits does not stop it. Re-run the webhost install or update, then `systemctl --user daemon-reload` and `systemctl --user restart webhost-portal-sync.timer`.
 
