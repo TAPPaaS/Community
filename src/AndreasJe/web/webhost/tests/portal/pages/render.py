@@ -79,6 +79,20 @@ with open(f"{WORK}/inspect/portfolio.history.jsonl", "w") as fh:
     for n, (r, v) in enumerate((("4c32cab3b5a2", "pass"), ("fd435d7b4157", "block"), ("8890f8fd3bcb", "pass"))):
         fh.write(json.dumps({"rev": r, "verdict": v, "checked": "2026-11-03T0%d:12:00Z" % (6 + n)}) + "\n")
 open(f"{WORK}/inspect/portfolio.fetched", "w").close()
+# the nightly scan of live releases (portal_security): a static site, a PHP app with one high finding, a Node.js app with none
+_ts = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+for _s, _v in {"portfolio": {"scanned": False, "reason": "static", "packages": 0, "findings": []},
+               "docs": {"scanned": False, "reason": "static", "packages": 0, "findings": []},
+               "shop": {"scanned": True, "reason": None, "packages": 34, "findings": [
+                   {"level": "warn", "rule": "vulnerable-dependency", "file": "composer.lock", "detail": "guzzlehttp/guzzle 7.4.0: GHSA-q559-8m2m-g699 (CVSS 7.5)",
+                    "ids": ["GHSA-q559-8m2m-g699"], "package": "guzzlehttp/guzzle", "version": "7.4.0", "score": 7.5}]},
+               "api": {"scanned": True, "reason": None, "packages": 87, "findings": []}}.items():
+    _v.update(rev="8890f8fd3bcb87a3cfa23442bb97999ebf7e9b8b", checked=_ts(now - 5 * 3600), accepted=0,
+              critical=sum(f["level"] == "block" for f in _v["findings"]), high=sum(f["level"] == "warn" and f["score"] >= 7 for f in _v["findings"]),
+              other=sum(f["level"] == "warn" and f["score"] < 7 for f in _v["findings"]))
+    wj(f"{WORK}/inspect/{_s}.vulns.json", _v)
+    if _v["packages"]:
+        wj(f"{WORK}/inspect/{_s}.sbom.json", {"bomFormat": "CycloneDX", "specVersion": "1.5", "components": []})
 
 def req(rid, **r):
     r.setdefault("user", "ann"); r.setdefault("groups", ["webhost"]); r["id"] = rid

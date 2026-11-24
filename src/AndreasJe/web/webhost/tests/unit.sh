@@ -271,6 +271,9 @@ sed -e "s#LIST=/etc/webhost/mirrors.list#LIST=${M}/list#" -e "s#GITDIR=/srv/webh
     -e "s#UPLOADS=/srv/webhost/portal/uploads#UPLOADS=${M}/uploads#" -e "s#/usr/local/sbin/#${M}/bin/#g" \
     -e "s#-- \"\${source}\" \"\${repo}\"#-- \"${M}/origins/\${site}\" \"\${repo}\"#" \
     "${ROOT}/guest/webhost-mirror.sh" >"${M}/mirror.sh"
+sed -e "s#LIST=/etc/webhost/mirrors.list#LIST=${M}/list#" -e "s#GITDIR=/srv/webhost/www/git#GITDIR=${M}/git#" \
+    -e "s#INSPECT=/srv/webhost/inspect#INSPECT=${M}/inspect#" -e "s#/usr/local/sbin/#${M}/bin/#g" \
+    "${ROOT}/guest/webhost-rescan.sh" >"${M}/bin/webhost-rescan"; chmod +x "${M}/bin/webhost-rescan"
 run_mirror() { PATH="${M}/bin:${PATH}" bash "${M}/mirror.sh" >/dev/null 2>&1; }
 served() { git -C "${M}/git/$1.git" rev-parse -q --verify refs/heads/main 2>/dev/null; }
 run_mirror
@@ -295,6 +298,39 @@ expect "no token, no header" "[[ -z \${GIT_CONFIG_COUNT:-} ]]"
 expect "fixture repos kept" "[[ -d '${M}/git/_fixture-static.git' ]]"
 good="$(served site1)"; origin site1 shell.php "<?php eval(base64_decode(\$_POST['x']));"; run_mirror
 expect "a later bad commit leaves the last good revision live" "[[ \$(served site1) == '${good}' && \$(jq -r .verdict '${M}/inspect/site1.json') == block ]]"
+
+# a fake osv-scanner: one critical and one high vulnerability, two components in the SBOM
+cat >"${M}/bin/osv-scanner" <<'SH'
+#!/bin/sh
+case "$*" in
+  *cyclonedx*) while [ "$1" != --output-file ]; do shift; done
+               echo '{"bomFormat":"CycloneDX","components":[{"name":"lodash"},{"name":"express"}]}' >"$2" ;;
+  *) echo '{"results":[{"source":{"path":"'"$(eval echo \${$#})"'/package-lock.json"},"packages":[
+       {"package":{"name":"lodash","version":"4.17.4"},"groups":[{"ids":["GHSA-crit-0001"],"max_severity":"9.8"}]},
+       {"package":{"name":"express","version":"4.0.0"},"groups":[{"ids":["GHSA-high-0002"],"max_severity":"7.5"}]}]}]}' ;;
+esac
+SH
+chmod +x "${M}/bin/osv-scanner"; export WEBHOST_OSV="${M}/bin/osv-scanner"
+expect "a static live release is not scanned, and has no SBOM" \
+    "[[ \$(jq -r '.scanned,.reason' '${M}/inspect/up1.vulns.json' | tr '\n' ' ') == 'false static ' && ! -e '${M}/inspect/up1.sbom.json' ]]"
+mkdir -p "${M}/git/app1.git" && git init -q --bare "${M}/git/app1.git"
+w="${M}/app1w"; git init -q -b main "${w}"; echo '{}' >"${w}/package-lock.json"; echo 'x' >"${w}/server.js"
+git -C "${w}" add -A && git -C "${w}" -c user.email=t@t -c user.name=t commit -qm app >/dev/null && git -C "${w}" push -q "${M}/git/app1.git" main
+git -C "${M}/git/app1.git" symbolic-ref HEAD refs/heads/main
+printf 'app1 https://example.invalid/app1.git main node-app node -\n' >"${M}/list2"
+sed "s#LIST=${M}/list#LIST=${M}/list2#" "${M}/bin/webhost-rescan" >"${M}/rescan2"
+printf '#!/bin/sh\necho "$*" >>"%s/logged"\n' "${M}" >"${M}/bin/logger"
+PATH="${M}/bin:${PATH}" bash "${M}/rescan2" >/dev/null 2>&1
+expect "the nightly scan counts a critical and a high vulnerability in a live release" \
+    "[[ \$(jq -r '[.scanned,.critical,.high,.packages] | join(\" \")' '${M}/inspect/app1.vulns.json') == 'true 1 1 2' ]]"
+expect "the nightly scan writes the release's SBOM" "[[ \$(jq -r .bomFormat '${M}/inspect/app1.sbom.json') == CycloneDX ]]"
+expect "a newly known critical vulnerability is logged" "grep -q 'vulnerability-found site=app1 .*ids=GHSA-crit-0001' '${M}/logged'"
+: >"${M}/logged"; PATH="${M}/bin:${PATH}" bash "${M}/rescan2" >/dev/null 2>&1
+expect "a critical vulnerability already known is not logged again" "! grep -q vulnerability-found '${M}/logged'"
+printf 'app1 https://example.invalid/app1.git main node-app node GHSA-crit-0001\n' >"${M}/list2"
+PATH="${M}/bin:${PATH}" bash "${M}/rescan2" >/dev/null 2>&1
+expect "an accepted vulnerability is not counted as critical" "[[ \$(jq -r '[.critical,.accepted] | join(\" \")' '${M}/inspect/app1.vulns.json') == '0 1' ]]"
+printf '#!/bin/sh\n:\n' >"${M}/bin/logger"; unset WEBHOST_OSV
 
 expect "the mirror logs each inspected revision" "[[ \$(wc -l <'${M}/inspect/site1.history.jsonl') -ge 2 && -f '${M}/inspect/site1.fetched' ]]"
 

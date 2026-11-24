@@ -136,6 +136,9 @@ How webhost is built. The decisions are in [ADR-webhost.md](./ADR-webhost.md); w
 - **Accepted findings.** `inspection.accept` in a declaration lists rule names and advisory ids accepted on purpose.
 - **Deploy tokens.** `webhost-manager site token`, or the portal via `/srv/webhost/portal/tokens/<request>` (taken and removed by the sync), store them in `~/.webhost-tokens/<site>`. `mirrors_sync` copies them to `/etc/webhost/tokens/` (0640, group `webhost-mirror`), and the mirror sends one as `http.<host>.extraHeader` through the environment, never on a command line.
 - **Alert.** A block logs `inspection-blocked site=… rules=…`, matched by an alert rule on the webhost container (capture `site`).
+- **Nightly scan.** `guest/webhost-rescan.sh` (`tappaas-webhost-rescan.timer`, 05:30, user `webhost-mirror`; the mirror also runs it for a site after publishing) exports each site's served revision and runs `webhost-inspect --vulns <dir> <runtime> <accepted> <sbom>`: dependencies only, written to `/srv/webhost/inspect/<site>.vulns.json` (`scanned`, `reason`, `packages`, `findings`, `critical`, `high`, `other`, `accepted`). A critical advisory not in the previous file logs `vulnerability-found site=… ids=…`.
+- **SBOM.** The same run writes `/srv/webhost/inspect/<site>.sbom.json` (OSV-Scanner, CycloneDX 1.5) when the release has dependencies, and removes it when not. The portal serves it at `/sites/<site>/sbom` to the owner and installers.
+- **Portal.** `guest/portal_security.py`: the Security page, the Health card, the site page's Dependencies card and the home page's "vulnerable" row.
 - **Ingest.** `guest/webhost-ingest.py` builds a site's repository from uploaded packages (`.zip`, `.tgz`, `.tar.gz`, up to the portal's upload limit `portal.maxUploadMb`, default 100 MB) for sites with `source.upload: true`. It refuses absolute paths, `..`, links out of the package, device files, and more than 2 GB or 50,000 files; each upload becomes a commit the mirror inspects.
 
 ## Backup and restore
@@ -248,7 +251,7 @@ webhost.json install.sh update.sh test.sh delete.sh    webhost module
 webhost-alerts.json website/website-alerts.json       alert rules (ADR-039)
 ADR-webhost.md                                        decisions
 webhost-manager.json manager/webhost-manager/          the manager, its schema and release declaration
-guest/          files for the webhost container (mirror, webhost-inspect.py, webhost-ingest.py, webhost-analytics-prune.py, webhost-portal.py, portal_*.py, Caddy, apt-cacher-ng)
+guest/          files for the webhost container (mirror, webhost-inspect.py, webhost-rescan.sh, webhost-ingest.py, webhost-analytics-prune.py, webhost-portal.py, portal_*.py, Caddy, apt-cacher-ng)
 services/       packages/ (webhost:packages)
 snapshots/      keys/ keys.txt pins.list percona.pin <runtime>.packages
 fixtures/       canary and test content (static, php, node, python)

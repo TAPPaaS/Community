@@ -545,7 +545,7 @@ SIGN_OUT = "/outpost.goauthentik.io/sign_out"  # Authentik's outpost ends the se
 def page(title, who, body, *, crumbs=(), nav="sites", refresh=None, installer=False, crumb="", admin=False):
     """The shell: side menu from 1000 px, top bar with a Menu below; crumbs=[(label, href), ...] link all but the last; refresh=seconds for <meta refresh>.
 
-    admin=True (or installer=True) adds the Administration group (Settings, Health); nav="settings"|"health" marks the current one.
+    admin=True (or installer=True) adds the Administration group (Settings, Health, Security); nav="settings"|"health"|"security" marks the current one.
 
     Without crumbs the page shows the current menu item. Legacy: crumb="x" means Sites / x, refresh=True means 8 seconds.
     """
@@ -572,7 +572,7 @@ def page(title, who, body, *, crumbs=(), nav="sites", refresh=None, installer=Fa
     links = f'<a href="/"{cur("sites")}>Sites</a>'
     if admin or installer:
         links += (f'<div class="navh grp">Administration</div><a href="/admin/settings"{cur("settings")}>Settings</a>'
-                  f'<a href="/admin/health"{cur("health")}>Health</a>')
+                  f'<a href="/admin/health"{cur("health")}>Health</a><a href="/admin/security"{cur("security")}>Security</a>')
     brand = f'<a class="brand" href="/">{MARK}<span><b>webhost</b><small>Self-hosted websites</small></span></a>'
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{meta}<title>{esc(title)} · webhost</title>

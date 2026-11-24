@@ -6,6 +6,7 @@ import urllib.error
 import portal_core
 from urllib.parse import urlencode
 from portal_geo import H as MAP_H, PATHS, REGIONS, W as MAP_W
+import portal_security
 from portal_core import (DAYS, INSPECT, LIVE_STATES, Umami, attn_row, backups, blocked_rules, change, country, day, duration, esc, hour_window,
                          load, meter_list, mono, page, parse_ts, pill, plural, rule_title, sparkline, stamp, stamp_text, ago, tile)
 
@@ -154,6 +155,7 @@ def needs(h, who, sites, insp):
             continue
         out.append((site if site in names else "", "failed", attn_row("failed", site, f"{esc(DOING.get(r.get('kind'), 'A request'))} failed.", ago(made) if made else "",
                                                                     f'<a class="btn ghost" href="/requests/{esc(r.get("id"))}">See what went wrong</a>')))
+    out += portal_security.needs(sites)
     young = new_sites(h, who)
     for s in sites:
         if s.get("state") not in LIVE_STATES:
@@ -208,7 +210,8 @@ def sites_list(h, who, sites, insp, flagged, state, nums, query=None):
         kind = reasons[0] if reasons else None
         say, btn, target = ({"blocked": (pill("blocked") + "<span>Newest release stopped at inspection. Visitors still see the last one that passed.</span>", "See what to fix", link),
                              "failed": (pill("failed") + "<span>A recent request for this site failed.</span>", "See what went wrong", link),
-                             "backup": (pill("applying", "no backup") + "<span>The last nightly backups did not run.</span>", "See backups", link)}.get(kind)
+                             "backup": (pill("applying", "no backup") + "<span>The last nightly backups did not run.</span>", "See backups", link),
+                             "vulnerable": (pill("blocked", "vulnerable") + "<span>A known critical vulnerability in the live release.</span>", "See what to update", link)}.get(kind)
                             or (pill("done", "fine") + "<span>Nothing needs doing.</span>", f"Open {name}", link))
         if kind == "blocked" and s.get("state") not in LIVE_STATES:
             say = pill("blocked") + "<span>Newest release stopped at inspection. Nothing goes live until that is fixed.</span>"

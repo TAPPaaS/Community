@@ -33,6 +33,7 @@ import portal_analytics
 import portal_home
 import portal_new
 import portal_request
+import portal_security
 import portal_site
 from portal_core import *  # noqa: F401,F403  (the unit tests and render script read these through this module)
 
@@ -200,8 +201,8 @@ class Portal(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/sites/([a-z][a-z0-9-]{0,30})/analytics", path)
         if m:
             return self.site_analytics(who, m.group(1), parse_qs(urlparse(self.path).query))
-        if path in ("/admin/settings", "/admin/health"):
-            return self.admin_settings(who) if path == "/admin/settings" else self.admin_health(who)
+        if path in ("/admin/settings", "/admin/health", "/admin/security"):
+            return {"/admin/settings": self.admin_settings, "/admin/health": self.admin_health, "/admin/security": self.admin_security}[path](who)
         if path == "/analytics":
             return self.analytics(who, parse_qs(urlparse(self.path).query))
         if path == "/new":
@@ -209,6 +210,9 @@ class Portal(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/sites/([a-z][a-z0-9-]{0,30})", path)
         if m:
             return self.detail(who, m.group(1))
+        m = re.fullmatch(r"/sites/([a-z][a-z0-9-]{0,30})/sbom", path)
+        if m:
+            return portal_security.sbom(self, who, m.group(1))
         m = re.fullmatch(r"/requests/([0-9TZ]+-[0-9a-f]{6})", path)
         if m:
             return self.request_page(who, m.group(1))
@@ -319,6 +323,9 @@ class Portal(BaseHTTPRequestHandler):
 
     def admin_health(self, who):
         return portal_admin.health(self, who)
+
+    def admin_security(self, who):
+        return portal_security.security(self, who)
 
 
 def main():

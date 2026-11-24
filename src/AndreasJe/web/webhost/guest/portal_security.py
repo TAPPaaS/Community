@@ -1,0 +1,187 @@
+"""Security: what is known about each site's live release (the nightly scan, guest/webhost-rescan.sh) and its SBOM.
+The installers' Security page, the Health card, the site page's Dependencies card, the SBOM download and the home page's rows."""
+import os
+import time
+from portal_core import DATA, INSPECT, LIVE_STATES, ago, attn_row, empty_state, esc, load, page, parse_ts, pill, plural
+
+STALE_SCAN = 36 * 3600  # nightly, with room for a late run
+REASONS = {"static": "A static site runs no code on the server, so it has no dependencies to scan.",
+           "no-lockfile": "The release has no lockfile (composer.lock, package-lock.json, requirements.txt…), so its dependencies are not known.",
+           "no-scanner": "The scanner is not installed yet; the next webhost update installs it.",
+           "scan-failed": "The last scan did not finish; the next one tries again."}
+
+
+def _n(n, one, many):
+    return f"{n} {one if n == 1 else many}"
+
+
+def _age(x):
+    return f" · {int(x['age_hours'])} h old" if x.get("age_hours") is not None and x.get("lock") else ""
+
+
+def vulns(site):
+    return load(os.path.join(INSPECT, f"{site}.vulns.json"), None)
+
+
+def sbom_path(site):
+    return os.path.join(INSPECT, f"{site}.sbom.json")
+
+
+def scannable(s):
+    """A live site whose content comes through the mirror (WordPress keeps its own code)."""
+    return s.get("state") in LIVE_STATES and bool(s.get("source"))
+
+
+def pills(v):
+    if not v:
+        return pill("waiting", "not scanned yet")
+    if not v.get("scanned"):
+        return pill("waiting", "not scanned")
+    out = ""
+    if v.get("critical"):
+        out += pill("blocked", f"{v['critical']} critical")
+    if v.get("high"):
+        out += pill("applying", f"{v['high']} high")
+    if v.get("other"):
+        out += pill("waiting", f"{v['other']} lower")
+    if v.get("accepted"):
+        out += pill("waiting", f"{v['accepted']} accepted")
+    return out or pill("done", "none known")
+
+
+def _findings(v):
+    fs = sorted((v or {}).get("findings") or [], key=lambda f: -float(f.get("score") or 0))
+    if not fs:
+        return ""
+    word = {"block": "critical", "warn": "", "accepted": "accepted"}
+    rows = "".join(f"<li>{esc(f.get('package', '?'))} {esc(f.get('version', ''))}<span>{esc(', '.join(f.get('ids') or []))} · CVSS {esc(f.get('score') or 'unknown')}"
+                   f"{' · ' + word[f.get('level')] if word.get(f.get('level')) else ''} · {esc(f.get('file', ''))}</span></li>" for f in fs)
+    return f"<details style='font-size:13px'><summary>Show {'the finding' if len(fs) == 1 else f'all {len(fs)} findings'}</summary><ul class='files'>{rows}</ul></details>"
+
+
+def _sbom_link(name, v):
+    if not (v or {}).get("packages") or not os.path.exists(sbom_path(name)):
+        return ""
+    return f" · <a href='/sites/{esc(name)}/sbom'>SBOM</a> ({_n(int(v['packages']), 'dependency', 'dependencies')})"
+
+
+def site_card(name, v):
+    """The site page's Dependencies card."""
+    if not v:
+        body = "<p class='small mute'>Not scanned yet. The live release is scanned every night and after each new release.</p>"
+    elif not v.get("scanned"):
+        body = f"<p class='small'>{esc(REASONS.get(v.get('reason'), 'Not scanned.'))}</p>"
+    elif v.get("critical"):
+        body = (f"<p>{_n(v['critical'], 'known critical vulnerability', 'known critical vulnerabilities')} in the live release. The site keeps serving it. "
+                "Update the dependency and release again; a new release with it is blocked at inspection.</p>")
+    elif v.get("high") or v.get("other"):
+        body = "<p>Known vulnerabilities below the critical level. Worth updating at the next release.</p>"
+    else:
+        body = "<p>No known vulnerabilities in the live release.</p>"
+    when = f"<p class='src'>Checked {ago(v.get('checked'))}{_sbom_link(name, v)}</p>" if v else ""
+    return (f"<section class='card' aria-labelledby='deps'><div class='row' style='align-items:center'><h2 id='deps'>Dependencies</h2>"
+            f"<span class='acts'>{pills(v) if v and v.get('scanned') else ''}</span></div>{body}{when}{_findings(v)}</section>")
+
+
+def needs(sites):
+    """[(site, kind, html row)] for live releases with a known critical vulnerability."""
+    out = []
+    for s in sites:
+        v = vulns(s["name"]) if scannable(s) else None
+        if v and v.get("critical"):
+            ids = sorted({i for f in v.get("findings") or [] if f.get("level") == "block" for i in f.get("ids") or []})
+            text = (f"A known critical vulnerability was found in the live release ({esc(', '.join(ids[:3]))}{'…' if len(ids) > 3 else ''}). "
+                    "The site keeps serving.")
+            out.append((s["name"], "vulnerable", attn_row("blocked", s["name"], text, f"Found {ago(v.get('checked'))}",
+                                                          f'<a class="btn" href="/sites/{esc(s["name"])}">See what to update</a>', label="vulnerable")))
+    return out
+
+
+def sbom(h, who, name):
+    """GET /sites/<name>/sbom: the live release's CycloneDX SBOM, for its owner and installers."""
+    if not h.site(who, name):
+        return h.fail(404, "No such site, or not yours.")
+    try:
+        with open(sbom_path(name), "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return h.fail(404, "This site has no SBOM: its release has no dependencies that are known.", who=who, home=f"/sites/{name}")
+    rev = str((vulns(name) or {}).get("rev") or "")[:12]
+    h.send(200, data, "application/vnd.cyclonedx+json", headers={"Content-Disposition": f'attachment; filename="{name}{"-" + rev if rev else ""}.cdx.json"'})
+
+
+def _sites(h):
+    return [s for s in load(os.path.join(DATA, "sites.json"), []) if scannable(s)]
+
+
+def health_card(h, now):
+    """The Health page's Vulnerabilities card."""
+    from portal_admin import _card, _kv
+    sites = _sites(h)
+    if not sites:
+        return _card("Vulnerabilities", True, "<p class='small mute'>No live site gets its content through webhost yet.</p>")
+    vs = {s["name"]: vulns(s["name"]) for s in sites}
+    done = [v for v in vs.values() if v]
+    if not done:
+        return _card("Vulnerabilities", True, "<p class='small mute'>The first scan has not run yet. It runs every night at 05:30 and after each new release.</p>",
+                     label="not scanned yet")
+    stale = [n for n, v in vs.items() if not v or now - (parse_ts(v.get("checked")) or 0) > STALE_SCAN]
+    crit = [n for n, v in vs.items() if v and v.get("critical")]
+    last = max(parse_ts(v.get("checked")) or 0 for v in done)
+    why = []
+    if crit:
+        why.append(f"{plural(len(crit), 'live site')} with a known critical vulnerability: {', '.join(esc(n) for n in crit)}.")
+    if stale:
+        why.append(f"{plural(len(stale), 'site')} not scanned in the last 36 hours: {', '.join(esc(n) for n in stale)}.")
+    rows = _kv([("Live releases checked", f"{len(done)} of {len(sites)}"), ("With dependencies scanned", esc(sum(1 for v in done if v.get("scanned")))),
+                ("Known critical", esc(sum(int(v.get("critical") or 0) for v in done))), ("High", esc(sum(int(v.get("high") or 0) for v in done))),
+                ("Last scan", ago(last))])
+    note = "".join(f"<p class='small'>{w}</p>" for w in why) + "<p class='small'><a href='/admin/security'>See Security</a></p>"
+    return _card("Vulnerabilities", not why, rows, note)
+
+
+def security(h, who):
+    """GET /admin/security, installers only."""
+    from portal_admin import CSS, _allowed
+    if not _allowed(h, who):
+        return
+    now = time.time()
+    sites = _sites(h)
+    owners = len({s.get("owner") for s in sites}) > 1
+    head = ('<div><h1><b>Security.</b> What is known about what your sites run.</h1>'
+            '<p class="sub">Read-only. Every new release is inspected before it goes live, and every live release is scanned again each night against the OSV vulnerability database.</p></div>')
+    rows, crit = "", 0
+    for s in sorted(sites, key=lambda s: (-int((vulns(s["name"]) or {}).get("critical") or 0), s["name"])):
+        name, v = s["name"], vulns(s["name"])
+        crit += bool(v and v.get("critical"))
+        who_line = f" · {esc(s.get('owner') or '')}" if owners else ""
+        if v and v.get("scanned"):
+            line = f"revision <span class='mono'>{esc(str(v.get('rev') or '')[:12])}</span> · checked {ago(v.get('checked'))}{_sbom_link(name, v)}"
+        elif v:
+            line = esc(REASONS.get(v.get("reason"), "Not scanned.")) + _sbom_link(name, v)
+        else:
+            line = "Not scanned yet."
+        rows += (f"<li><div class='hdr'><a class='mono' href='/sites/{esc(name)}'>{esc(name)}</a><span class='acts'>{pills(v)}</span></div>"
+                 f"<p class='src'>{esc(s.get('template') or '')}{who_line} · {line}</p>{_findings(v)}</li>")
+    if not sites:
+        body_list = empty_state("No live releases", "Sites whose content comes from git or an upload show up here once they are live.")
+    else:
+        body_list = f"<ul class='plain'>{rows}</ul>"
+    call = ('<div class="call calm"><h2>No live release has a known critical vulnerability.</h2></div>' if not crit else
+            f'<div class="call note"><h2>{plural(crit, "site")} run{"s" if crit == 1 else ""} a release with a known critical vulnerability.</h2>'
+            '<p>The sites keep serving. Their owners update the dependency and release again, or accept the advisory in the site&rsquo;s declaration.</p></div>')
+    hl = load(os.path.join(DATA, "health.json"), {}) or {}
+    locks = "".join(f"<dt class='mono'>{esc(x.get('runtime'))}</dt><dd>{esc(x.get('lock') or 'no lock')}"
+                    f"{_age(x)}</dd>" for x in hl.get("snapshots") or [])
+    covered = ("<section class='card' aria-labelledby='cov'><h2 id='cov'>What is covered</h2><ul class='plain'>"
+               "<li><b>Dependencies of each release</b><span class='src'>From its lockfiles (composer.lock, package-lock.json, yarn.lock, requirements.txt, poetry.lock…). "
+               "Scanned when a release comes in and every night at 05:30.</span></li>"
+               "<li><b>New releases</b><span class='src'>A dependency with CVSS 9 or higher blocks the release at inspection; the site keeps its last good one.</span></li>"
+               "<li><b>Live releases</b><span class='src'>A critical vulnerability published later does not stop the site. It shows here, on the site&rsquo;s page and under Needs a person, and raises an alert.</span></li>"
+               "<li><b>Operating system and runtimes</b><span class='src'>Debian packages, security updates included, come from a daily snapshot that is tried on a canary before any site gets it."
+               + (f"</span><dl class='kv' style='margin-top:6px'>{locks}</dl></li>" if locks else "</span></li>")
+               + "<li><b>SBOM</b><span class='src'>CycloneDX 1.5, one per live release, listing its dependencies. It does not list the container&rsquo;s operating system packages.</span></li>"
+               "<li><b>Not scanned</b><span class='src'>Static sites (no server code) and WordPress, which updates its own code, plugins and themes.</span></li></ul></section>")
+    body = (CSS + f'<div class="adm" style="display:contents">{head}{call}<div class="cols"><section class="card wide" aria-labelledby="live"><h2 id="live">Live releases</h2>{body_list}</section>'
+            f'<aside class="aside">{covered}</aside></div></div>')
+    h.send(200, page("Security", who["user"], body, nav="security", crumbs=[("Administration", "/admin/settings"), ("Security", None)], admin=True))

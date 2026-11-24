@@ -4,6 +4,7 @@ import os
 import re
 import time
 import portal_core
+import portal_security
 from portal_core import (DATA, DBINIT_RE, DB_NAMES, INSPECT, LIVE_STATES, PACKAGE_RE, RULES, TOKEN_RE, ago, auto_tag, backups, blocked_rules,
                          change, day, empty_state, esc, exact, guide_text, hour_window, load, mono, page, parse_ts, pill, plural, scope_pill, sparkline, stamp, stamp_text)
 
@@ -133,6 +134,11 @@ def status_block(s, insp, src, running, stopped, is_wp):
                 "<p>It never goes live. The findings below say what to change.</p></section>")
     if not running:
         return f"<section class='card' aria-labelledby='status'><h2 id='status'>This site is {esc(s.get('state', 'not running'))}</h2><p>It answers again once it is live.</p></section>"
+    v = portal_security.vulns(s["name"]) if src else None
+    if v and v.get("critical"):
+        how = "upload a new package with it updated" if src.get("upload") else "update it in the repository and push"
+        return ("<section class='card attn' aria-labelledby='status'><h2 id='status'>A dependency of the live release has a known critical vulnerability</h2>"
+                f"<p>The site keeps serving. Update the dependency named under Dependencies, then {how}; webhost inspects the new release before it goes live.</p></section>")
     when_ = ago(insp.get("checked")) if insp else ""
     if is_wp:
         line = f"WordPress is running and its last inspection passed {when_}. Content is managed in WordPress itself." if insp and insp.get("verdict") == "pass" else "WordPress is running. Content is managed in WordPress itself."
@@ -330,7 +336,8 @@ def detail(h, who, name):
     db = h.database_card(who, s)
     main = (status_block(s, insp, src, running, stopped, is_wp) + (findings_view(insp, src) if stopped else "")
             + update_card(h, who, s, insp, src, is_wp) + db + h.analytics_card(who, s) + crawlers_card(h, who, s))
-    side = (inspection_side(insp) + h.backup_list(who, name) + backup_cleanup(who, name) + guide_fold(h.server.conf, s.get("template")))
+    deps = portal_security.site_card(name, portal_security.vulns(name)) if portal_security.scannable(s) else ""
+    side = (inspection_side(insp) + deps + h.backup_list(who, name) + backup_cleanup(who, name) + guide_fold(h.server.conf, s.get("template")))
     danger = (f"<form class='card dangerzone' method='post' action='/sites/{esc(name)}/delete' aria-labelledby='dz'><input type='hidden' name='csrf' value='{who['csrf']}'>"
               f"<h2 id='dz' style='color:var(--bad)'>Danger zone</h2>"
               f"<p>Deleting {mono(name)} stops the site answering. {portal_core.kept_for(h.server.conf)}, and you can bring it back from Deleted sites on the Sites page.</p>"

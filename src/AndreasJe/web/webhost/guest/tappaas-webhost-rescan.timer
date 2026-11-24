@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly vulnerability scan of live site releases
+
+[Timer]
+OnCalendar=*-*-* 05:30:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

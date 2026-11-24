@@ -3,12 +3,12 @@
 | | |
 |---|---|
 | **Status** | **Proposed** — every decision is built and tested on a TAPPaaS cluster. |
-| **Version** | 0.15 |
+| **Version** | 0.16 |
 | **Date** | 2026-11-04 |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships. |
 | **Depends on** | ADR-007b (Apps), ADR-007f (Manager → Controller → Service), ADR-020 (declared-field change model), ADR-023 (proxy access rules), ADR-035 (module managers), ADR-038 (declarations; under review), ADR-039 (alert rules). |
-| **Changelog** | v0.15 (2026-11-24) — documents tidied; no decision changed. v0.14 (2026-11-24) — D29: sites are created in a TAPPaaS environment; per-environment access by group; own domains. v0.13 (2026-11-24) — D28: backups past their retention are deleted by webhost; deleted sites' backups purged after their window; installers can delete a backup; canaries are not backed up. v0.12 (2026-11-24) — D28 administration pages for installers: Settings, with retention, and Health. v0.11 (2026-11-24) — D11: local journals capped, routine site agent runs log nothing, sites keep no git clone. v0.10 (2026-11-24) — D11 rewritten: sites ship their journal through core's journal client (#903); D27 crawlers built; the webhost container's size pairs (core ADR-044) in D25. v0.9 (2026-11-23) — fallback table brought up to date with core: #910, #912 and #913 fixed, #896 closed, #911 filed, #897 and #899 restated. v0.8 (2026-11-04) — D27 crawlers are seen, verified and governed per site (proposed). v0.7 (2026-11-04) — D24 extended with the portal's second design: dashboard home, mobile-first layouts, one time format. v0.6 (2026-11-03) — D25 states how the line reaches pages and that toggling only reloads the site's web server; D26 a site's first schema comes from its release. v0.5 (2026-11-02) — D25 visitor analytics, bundled and off until a site asks. v0.4 (2026-10-31) — D24 a portal people can read on their own; D20 extended with the pull log. v0.3 (2026-10-31) — D21 data folders, D22 PHP-FPM reload, D23 deploy target; D19 and D7 checked against the code. v0.2 (2026-10-31) — D17 site portal, D18 release inspection; webhost-manager registered by the platform. v0.1 (2026-10-31) — first published version. |
+| **Changelog** | v0.16 (2026-11-24) — D30: live releases are scanned nightly for known vulnerabilities, each has an SBOM, and installers get a Security page. v0.15 (2026-11-24) — documents tidied; no decision changed. v0.14 (2026-11-24) — D29: sites are created in a TAPPaaS environment; per-environment access by group; own domains. v0.13 (2026-11-24) — D28: backups past their retention are deleted by webhost; deleted sites' backups purged after their window; installers can delete a backup; canaries are not backed up. v0.12 (2026-11-24) — D28 administration pages for installers: Settings, with retention, and Health. v0.11 (2026-11-24) — D11: local journals capped, routine site agent runs log nothing, sites keep no git clone. v0.10 (2026-11-24) — D11 rewritten: sites ship their journal through core's journal client (#903); D27 crawlers built; the webhost container's size pairs (core ADR-044) in D25. v0.9 (2026-11-23) — fallback table brought up to date with core: #910, #912 and #913 fixed, #896 closed, #911 filed, #897 and #899 restated. v0.8 (2026-11-04) — D27 crawlers are seen, verified and governed per site (proposed). v0.7 (2026-11-04) — D24 extended with the portal's second design: dashboard home, mobile-first layouts, one time format. v0.6 (2026-11-03) — D25 states how the line reaches pages and that toggling only reloads the site's web server; D26 a site's first schema comes from its release. v0.5 (2026-11-02) — D25 visitor analytics, bundled and off until a site asks. v0.4 (2026-10-31) — D24 a portal people can read on their own; D20 extended with the pull log. v0.3 (2026-10-31) — D21 data folders, D22 PHP-FPM reload, D23 deploy target; D19 and D7 checked against the code. v0.2 (2026-10-31) — D17 site portal, D18 release inspection; webhost-manager registered by the platform. v0.1 (2026-10-31) — first published version. |
 
 This is a living document: a decision is changed in place, its status updated and the change noted in the changelog. How each decision is built is in [DESIGN.md](DESIGN.md).
 
@@ -118,7 +118,7 @@ A manager per ADR-035 (`webhost-manager`, `--help --json`) owns the `site` verbs
 
 The declaration is `config/declarations/<instance>/webhost-manager.json`, with the schema `manager/webhost-manager/schema.json` in ADR-038's subset. Each site's own declaration (`config/declarations/<site>/website.json`) is written from its entry. A site whose entry does not validate is blocked with the path at fault; the other sites go on.
 
-Alert rules (ADR-039) are events and states, never `absent`: a suspended canary would otherwise alert all the time. Per site: `rollback`, `content-pull-failed`, `agent-failed`, `egress-not-applied`. On the webhost container: `canary-failed`, `snapshot-stale`, `update-wave-halted`, `mirror-failed`, `inspection-blocked`.
+Alert rules (ADR-039) are events and states, never `absent`: a suspended canary would otherwise alert all the time. Per site: `rollback`, `content-pull-failed`, `agent-failed`, `egress-not-applied`. On the webhost container: `canary-failed`, `snapshot-stale`, `update-wave-halted`, `mirror-failed`, `inspection-blocked`, `vulnerability-found`.
 
 This decision is revisited when ADR-038 is accepted.
 
@@ -251,6 +251,16 @@ A site is installed into a TAPPaaS environment: `environment` in its declaration
 - **Enforcement.** The portal only offers what a person may use; the mothership checks again on every create request (D17): the environment exists and has domains, the requester's groups allow it, the domain fits the rules above and is not used by another site. `webhost-manager site add` takes `--environment` (or `environment` in the declaration) and, being an operator verb, is not limited by groups.
 - **Settings.** Installers edit the groups per environment under Administration, Settings (request kind `webhost-settings`, D28). The environments and their domains are managed by the platform, not by webhost.
 - **Visibility.** The sites list and a site's page show the environment only when more than one environment has domains; the list can be filtered by environment.
+
+### D30 — Live releases are scanned nightly, and each has an SBOM
+
+Inspection (D18) judges a release once, when it comes in. A vulnerability published later must still reach the people who run the site.
+
+- **The scan.** Each night at 05:30, and after each release it publishes, the webhost container scans the live release of every site (the revision sites pull) with OSV-Scanner against current vulnerability data. Same lockfiles, same levels and same `inspection.accept` as D18. Static sites run no server code and are not scanned; WordPress keeps its own code and is not mirrored.
+- **A finding does not stop the site.** The release keeps serving. A newly known critical vulnerability (CVSS 9 or higher, not accepted) logs `vulnerability-found site=… ids=…`, once per advisory, and raises an alert. The site's page says so and the home page lists it under what needs a person, so the owner can update and release again; that release is inspected as usual.
+- **SBOM.** Each live release with dependencies gets a CycloneDX 1.5 SBOM of them, written by the same scan. Owners and installers download it from the site's page. It lists the release's dependencies, not the container's operating system packages, which come from the runtime's snapshot (D6, D7).
+- **Security page.** Installers get Administration, Security (`/admin/security`): each live release with its findings, revision, scan time and SBOM, and what is and is not covered. Health (D28) has a Vulnerabilities card: attention when a live release has a known critical vulnerability or was not scanned in 36 hours.
+- **Files.** `/srv/webhost/inspect/<site>.vulns.json` and `<site>.sbom.json`, removed with the site's mirror.
 
 ## Fallbacks for core gaps
 

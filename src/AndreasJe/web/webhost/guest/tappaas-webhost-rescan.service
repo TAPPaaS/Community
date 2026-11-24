@@ -1,0 +1,15 @@
+[Unit]
+Description=TAPPaaS webhost: scan live releases for known vulnerabilities and write their SBOMs
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+LogLevelMax=notice
+User=webhost-mirror
+ExecStart=/usr/local/sbin/webhost-rescan
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+ReadWritePaths=/srv/webhost/inspect

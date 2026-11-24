@@ -57,6 +57,18 @@
       },
       "window": 3600,
       "summary": "A new revision of a site failed its inspection (server code in a static site, a web shell, a leaked key or a critical vulnerable dependency) and was not published. The site keeps its last good release."
+    },
+    {
+      "name": "vulnerability-found",
+      "title": "Known critical vulnerability in a live site",
+      "kind": "event",
+      "match": "^vulnerability-found",
+      "capture": {
+        "site": "site=(?P<site>[a-z0-9-]+)",
+        "ids": "ids=(?P<ids>[A-Za-z0-9,._:-]+)"
+      },
+      "window": 86400,
+      "summary": "The nightly scan found a newly published critical vulnerability (CVSS 9 or higher) in a dependency of a site's live release. The site keeps serving; the owner should update the dependency and push, or accept the advisory in the site's declaration."
     }
   ]
 }

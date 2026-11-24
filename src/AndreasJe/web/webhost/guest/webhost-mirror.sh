@@ -147,6 +147,7 @@ while read -r site source ref template runtime accepted; do
     if [[ "$(jq -r .verdict "${state}")" == pass ]]; then
         publish "${site}" "${ref}" "${rev}"
         log "inspection-passed site=${site} rev=${rev:0:12}"
+        /usr/local/sbin/webhost-rescan "${site}"
     else
         log "inspection-blocked site=${site} rev=${rev:0:12} rules=$(jq -r '[.findings[] | select(.level == "block") | .rule] | unique | join(",")' "${state}")" daemon.warning
     fi
@@ -157,7 +158,7 @@ for d in "${GITDIR}"/*.git "${PRIV}"/*.git; do
     [[ -d "${d}" ]] || continue
     b="$(basename "${d}" .git)"
     [[ "${b}" == _fixture-* || -n "${keep[${b}]:-}" ]] && continue
-    rm -rf "${d}" "${INSPECT:?}/${b}".json "${INSPECT:?}/${b}".history.jsonl "${INSPECT:?}/${b}".fetched
+    rm -rf "${d}" "${INSPECT:?}/${b}".json "${INSPECT:?}/${b}".history.jsonl "${INSPECT:?}/${b}".fetched "${INSPECT:?}/${b}".vulns.json "${INSPECT:?}/${b}".sbom.json
     log "mirror-removed site=${b}"
 done
 exit 0

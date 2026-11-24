@@ -1,7 +1,8 @@
-"""Administration pages for installers: Settings (a request, never a direct write) and Health (read-only). Handler bodies; the Portal class delegates here."""
+"""Administration pages for installers: Settings (a request, never a direct write) and Health (read-only); Security is in portal_security. Handler bodies; the Portal class delegates here."""
 import os
 import re
 import time
+import portal_security
 from portal_core import DATA, esc, ago, empty_state, load, page, parse_ts, pill, plural, stamp
 from portal_site import POLICIES
 
@@ -410,7 +411,8 @@ def health(h, who):
             "Not checked yet", "The mothership has not written its health report yet. It does so on every sync; look again in a minute or two.") + "</section></div>"
         return h.send(200, page("Health", who["user"], body, nav="health", crumbs=[("Administration", "/admin/settings"), ("Health", None)], admin=True))
     now = time.time()
-    cards = [_snapshots(hl, h.server.conf), _mirror(hl, now), _analytics(hl), _crawlers(hl, now), _portal(hl, now), _backups(h, now), _retention(h.server.conf, hl)]
+    cards = [_snapshots(hl, h.server.conf), _mirror(hl, now), portal_security.health_card(h, now), _analytics(hl), _crawlers(hl, now), _portal(hl, now),
+             _backups(h, now), _retention(h.server.conf, hl)]
     bad = sum("card attn" in c for c in cards)
     call = ('<div class="call calm"><h2>Everything is in order.</h2></div>' if not bad else
             f'<div class="call note"><h2>{plural(bad, "area")} need{"s" if bad == 1 else ""} attention.</h2></div>')
