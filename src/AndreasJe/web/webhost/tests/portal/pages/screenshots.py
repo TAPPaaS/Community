@@ -12,7 +12,7 @@ SHOTS = [  # (file, rendered page, width, height: the top of the page that is sh
     ("creating", "52-request-create-inspecting", 1440, 1112),
     ("analytics", "32-analytics-site-7d", 1440, 1300),
     ("health", "74-admin-health-ok", 1440, 1124),
-    ("security", "7b-admin-security", 1440, 1260),
+    ("security", "94-readme-security", 1440, 1210),
     ("settings", "70-admin-settings", 1440, 1200),
 ]
 

@@ -82,7 +82,7 @@ People who are not administrators can create their own sites at `https://webhost
   - Visitors: analytics on or off behind a confirm checkbox, and a link to the site's analytics page (24h, 7d, 30d, 90d; `/analytics` redirects to the home page)
   - Crawlers: the policy (`options.crawlers`) and the crawlers seen in the last 7 days
   - Database, for templates with a database except WordPress: the schema file to load (`options.dbInit`; the New site form has the same field)
-  - Dependencies: known vulnerabilities in the live release, from the scheduled scan, and its SBOM to download
+  - Dependencies: known vulnerabilities in the live release's dependencies and browser libraries, grouped per version with where each is used, and the release's SBOM to download
   - Backups: nightly backups, one choice and one confirm to restore in place; installers can delete a single backup except the newest
   - What your site gets
   - Danger zone: delete the site
@@ -104,7 +104,7 @@ Installers get an Administration group in the menu.
   - Removal of sites that are no longer listed
   - Environments: which groups may create sites in each
 - **Health** (read-only): snapshots, mirrors, vulnerabilities, analytics, crawler address ranges, portal, backups and the next backup clean-up.
-- **Security** (read-only): every live release with its known vulnerabilities and SBOM, and what is covered; see Security.
+- **Security** (read-only): a summary of what is critical and what is lower, every live release with its findings and SBOM, and what is and is not covered; see Security.
 
 <p>
   <img src="docs/screenshots/settings.png" alt="Administration, Settings: limits, package snapshots, defaults for new sites and retention" width="49%">
@@ -177,7 +177,9 @@ Three layers keep sites patched and their releases known:
 
 Each live release has an SBOM (CycloneDX 1.5) of its lockfile dependencies and browser libraries, downloadable from the site's page. It does not list the container's operating system packages; those follow the runtime's snapshot, whose age Health and Security show. WordPress, which updates its own code, plugins and themes, is not scanned.
 
-<img src="docs/screenshots/security.png" alt="Administration, Security: each live release with its known vulnerabilities, revision, scan time and SBOM, and what is covered" width="100%">
+**Administration, Security** puts it together for installers: a summary line (anything critical, else how many lower findings), every live release with a pill per severity and its SBOM, the findings grouped per library or package version with each advisory's severity, summary and ids and where the version is used, and what is and is not covered, with each runtime's snapshot age.
+
+<img src="docs/screenshots/security.png" alt="Administration, Security: a summary line, every live release with its findings grouped per library version, its SBOM, and what is covered" width="100%">
 
 ## Crawlers
 

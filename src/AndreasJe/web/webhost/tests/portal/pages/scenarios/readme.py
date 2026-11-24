@@ -27,6 +27,10 @@ def run(api):
     api.render("91-readme-home-installer", "README: sites dashboard as installer", "home", admin=True)
     api.render("92-readme-site", "README: site page", "detail", "portfolio")
     api.render("93-readme-new-site", "README: new site", "new", "", {"template": "static", "name": "bakery"})
+    api.render("94-readme-security", "README: security, findings open", "admin_security", admin=True, path="/admin/security")
+    shot = f"{api.OUT}/pages/94-readme-security.html"
+    html = open(shot).read().replace("<details style='font-size:13px'><summary>Show all", "<details open style='font-size:13px'><summary>Show all", 1)
+    open(shot, "w").write(html)
 
     wj(f"{W}/sites.json", sites0)
     wj(api.C.ANALYTICS_MAP, map0)

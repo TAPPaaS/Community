@@ -17,7 +17,7 @@ This specification says what the module does and the rules it keeps. How each pa
 webhost hosts many small websites on a TAPPaaS installation: static sites, WordPress, and PHP, Node.js and Python applications, some with a database of their own.
 
 - Each site is its own unprivileged Debian 13 container in the `dmz` zone, with no SSH and no outbound internet.
-- Content comes from a git repository or an uploaded package. Every new release is inspected before it can go live, and every live release is scanned again each night for known vulnerabilities.
+- Content comes from a git repository or an uploaded package. Every new release is inspected before it can go live, and every live release, static sites included, is scanned again on a schedule for known vulnerabilities in its dependencies and browser libraries, with an SBOM per release.
 - Operating system and runtime packages come from dated Debian snapshots that a test site (a canary) runs before any real site gets them.
 - A portal lets people who are not administrators create and run their own sites. It holds no rights: it files requests that the mothership checks and carries out.
 - Visitor analytics (cookie-free), crawler control, backups with restore, retention and an administration area for installers are part of the module.
@@ -340,7 +340,12 @@ Shown and served only to the admin groups; everyone else gets a 403 page.
 
   Groups, the VMID range, runtimes and template sources are shown read-only.
 - **Health** (`/admin/health`, read-only). Each sync writes `/srv/webhost/portal/health.json`. Cards, each "ok" or "needs attention" with when it was checked: package snapshots per runtime (lock, age, last candidate, halted rollout); git mirrors and inspection; vulnerabilities (attention on a known critical finding, or a live release not scanned within one scan interval plus 12 hours); visitor analytics; crawler address ranges; portal (sync, requests, uploads, disk); backups (sites without a restore point in 48 hours); retention and the next clean-up.
-- **Security** (`/admin/security`, read-only). Every live release with its known vulnerabilities, revision, scan time and SBOM; and what is covered: dependencies at intake and on the scan schedule, operating system packages through snapshots (with each runtime's lock age), and what is not scanned (static sites, WordPress).
+- **Security** (`/admin/security`, read-only).
+  - A summary line: sites with a known critical vulnerability; otherwise "nothing critical" with the number of lower findings; otherwise no known vulnerabilities.
+  - Every live release with a pill per severity (critical, high, lower, accepted; "none known", or "none found" when nothing is recognisable), its revision, scan time and SBOM.
+  - Findings grouped per package or library version: each advisory with its severity, summary and CVE or GHSA ids, then where the version is used (the file, or the page and the CDN address).
+  - What is covered: lockfile dependencies, browser libraries, intake and scheduled scans, operating system packages through snapshots (with each runtime's lock age), the SBOM, and what is not covered.
+  The site page's Dependencies card shows the same for one site.
 
 ## 12. Visitor analytics (D25)
 
