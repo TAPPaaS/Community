@@ -263,7 +263,7 @@ This extends inspection (8.2), which judges a release once, when it comes in.
 ### 9.1 Containers (D2, D9)
 
 - Unprivileged LXC from the stock template: no device passthrough, no privileged containers. `nesting=1` stays on (without it systemd boots degraded).
-- The SSH server, client and SFTP server packages are removed at install and on every update, in sites and in the webhost container. The module reaches a site only through `pct exec` on the node that hosts it, found with `pvesh` across the configured nodes.
+- The SSH server, client and SFTP server packages are removed at install and on every update, in sites and in the webhost container, and so are `wget` and the DNS lookup tools of the stock image (bind9 with lmdb): nothing uses them. Python stays: the container's network configuration (`ifupdown2`) needs it. The module reaches a site only through `pct exec` on the node that hosts it, found with `pvesh` across the configured nodes.
 - A site listens on `:80` and nothing else beyond loopback; internal ports bind to loopback or a unix socket.
 - Sites take VMIDs from `siteVmidRange` (default 6300–6499).
 

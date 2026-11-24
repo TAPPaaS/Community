@@ -49,7 +49,8 @@ apt-get update -qq
 apt-get full-upgrade -y -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
 apt-get install -y -qq -o Dpkg::Options::=--force-confold curl jq git ca-certificates unattended-upgrades apt-cacher-ng python3
 apt-get install -y -qq -t trixie-backports caddy
-apt-get purge -y -qq openssh-server openssh-client openssh-sftp-server >/dev/null 2>&1 || true
+# Nothing here uses SSH, wget or the DNS lookup tools the stock image ships (bind9, with lmdb): fewer packages, fewer CVEs to follow.
+apt-get purge -y -qq openssh-server openssh-client openssh-sftp-server wget bind9-host bind9-dnsutils bind9-libs liblmdb0 >/dev/null 2>&1 || true
 systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
 id webhost-mirror >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin webhost-mirror
 id webhost-portal >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin -G webhost-mirror webhost-portal

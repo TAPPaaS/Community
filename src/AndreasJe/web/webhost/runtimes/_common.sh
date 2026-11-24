@@ -24,7 +24,7 @@ apt-get update -qq
 apt-get install -y -qq -t trixie-backports caddy
 apt-get install -y -qq "${PKGS[@]}"
 # No SSH server in a site: access is pct exec on the node (ground rule 4).
-apt-get purge -y -qq openssh-server openssh-client openssh-sftp-server unattended-upgrades >/dev/null 2>&1 || true
+apt-get purge -y -qq openssh-server openssh-client openssh-sftp-server wget bind9-host bind9-dnsutils bind9-libs liblmdb0 unattended-upgrades >/dev/null 2>&1 || true
 install -d -m 0755 /srv/site/releases /srv/site/data /var/log/caddy
 install -d -m 0700 /etc/secrets
 EOF
