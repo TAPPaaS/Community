@@ -148,7 +148,8 @@ fi
 
 # N1: ManageSieve answers exactly where a module of the site has an opening for it.
 if jq -e '[.config["network:rules"].ingress[]?.ports[]?] | index(4190)' "${CONFIG_DIR:-/home/tappaas/config}/${VMNAME}.json" >/dev/null 2>&1; then
-    on_vm "timeout 8 bash -c 'exec 3<>/dev/tcp/127.0.0.1/4190; timeout 4 head -n 12 <&3'" 2>/dev/null | grep -q 'STARTTLS' \
+    greeting="$(on_vm "timeout 8 bash -c 'exec 3<>/dev/tcp/127.0.0.1/4190; timeout 3 cat <&3'" 2>/dev/null || true)"
+    grep -q 'STARTTLS' <<<"${greeting}" \
         && pass "N1 ManageSieve answers and offers STARTTLS (filters and vacation replies for the site's webmail)" \
         || fail "N1 ManageSieve does not answer on port 4190 although a module has an opening for it"
     if [[ -n "${PUBLIC_IP:-}" ]]; then
