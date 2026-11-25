@@ -144,12 +144,20 @@ network-manager modify <mail-zone> --set pinhole-allowed-from=<current list>,<ne
 module-manager update mailserver
 ```
 
-The same update sets up Nextcloud's Mail app. A user finds the mail account
-ready on opening Mail, with filters and the autoresponder working and no
-password to enter, when both hold:
+The same update sets up Nextcloud's Mail app. A member of the mail group finds
+the mail account ready on opening Mail, with filters and the autoresponder
+working and no password to enter.
 
-- the user is a member of the mail group;
-- the user's e-mail address in Authentik is at the mail domain.
+Nextcloud recognises a member by an e-mail address at the mail domain:
+
+- A member with no e-mail address in Authentik gets the mailbox's own,
+  `<username>@<mailDomain>`, from the update.
+- A member whose address in Authentik is somewhere else gets no account by
+  itself. The update names these members; change the address in Authentik, or
+  let them add the account by hand.
+- A member added after the last update gets the account at the first sign-in
+  after the next one. To have it at once, give the address when adding the
+  user: `identity-manager user modify <name> --add-groups mail-users --email <name>@<mailDomain>`.
 
 Nextcloud's user ids must be the Authentik user names, which is how the
 Nextcloud module sets up a new site. Where they are not, the update says so

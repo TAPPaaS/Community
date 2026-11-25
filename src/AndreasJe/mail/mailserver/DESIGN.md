@@ -85,6 +85,7 @@ For an operator or reviewer deciding whether to run the `mailserver` module. The
 - `lib/authentik-ldap.sh` creates the group, bind flow, LDAP provider, application, outpost and the lookup service account (`<instance>-bind`), named after the instance. Each environment's mail server has its own set.
 - `postmaster@` and `abuse@` forward to `postmasterTarget`.
 - The site's Nextcloud has a login of its own, because it signs its users in through Authentik and holds no password of theirs: a master user `webmail-<module>` that opens any mailbox of the mail group, for IMAP, sending and filters. The mail server accepts it from the Nextcloud VM's address only and keeps a hash of its password. `update.sh` makes the password, hands it to both sides and keeps no copy; every update checks that they still match. `webmailLogin: false` turns it off, and users then add their account in Nextcloud by hand, with an app password.
+- Nextcloud makes the account for a user whose e-mail address is at the mail domain. A member of the mail group with no address in Authentik gets `<username>@<mailDomain>` from `update.sh`; a member with an address elsewhere is named by the update and left alone.
 
 ### DNS, certificate and transport security
 

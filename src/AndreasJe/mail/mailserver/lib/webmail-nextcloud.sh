@@ -11,11 +11,12 @@
 #   set      <domain> <master user>       create or update the settings, with PW
 #   remove   <domain>                     remove the settings and the accounts made from them
 #   login    <domain> <master> <mailbox>  open that mailbox from here; prints "ok"
+#   address  <domain> <user id>           give a user without an e-mail address the mailbox's own
 
 main() {
     set -euo pipefail
     local action="${1:-}" domain="${2:-}" master="${3:-}" mailbox="${4:-}"
-    [[ "${domain}" =~ ^[A-Za-z0-9.-]+$ && "${master}" =~ ^[A-Za-z0-9-]*$ && "${mailbox}" =~ ^[A-Za-z0-9._@-]*$ ]] || { echo "bad arguments" >&2; return 2; }
+    [[ "${domain}" =~ ^[A-Za-z0-9.-]+$ && "${master}" =~ ^[A-Za-z0-9._-]*$ && "${mailbox}" =~ ^[A-Za-z0-9._@-]*$ ]] || { echo "bad arguments" >&2; return 2; }
     occ() { sudo nextcloud-occ --no-interaction "$@" 2>/dev/null; }
 
     if ! occ app:getpath mail >/dev/null; then
@@ -101,6 +102,12 @@ main() {
             out="$(printf 'user = "%s*%s:%s"\n' "${mailbox}" "${master}" "$(sql "select master_password ${row}")" \
                 | curl -sS --max-time 20 -K - "imaps://mail.${domain}:993/" 2>/dev/null || true)"
             [[ "${out}" == *LIST* ]] && echo ok || true
+            ;;
+        address)
+            # Only a user Nextcloud knows and has no address for; sign-in sets it otherwise.
+            local cur
+            cur="$(occ user:info "${master}" --output=json | jq -r '.email // empty')" || return 0
+            [[ -n "${cur}" ]] || occ user:setting "${master}" settings email "${master,,}@${domain}" >/dev/null
             ;;
         *) echo "unknown action" >&2; return 2 ;;
     esac

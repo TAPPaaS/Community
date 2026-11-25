@@ -66,10 +66,40 @@ wm_issue() { # <host> <master user> <address> <domain>
     return ${rc}
 }
 
+# Nextcloud makes the account for a user whose e-mail address is at the mail domain.
+# A member of the mail group with no address in Authentik gets the mailbox's own, there
+# and in each Nextcloud that knows the user already; one with another address is
+# named and left alone. <hosts>: the Nextcloud VMs that have the login.
+wm_member_addresses() { # <domain> <hosts>
+    local domain="$1" hosts="$2" gpk rows pk u mail addr h other=""
+    declare -F _ak >/dev/null || return 0
+    ak_ldap_names "${VMNAME}"
+    _ak_init || { warn "  webmail: cannot reach Authentik to look at the members' e-mail addresses"; return 0; }
+    gpk="$(_ak_find '/core/groups/?page_size=500' name "${AK_LDAP_GROUP}")" || return 0
+    [[ -n "${gpk}" ]] || return 0
+    rows="$(_ak GET '/core/users/?page_size=500' | jq -r --arg g "${gpk}" '.results[]
+        | select(.is_active and (.type | test("service_account") | not) and (.groups | index($g)))
+        | [(.pk | tostring), .username, .email] | @tsv')" || return 0
+    while IFS=$'\t' read -r pk u mail; do
+        [[ "${u}" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+        addr="${u,,}@${domain}"
+        if [[ -n "${mail}" ]]; then
+            [[ "${mail,,}" == *"@${domain,,}" ]] || other+=" ${u}"
+            continue
+        fi
+        if identity-manager user show "${u}" >/dev/null 2>&1; then identity-manager user modify "${u}" --email "${addr}" >/dev/null 2>&1
+        else _ak PATCH "/core/users/${pk}/" -d "{\"email\":\"${addr}\"}" >/dev/null; fi \
+            || { warn "  webmail: could not set the e-mail address of ${u} in Authentik"; continue; }
+        info "  webmail: ${u} had no e-mail address in Authentik; it is now ${addr}"
+        for h in ${hosts}; do wm_remote "${h}" address "${domain}" "${u}" || true; done
+    done <<<"${rows}"
+    [[ -z "${other}" ]] || info "  webmail: no mail account by itself in Nextcloud for${other}: their e-mail address in Authentik is not at ${domain}"
+}
+
 # wm_converge <domain>: every Nextcloud with the opening has its login, and no other
 # master user is left on the mail server. webmailLogin false removes both sides.
 wm_converge() {
-    local domain="$1" want m host addr name state keep='^$'
+    local domain="$1" want m host addr name state keep='^$' hosts=""
     want="$(get_config_value 'webmailLogin' 'true')"
     [[ -n "${domain}" ]] || return 0
     for m in $(wm_modules); do
@@ -86,7 +116,7 @@ wm_converge() {
             warn "  webmail: ${m} does not use the Authentik user names as its user ids, so it cannot create mail accounts itself; users add theirs by hand"
             continue
         fi
-        keep+="|^${name}:"
+        keep+="|^${name}:"; hosts+=" ${host}"
         addr="$(getent ahostsv4 "${host}" 2>/dev/null | awk '{print $1; exit}')" || addr=""
         wm_in_step "${host}" "${name}" "${addr}" "${state}" "${domain}" && continue
         if [[ -n "${addr}" ]] && wm_issue "${host}" "${name}" "${addr}" "${domain}"; then
@@ -95,6 +125,7 @@ wm_converge() {
             warn "  webmail: could not set up the login of ${m}: update again, or see docs/runbooks.md"
         fi
     done
+    [[ -z "${hosts}" ]] || wm_member_addresses "${domain}" "${hosts}"
     # No master user without a module that is to have one.
     on_vm "sudo test -s ${WM_FILE}" 2>/dev/null || return 0
     on_vm "sudo sh -c 'umask 027; grep -E \"${keep}\" ${WM_FILE} > ${WM_FILE}.new; chown root:dovecot2 ${WM_FILE}.new; cmp -s ${WM_FILE}.new ${WM_FILE} && rm -f ${WM_FILE}.new || mv ${WM_FILE}.new ${WM_FILE}'" \

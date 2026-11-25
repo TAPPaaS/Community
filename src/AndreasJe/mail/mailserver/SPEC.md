@@ -184,7 +184,7 @@ Moving these verbs into `authentik-controller` is a later foundation proposal (D
 
 | Event | What happens |
 |---|---|
-| Join | `identity-manager user modify <name> --add-groups mail-users`. The mailbox appears at first delivery. The user creates an app password in Authentik |
+| Join | `identity-manager user modify <name> --add-groups mail-users --email <name>@<mailDomain>`. The mailbox appears at first delivery. The user creates an app password in Authentik for a mail program; webmail needs none (section 6.5) |
 | Lost device | The user or an admin revokes that one app password |
 | Suspend or leave | `identity-manager` changes the user's state or group. Login and delivery stop within the search refresh. The module's `revoke-sessions.sh` ends open IMAP sessions |
 | Deletion | The mailbox is kept for a stated period, then purged with `doveadm` by a documented procedure. The period is decision D9 |
@@ -206,7 +206,8 @@ Nextcloud signs its users in through Authentik and never sees a password, so its
 | Where it is accepted | From that module's address only, over TLS, through its pinhole. Not from the internet path, a client zone or the mothership |
 | Password | 48 random characters, made by `update.sh` and handed to both sides in one run. The mail server keeps a bcrypt hash, in a file readable by root and Dovecot. Nextcloud keeps the password in its database. The mothership keeps nothing |
 | Keeping in step | Every update compares the address, the Mail app's settings and Nextcloud's password against the hash, and issues a new login when one of them differs |
-| Accounts in Nextcloud | The Mail app's account settings for `<mailDomain>`: a user whose e-mail address in Nextcloud is at that domain gets the account `<user id>@<mailDomain>` on opening Mail, with the Sieve server set. The user must be a member of the mail group, and Nextcloud's user ids must be the Authentik user names, which is the Nextcloud module's setting for a new site |
+| Accounts in Nextcloud | The Mail app's account settings for `<mailDomain>`: a user whose e-mail address in Nextcloud is at that domain gets the account `<user id>@<mailDomain>` on opening Mail, with the Sieve server set. Nextcloud's user ids must be the Authentik user names, which is the Nextcloud module's setting for a new site |
+| Members' addresses | Nextcloud takes a user's e-mail address from Authentik at sign-in. A member of the mail group with no address there gets `<username>@<mailDomain>` from `update.sh`, in Authentik and in a Nextcloud that knows the user already. A member with an address elsewhere is named by the update and not changed |
 | Trace | Every login line carries `auth=<...>`: the master user where the webmail logged in, the mailbox's own name otherwise. A refused login as the master user raises `MailWebmailLoginRefused` |
 | Rotation and removal | `rotate-credentials.sh webmail-login` issues a new one and sets it on the accounts in Nextcloud. `webmailLogin: false` removes it from both sides |
 
