@@ -66,6 +66,7 @@ BACKUPS="$("${M}" site backups "${S}" --json)"
 NODE="$(resolve_lxc_node "${VMIDS[0]}")"
 "${M}" site delete "${S}" --remove >"${LOGS}/teardown.log" 2>&1
 rm -f "${CFG}/webhost-deleted/${S}.json"
+rm -rf "${CFG}/declarations/${S}"
 # Only the backups taken during this run: the VMID may have had an earlier owner, and
 # backup-manager purge would remove that owner's restore points too.
 for id in $(jq -r --argjson t "${T0}" '.[] | select(.time >= $t) | .volid' <<<"${BACKUPS}"); do

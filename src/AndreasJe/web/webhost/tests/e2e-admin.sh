@@ -58,6 +58,7 @@ request() {
     webhost_sh "${id}" "$(jq -c --arg id "${id}" '. + {id: $id, status: "new", created: (now | todate)}' <<<"$1")" <<'EOF'
 printf '%s\n' "$2" > "/srv/webhost/portal/requests/$1.json"; chown webhost-portal:webhost-portal "/srv/webhost/portal/requests/$1.json"
 EOF
+    echo "${id}" >>"${LOGS}/requests"
     echo "${id}"
 }
 status() { webhost_sh "$1" <<'EOF'
@@ -140,6 +141,11 @@ EOF
 stat -c %a /srv/webhost/portal/health.json
 EOF
 )" == 644 ]]; res "health.json is readable by the portal" $?
+
+# Only this run's requests: the portal's own history stays.
+webhost_sh "$(tr '\n' ' ' <"${LOGS}/requests")" <<'EOF'
+for id in $1; do rm -f "/srv/webhost/portal/requests/${id}.json"; done
+EOF
 
 echo ""
 echo "e2e-admin: ${PASS} passed, ${FAIL} failed"

@@ -61,6 +61,7 @@ request() {
     webhost_sh "${id}" "$(jq -c --arg id "${id}" '. + {id: $id, status: "new", created: (now | todate)}' <<<"$1")" <<'EOF'
 printf '%s\n' "$2" > "/srv/webhost/portal/requests/$1.json"; chown webhost-portal:webhost-portal "/srv/webhost/portal/requests/$1.json"
 EOF
+    echo "${id}" >>"${LOGS}/requests"
     echo "${id}"
 }
 status() { webhost_sh "$1" <<'EOF'
@@ -133,9 +134,14 @@ module-manager delete pt-ok --remove --yes --force >"${LOGS}/teardown.log" 2>&1
 rm -rf "${CFG}/declarations/pt-ok" "${CFG}/declarations/pt-php" "${CFG}/declarations/pt-shell"
 rm -f "${CFG}"/webhost-deleted/pt-*.json
 webhost_sh <<'EOF'
-rm -rf /srv/webhost/portal/uploads/pt-* /srv/webhost/portal/requests/*
+rm -rf /srv/webhost/portal/uploads/pt-*
+EOF
+# Only this run's requests: the portal's own history stays.
+webhost_sh "$(tr '\n' ' ' <"${LOGS}/requests")" <<'EOF'
+for id in $1; do rm -f "/srv/webhost/portal/requests/${id}.json"; done
 EOF
 "${M}" portal sync >/dev/null 2>&1
+mirrors_sync >>"${LOGS}/teardown.log" 2>&1
 [[ ! -f "${CFG}/pt-ok.json" ]]; res "nothing left" $?
 
 echo ""

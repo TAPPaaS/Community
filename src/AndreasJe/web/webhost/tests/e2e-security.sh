@@ -61,6 +61,7 @@ request() {
     webhost_sh "${id}" "$(jq -c --arg id "${id}" '. + {id: $id, status: "new", created: (now | todate)}' <<<"$1")" <<'EOF'
 printf '%s\n' "$2" > "/srv/webhost/portal/requests/$1.json"; chown webhost-portal:webhost-portal "/srv/webhost/portal/requests/$1.json"
 EOF
+    echo "${id}" >>"${LOGS}/requests"
     echo "${id}"
 }
 status() { webhost_sh "$1" <<'EOF'
@@ -184,9 +185,8 @@ module-manager suspend "${S}" >"${LOGS}/suspend.log" 2>&1
 wait_for 120 is_marked "suspended false"; res "a suspended site shows as suspended" $? "$(state) $(marked)"
 site_exec start >/dev/null 2>&1
 wait_for 120 is_marked "live true"; res "started outside resume, it shows as live and still marked suspended" $? "$(state) $(marked)"
-site_exec stop >/dev/null 2>&1
 module-manager resume "${S}" >>"${LOGS}/suspend.log" 2>&1
-wait_for 120 is_marked "live false"; res "resume clears the mark" $? "$(state) $(marked)"
+wait_for 120 is_marked "live false"; res "resume clears the mark and leaves it running" $? "$(state) $(marked)"
 
 echo "teardown"
 id="$(request "{\"kind\":\"delete\",\"user\":\"ann\",\"groups\":[\"webhost\"],\"site\":\"${S}\"}")"
@@ -196,10 +196,18 @@ rm -rf "${CFG}/declarations/${S}"
 rm -f "${CFG}/webhost-deleted/${S}.json"
 in_webhost <<'EOF'
 rm -rf /srv/webhost/portal/uploads/ps-sec
-rm -f /srv/webhost/portal/requests/*
+EOF
+# Only this run's requests: the portal's own history stays.
+webhost_sh "$(tr '\n' ' ' <"${LOGS}/requests")" <<'EOF'
+for id in $1; do rm -f "/srv/webhost/portal/requests/${id}.json"; done
 EOF
 sync
-[[ ! -f "${CFG}/${S}.json" ]]; res "nothing left" $?
+mirrors_sync >>"${LOGS}/teardown.log" 2>&1
+gone() { in_webhost <<'EOF'
+! compgen -G '/srv/webhost/www/git/ps-sec.git' >/dev/null && ! compgen -G '/srv/webhost/inspect/ps-sec.*' >/dev/null
+EOF
+}
+[[ ! -f "${CFG}/${S}.json" ]] && wait_for 60 gone; res "nothing left, the mirror and scan results included" $?
 
 echo ""
 echo "e2e-security: ${PASS} passed, ${FAIL} failed (logs: ${LOGS})"

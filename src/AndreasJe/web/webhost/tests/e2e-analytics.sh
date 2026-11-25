@@ -40,6 +40,7 @@ request() {
     webhost_sh "${id}" "$(jq -c --arg id "${id}" '. + {id: $id, status: "new", created: (now | todate)}' <<<"$1")" <<'EOF'
 printf '%s\n' "$2" > "/srv/webhost/portal/requests/$1.json"; chown webhost-portal:webhost-portal "/srv/webhost/portal/requests/$1.json"
 EOF
+    echo "${id}" >>"${LOGS}/requests"
     echo "${id}"
 }
 status() { webhost_sh "$1" <<'EOF'
@@ -111,6 +112,11 @@ chmod 0644 /etc/webhost/analytics-sites.json
 EOF
 "${M}" site delete "${S}" --remove >>"${LOGS}/teardown.log" 2>&1
 rm -f "${CFG}/webhost-deleted/${S}.json"
+rm -rf "${CFG}/declarations/${S}"
+# Only this run's requests: the portal's own history stays.
+webhost_sh "$(tr '\n' ' ' <"${LOGS}/requests")" <<'EOF'
+for id in $1; do rm -f "/srv/webhost/portal/requests/${id}.json"; done
+EOF
 "${M}" analytics sync >>"${LOGS}/teardown.log" 2>&1
 [[ ! -f "${CFG}/${S}.json" ]]; res "nothing left" $?
 
