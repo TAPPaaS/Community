@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TAPPaaS Module: mailserver — the webmail's own login (SPEC 6.5)
+# TAPPaaS Module: mailserver — the webmail's own login (SPEC.md, The webmail's own login)
 #
 # Nextcloud's Mail app creates its users' mail accounts by itself only with a
 # login that opens any mailbox. Each Nextcloud with the webmail opening gets one:
@@ -105,13 +105,16 @@ wm_converge() {
     for m in $(wm_modules); do
         host="$(wm_host "${m}")" || continue
         name="webmail-${m}"
-        state="$(wm_remote "${host}" state "${domain}" 2>/dev/null)" || { warn "  webmail: cannot reach ${host}; its login stays as it is"; keep+="|^${name}:"; continue; }
-        [[ "$(jq -r '.mail' <<<"${state}")" == true ]] || continue
         if [[ "${want}" == false ]]; then
+            # Off: the mail server's side goes below whatever Nextcloud answers.
+            state="$(wm_remote "${host}" state "${domain}" 2>/dev/null)" \
+                || { warn "  webmail: cannot reach ${host} to remove its mail settings; the login itself is removed from the mail server"; continue; }
             [[ "$(jq -r '.row.master_user // empty' <<<"${state}")" != "*${name}" ]] \
                 || { wm_remote "${host}" remove "${domain}" && info "  webmail: ${m} no longer has its own login; users add their mail account by hand"; }
             continue
         fi
+        state="$(wm_remote "${host}" state "${domain}" 2>/dev/null)" || { warn "  webmail: cannot reach ${host}; its login stays as it is"; keep+="|^${name}:"; continue; }
+        [[ "$(jq -r '.mail' <<<"${state}")" == true ]] || continue
         if [[ "$(jq -r '.uniqueUid' <<<"${state}")" != 0 ]]; then
             warn "  webmail: ${m} does not use the Authentik user names as its user ids, so it cannot create mail accounts itself; users add theirs by hand"
             continue

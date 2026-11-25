@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S3 (SPEC section 15): evaluate mailserver.nix the way update-os.sh builds it
+# Static evaluation (SPEC.md, Tests): evaluate mailserver.nix the way update-os.sh builds it
 # (non-flake <nixpkgs/nixos>), against stub baseline files and sample fields.
 # Usage: tests/s3-eval.sh [nixpkgs-path]   (default: the mothership's <nixpkgs>)
 set -euo pipefail

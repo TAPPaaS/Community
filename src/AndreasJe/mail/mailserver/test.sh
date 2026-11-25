@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# TAPPaaS Module: mailserver — tests (SPEC section 15)
+# TAPPaaS Module: mailserver — tests (SPEC.md, Tests)
 #
 # The F tier (function, hardening, public path) and the D tier (mail flow and login) with the
-# test accounts, which together with tests/s3-eval.sh make gate G1. Mail is sent
+# test accounts. Mail is sent
 # and read from the mothership against the VM's zone address, so the relay and
 # login rules are tested as an outside client meets them.
 #
@@ -170,7 +170,7 @@ if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
     for p in 465 587 993; do open_port "${PUBLIC_IP}" "${p}" && pass "F5 ${p} answers on the public address" || fail "F5 ${p} does not answer on ${PUBLIC_IP}"; done
     if open_port "${PUBLIC_IP}" 25; then pass "F5 25 answers on the public address"
     elif open_port gmail-smtp-in.l.google.com 25; then fail "F5 25 does not answer on ${PUBLIC_IP}"
-    else skip "F5 port 25: this site's provider blocks outbound 25, so it cannot be tested from here"; fi
+    else skip "F5 port 25: outbound port 25 is blocked from here, so it cannot be tested from this machine"; fi
     for p in 110 143 995 4190 80 443; do open_port "${PUBLIC_IP}" "${p}" && fail "F8 ${p} is reachable on ${PUBLIC_IP}" || pass "F8 ${p} closed on the public address"; done
 
     me="$(curl -fsS --max-time 8 https://api.ipify.org 2>/dev/null || true)"
@@ -178,7 +178,7 @@ if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
         open_port "${PUBLIC_IP}" 587; sleep 2
         on_vm "sudo journalctl -u postfix --since '-1 min' --no-pager | grep -q 'connect from .*\\[${me}\\]'" \
             && pass "F6 the server logs the real client address" || fail "F6 no connection from ${me} in the server's log — the client address is being rewritten"
-    else skip "F6 cannot tell this site's public address"; fi
+    else skip "F6 cannot tell the public address this machine leaves from"; fi
 
     seen="$(on_vm 'timeout 20 bash -c "exec 3<>/dev/tcp/gmail-smtp-in.l.google.com/25; head -1 <&3 >/dev/null; printf \"EHLO probe.invalid\r\n\" >&3; head -1 <&3; printf \"QUIT\r\n\" >&3"' 2>/dev/null | grep -oE '\[[0-9.]+\]' | tr -d '[]')"
     if [[ -z "${seen}" ]]; then skip "F7 the outside server did not tell which address it sees"
@@ -317,6 +317,14 @@ if [[ "$(get_config_value 'webmailLogin' 'true')" != false && "${DOMAIN}" != inv
             [[ "$(wm_remote "${h}" login "${DOMAIN}" "${n}" "${T2}" 2>/dev/null)" == ok ]] \
                 && pass "N2 from ${m}, the webmail login opens a member's mailbox" \
                 || fail "N2 from ${m}, the webmail login does not open a member's mailbox"
+        fi
+        if [[ -n "${T1}" && -n "${T2}" ]]; then
+            code="$(wm_remote "${h}" sender "${DOMAIN}" "${n}" "${T2}" "${T1}" 2>/dev/null || true)"
+            case "${code}" in
+                55*) pass "N2 logged in to one mailbox, it cannot send as another's address" ;;
+                2*)  fail "N2 the webmail login could send as another mailbox's address" ;;
+                *)   skip "N2 sender check: the webmail login did not get as far as sending (answer ${code:-none})" ;;
+            esac
         fi
         if [[ -n "${T3:-}" ]]; then
             [[ "$(wm_remote "${h}" login "${DOMAIN}" "${n}" "${T3}" 2>/dev/null)" != ok ]] \

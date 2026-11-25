@@ -1,6 +1,6 @@
 {
   "scope": "module",
-  "description": "Fields of the mailserver module itself (SPEC section 8.2).",
+  "description": "Fields of the mailserver module itself (SPEC.md, Module fields).",
   "fields": {
     "mailDomain": {
       "description": "The mail domain; the server is mail.<mailDomain>. May be the site's own domain. Unset, the server runs as mail.invalid.example with a self-signed certificate.",

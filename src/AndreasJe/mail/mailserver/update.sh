@@ -14,7 +14,7 @@ set -euo pipefail
 
 VMNAME="$(get_config_value 'vmname' "${1:-mailserver}")"
 MAIL_HOST="${VMNAME}.$(get_config_value 'zone0' 'dmz').internal"
-AUTH_BACKEND="$(get_config_value 'authBackend' 'local')"
+AUTH_BACKEND="$(get_config_value 'authBackend' 'ldap')"
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR)
 
 on_vm() { ssh "${SSH_OPTS[@]}" "tappaas@${MAIL_HOST}" "$@"; }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TAPPaaS Module: mailserver — DNS records of the mail domain (SPEC section 9)
+# TAPPaaS Module: mailserver — DNS records of the mail domain (SPEC.md, DNS and deliverability)
 #
 #   dns-records.sh print   [vmname]   the records, one per line: <name> <type> <value>
 #   dns-records.sh publish [vmname] [--force]
@@ -23,7 +23,7 @@
 # https://mta-sts.<domain>/ as the server holds it.
 # In a DNSSEC-signed zone the TLSA record of the server's key is added (DANE). The
 # key survives renewals; after a rebuild without its state, publish again.
-# Not here: reverse DNS (set at the address's provider) and MTA-STS (phase B5).
+# Not here: reverse DNS, which is set at the address's provider.
 
 set -euo pipefail
 
@@ -199,7 +199,7 @@ publish_cloudflare() {
 # domain or an address that receivers already refuse.
 publish_gate() {
     local findings level text worst
-    # Gate G3: nothing with a generated test password goes public.
+    # Nothing with a generated test password goes public.
     [[ "$(get_config_value 'authBackend' 'ldap')" != local ]] \
         || die "not publishing: authBackend is local (test accounts). Switch to ldap first"
     findings="$(bl_domain "${DOMAIN}"; bl_ip "$(public_ip)")"

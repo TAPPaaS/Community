@@ -7,7 +7,7 @@
 # group) and makes their Postfix relay through it: submission with login, over
 # TLS, every sender rewritten to that account's address.
 #
-# Usage: ./site-relay.sh [--new-password] <node>...    e.g. ./site-relay.sh tappaas1 tappaas2
+# Usage: ./site-relay.sh [--new-password] <node>...    e.g. ./site-relay.sh <node1> <node2>
 #        MAILSERVER_INSTANCE=<vmname> ./site-relay.sh <node>...
 # --new-password sets a new app password for the account first: name every node,
 # since the old one stops working at once.
@@ -60,6 +60,8 @@ for node in "$@"; do
     # The password travels on stdin, not in the command line.
     if ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "root@${node}.mgmt.internal" bash -s <<NODE
 set -e
+# Postfix logs in to the relay with a mechanism from this package.
+dpkg -s libsasl2-modules >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y -q libsasl2-modules >/dev/null
 umask 077
 printf '[%s]:587 %s:%s\n' '${RELAY}' '${ADDR}' '${pw}' > /etc/postfix/sasl_passwd
 postmap /etc/postfix/sasl_passwd

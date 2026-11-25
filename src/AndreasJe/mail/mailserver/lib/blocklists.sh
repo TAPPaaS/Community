@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TAPPaaS Module: mailserver — blocklist lookups (SPEC F14)
+# TAPPaaS Module: mailserver — blocklist lookups (test F14)
 #
 # Sourced by preflight.sh, dns-records.sh, update.sh and test.sh. Each function
 # prints one line per finding: <level><TAB><text>, level being

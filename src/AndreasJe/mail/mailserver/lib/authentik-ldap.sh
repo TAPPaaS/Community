@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TAPPaaS Module: mailserver — Authentik objects for mail login (SPEC section 6.2)
+# TAPPaaS Module: mailserver — Authentik objects for mail login (SPEC.md, Identity and login)
 #
 # Ensures, idempotently, on the site's Authentik, named after the instance <inst>
 # (mailserver, or mailserver-<environment>) so every environment has its own:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TAPPaaS Module: mailserver — end a user's open mail sessions (SPEC section 6.3)
+# TAPPaaS Module: mailserver — end a user's open mail sessions (SPEC.md, Identity and login)
 #
 # A suspended or removed user cannot log in again (every login asks Authentik),
 # but a session opened before stays until the client disconnects. This ends it,

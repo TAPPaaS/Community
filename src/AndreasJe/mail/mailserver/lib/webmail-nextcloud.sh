@@ -12,11 +12,13 @@
 #   remove   <domain>                     remove the settings and the accounts made from them
 #   login    <domain> <master> <mailbox>  open that mailbox from here; prints "ok"
 #   address  <domain> <user id>           give a user without an e-mail address the mailbox's own
+#   sender   <domain> <master> <mailbox> <address>   try to send as <address> from that mailbox;
+#                                         prints the server's answer code
 
 main() {
     set -euo pipefail
-    local action="${1:-}" domain="${2:-}" master="${3:-}" mailbox="${4:-}"
-    [[ "${domain}" =~ ^[A-Za-z0-9.-]+$ && "${master}" =~ ^[A-Za-z0-9._-]*$ && "${mailbox}" =~ ^[A-Za-z0-9._@-]*$ ]] || { echo "bad arguments" >&2; return 2; }
+    local action="${1:-}" domain="${2:-}" master="${3:-}" mailbox="${4:-}" sender="${5:-}"
+    [[ "${domain}" =~ ^[A-Za-z0-9.-]+$ && "${master}" =~ ^[A-Za-z0-9._-]*$ && "${mailbox}" =~ ^[A-Za-z0-9._@-]*$ && "${sender}" =~ ^[A-Za-z0-9._@-]*$ ]] || { echo "bad arguments" >&2; return 2; }
     occ() { sudo nextcloud-occ --no-interaction "$@" 2>/dev/null; }
 
     if ! occ app:getpath mail >/dev/null; then
@@ -102,6 +104,14 @@ main() {
             out="$(printf 'user = "%s*%s:%s"\n' "${mailbox}" "${master}" "$(sql "select master_password ${row}")" \
                 | curl -sS --max-time 20 -K - "imaps://mail.${domain}:993/" 2>/dev/null || true)"
             [[ "${out}" == *LIST* ]] && echo ok || true
+            ;;
+        sender)
+            local msg
+            msg="$(mktemp)"; printf 'Subject: sender check\r\n\r\nsender check\r\n' > "${msg}"
+            printf 'user = "%s*%s:%s"\n' "${mailbox}" "${master}" "$(sql "select master_password ${row}")" \
+                | curl -sS --max-time 25 -K - --url "smtps://mail.${domain}:465" --mail-from "${sender}" --mail-rcpt "${mailbox}" \
+                    -T "${msg}" -o /dev/null -w '%{response_code}\n' 2>/dev/null || true
+            rm -f "${msg}"
             ;;
         address)
             # Only a user Nextcloud knows and has no address for; sign-in sets it otherwise.

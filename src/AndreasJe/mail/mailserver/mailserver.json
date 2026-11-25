@@ -4,7 +4,7 @@
   "kind": "vm",
   "version": "0.5.0",
   "stack": "collaboration",
-  "releaseDate": "2026-11-23",
+  "releaseDate": "2026-11-25",
   "maintainer": "@AndreasJe",
   "status": "Development",
   "vmname": "mailserver",
@@ -35,7 +35,14 @@
       "bridge0": "lan",
       "cputype": "x86-64-v3"
     },
+    "logging:logs": {
+      "securityPaths": [
+        "/var/lib/mail-webmail",
+        "/var/dkim"
+      ]
+    },
     "network:nat": {
+      "natVia": "satellite",
       "natRules": [
         {
           "externalPort": 25,

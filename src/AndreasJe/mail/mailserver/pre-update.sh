@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # TAPPaaS Module: mailserver — before the update
 #
-# Two values in the deployed config follow the site, so the update that comes next
-# applies them:
+# These values in the deployed config follow the site, so the update that comes
+# next applies them:
 # - the proxy route of the MTA-STS policy file: mta-sts.<mailDomain>, open to the
 #   internet; closed while there is no mail domain or mtaStsMode is none
 # - natDomain of network:nat: mail.<mailDomain>, so the name leads to this VM
-#   from inside the site as well (TAPPaaS #964)
+#   from inside the site as well
 # - ingress: openings for mail programs inside the site (clientZones) and for the
 #   site's webmail (clientModules), where the zones allow them
-# - outpostImage: the LDAP outpost must be the site's Authentik version (SPEC
-#   section 5, test F12), pinned by its digest
+# - outpostImage: the LDAP outpost must be the site's Authentik version (test F12),
+#   pinned by its digest
 #
 # Usage: ./pre-update.sh <vmname>
 
@@ -58,6 +58,11 @@ if [[ -f "${CFG}" && -f "${ZONES}" ]]; then
     zones="$(jq -c '.clientZones // empty' "${CFG}")"
     [[ -n "${zones}" ]] || zones="$(jq -c --arg z "${zone}" \
         '. as $all | [($all[$z]["pinhole-allowed-from"] // [])[] | select($all[.].type == "Client" and $all[.].state == "Active")]' "${ZONES}")"
+    if [[ -z "$(jq -c '.clientZones // empty' "${CFG}")" ]]; then
+        shut="$(jq -r --arg z "${zone}" '. as $all | [to_entries[] | select(.value.type == "Client" and .value.state == "Active") | .key]
+            - ($all[$z]["pinhole-allowed-from"] // []) | join(", ")' "${ZONES}")"
+        [[ -z "${shut}" ]] || info "  mail programs in ${shut} go through the public address: zone ${zone} takes no openings from there. To let a zone reach the server directly: network-manager modify ${zone} --set pinhole-allowed-from=<current list>,<zone>"
+    fi
     named="$(jq -c '.clientModules // empty' "${CFG}")"
     mods='[]'
     for m in $(jq -r '.[]' <<<"${named:-[\"nextcloud\"]}"); do

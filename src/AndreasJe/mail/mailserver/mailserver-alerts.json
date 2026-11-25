@@ -1,5 +1,5 @@
 {
-  "_comment": "Alert rules for the mail server (SPEC 10.2, ADR-039). Disk, backup age, certificate age, outpost version and blocklists are checked by test.sh, not here.",
+  "_comment": "Alert rules for the mail server (SPEC.md, Alerts; ADR-039). Disk, backup age, certificate age, outpost version and blocklists are checked by test.sh, not here. Rules marked security are threats (ADR-050) and apply only where the site's security monitoring is on; the others are operational.",
   "rules": [
     {
       "name": "login-failed",
@@ -21,7 +21,6 @@
       "title": "MailLoginBackendDown",
       "headline": "Mail logins cannot be checked",
       "kind": "event",
-      "security": "critical",
       "window": 300,
       "above": 3,
       "unit": "(dovecot|postfix)\\.service",
@@ -47,7 +46,6 @@
       "title": "MailOutboundRefused",
       "headline": "Receivers refuse our mail",
       "kind": "event",
-      "security": "warning",
       "window": 3600,
       "above": 5,
       "unit": "postfix\\.service",
@@ -62,7 +60,6 @@
       "title": "MailQueueDeferred",
       "headline": "Mail is stuck in the queue",
       "kind": "event",
-      "security": "warning",
       "window": 3600,
       "above": 50,
       "unit": "postfix\\.service",
@@ -112,7 +109,6 @@
       "title": "MailCertificateRenewalFailed",
       "headline": "The mail certificate could not be renewed",
       "kind": "event",
-      "security": "critical",
       "window": 86400,
       "unit": "acme-order-renew-.*\\.service",
       "match": "Failed to start|acme: error|error: one or more domains had a problem",

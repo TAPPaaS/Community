@@ -45,7 +45,7 @@ let
     "abuse@${mailDomain}" = postmasterTarget;
   };
 
-  # Authentik LDAP outpost (SPEC section 6.1). Names follow the instance, as in
+  # Authentik LDAP outpost (SPEC.md, Identity and login). Names follow the instance, as in
   # lib/authentik-ldap.sh: one mail server per environment, each with its own group.
   isLdap = authBackend == "ldap";
   vmname = cfg.vmname or "mailserver";
@@ -60,7 +60,7 @@ let
   mtaSts = !isPlaceholder && mtaStsMode != "none";
   openings = cfg.ingress or (((cfg.config or { })."network:rules" or { }).ingress or [ ]);
   sieve = builtins.isList openings && lib.any (r: lib.elem 4190 (r.ports or [ ])) openings;
-  # The webmail's own login (SPEC 6.5): master users that open any mailbox, each accepted
+  # The webmail's own login (SPEC.md): master users that open any mailbox, each accepted
   # from one module's address only. update.sh writes the file: names, hashes, addresses.
   webmail = sieve && (cfg.webmailLogin or true) != false;
   webmailMasters = "/var/lib/mail-webmail/master";
@@ -79,7 +79,7 @@ let
   ldapEnv = "/etc/secrets/mailserver-ldap.env";
   ldapBindPw = "/etc/secrets/mailserver-ldap-bind.pw";
 
-  # simple-nixos-mailserver, branch nixos-26.05; re-pin at each NixOS release (SPEC section 5).
+  # simple-nixos-mailserver, branch nixos-26.05; re-pin at each NixOS release (SPEC.md, Base and versions).
   nixosMailserver = builtins.fetchTarball {
     url = "https://gitlab.com/simple-nixos-mailserver/nixos-mailserver/-/archive/b3e735a82a531e34ea3df3495026ca1d8a4e62fe/nixos-mailserver-b3e735a82a531e34ea3df3495026ca1d8a4e62fe.tar.gz";
     sha256 = "0xp7ip4vafi6wx38ghwa191v4d84h2l9pczw2jzxysh5qdcv4akb";
@@ -109,7 +109,7 @@ let
   tlsDir = "/var/lib/mail-tls";
   testAccounts = [ "test1" "test2" ];
 
-  # Attachment types refused outright (D11); everything else is Rspamd's call.
+  # Attachment types refused outright (test D11); everything else is Rspamd's call.
   blockedAttachments = pkgs.writeText "mime_header_checks" ''
     /^\s*Content-(Disposition|Type).*name\s*=\s*"?([^;]*(\.|=2E)(ade|adp|app|bas|bat|chm|cmd|com|cpl|exe|hta|inf|ins|isp|jar|js|jse|lib|lnk|mde|msc|msi|msp|mst|pif|ps1|scr|sct|shb|sys|vb|vbe|vbs|vxd|wsc|wsf|wsh))"?\s*(;|$)/x REJECT Attachment type not allowed: $2
   '';
@@ -125,7 +125,7 @@ in
   networking.hostName = lib.mkDefault (cfg.vmname or "mailserver");
   services.openssh.settings = { PasswordAuthentication = false; PermitRootLogin = "no"; AllowTcpForwarding = "no"; };
 
-  # Mail is IPv4 only: no AAAA is published, and delivery over the home IPv6 would fail SPF.
+  # Mail is IPv4 only: no AAAA is published, so delivery over IPv6 would fail SPF.
   services.postfix.settings.main = {
     inet_protocols = "ipv4";
     delay_warning_time = "4h";
@@ -134,7 +134,7 @@ in
     mime_header_checks = "pcre:${blockedAttachments}";
     smtpd_helo_required = true;
   } // lib.optionalAttrs smtpLimits {
-    # Per client address and minute (R9, R26): slows guessing and floods without
+    # Per client address and minute: slows guessing and floods without
     # touching a normal sender. smtpLimits = false lifts them.
     anvil_rate_time_unit = "60s";
     smtpd_client_connection_rate_limit = 60;
@@ -142,7 +142,7 @@ in
     smtpd_client_auth_rate_limit = 20;
   };
 
-  # A logged-in user's sending is capped (R17): a stolen app password sends one
+  # A logged-in user's sending is capped: a stolen app password sends one
   # burst, not a campaign. sendLimitPerHour = 0 lifts it.
   services.rspamd.locals."ratelimit.conf" = lib.mkIf (sendLimit > 0) {
     text = ''
@@ -163,7 +163,7 @@ in
     inherit fqdn;
     domains = [ mailDomain ];
 
-    # SPEC 4.3: 25, 465, 587, 993 only. No IMAP 143, no POP3. ManageSieve (4190) only
+    # 25, 465, 587, 993 only (SPEC.md, Listeners and firewall). No IMAP 143, no POP3. ManageSieve (4190) only
     # where a module of the site has an opening for it (pre-update.sh, clientModules).
     enableImap = false;
     enableImapSsl = true;
@@ -317,7 +317,7 @@ in
     '';
   };
 
-  # Local test accounts (B1): password and hash generated once; the gate before exposure refuses them.
+  # Local test accounts: password and hash generated once; publishing the DNS records refuses them.
   systemd.services.mail-local-accounts = lib.mkIf (authBackend == "local") {
     description = "Generate the local test accounts' passwords";
     wantedBy = [ "multi-user.target" ];
@@ -333,7 +333,7 @@ in
     '') testAccounts;
   };
 
-  # Authentik LDAP outpost, on loopback only (SPEC 4.3). update.sh writes its token
+  # Authentik LDAP outpost, on loopback only. update.sh writes its token
   # and the service account's password; until then the placeholders below let
   # Dovecot and Postfix start, and logins fail.
   virtualisation.podman.enable = lib.mkIf isLdap true;
@@ -385,7 +385,7 @@ in
     script = "rm -f /etc/secrets/mail-test*.pw /etc/secrets/mail-test*.hash";
   };
 
-  # SPEC 4.3: the mail ports and SSH on the zone NIC. What reaches them is OPNsense's
+  # The mail ports and SSH on the zone NIC. What reaches them is OPNsense's
   # decision: the forwards from the satellite or the WAN, and mgmt for SSH.
   networking.firewall = {
     enable = true;

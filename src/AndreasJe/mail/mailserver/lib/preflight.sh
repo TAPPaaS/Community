@@ -85,7 +85,7 @@ if [[ -n "${VIA}" ]]; then
     if ssh -o BatchMode=yes -o ConnectTimeout=10 "${VIA}" "${probe}" 2>/dev/null; then say ok "open from ${VIA}"
     else say warn "blocked from ${VIA}: ask the provider to open outbound port 25 (many block it on new accounts)"; fi
 else
-    if eval "${probe}" 2>/dev/null; then say ok "open from this site: mail can be sent directly (Direct scenario)"
+    if eval "${probe}" 2>/dev/null; then say ok "open from this site: mail can be sent directly, without a satellite"
     else say warn "blocked from this site: its provider blocks outbound mail, so mail must leave through a mail-relay satellite. Test the satellite with --via root@<address>"; fi
 fi
 
