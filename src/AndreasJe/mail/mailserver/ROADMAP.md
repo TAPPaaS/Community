@@ -68,7 +68,6 @@ Each item waits for a change in the TAPPaaS platform. The table says what the pl
 - Alert-rule names checked for length at validation. `tappaas-alert-rules.py validate` accepts a rule whose uid `apply` then refuses as longer than 40 characters.
 - Module fields settable through `module-manager modify --set`. Today it refuses a module's own fields, so `set-field.sh` exists.
 - A way to declare the dependency on the identity service.
-- A VM id from the application range, allocated in the catalogue.
 
 ## 2. Ideas for the module, not scheduled
 
@@ -82,6 +81,7 @@ Each item waits for a change in the TAPPaaS platform. The table says what the pl
 | CAA bound to the ACME account | Add the account URI to the CAA record, so that only the module's account can obtain a certificate (SPEC.md, section 9) |
 | An optional outbound relay | Send through a relay account at a provider where the site cannot send directly |
 | A second MX or second edge | A backup MX at a second public address |
+| Mail over IPv6 | The module is IPv4 only: no AAAA record is published and Postfix speaks IPv4. IPv6 needs an AAAA record, reverse DNS for the IPv6 address, and SPF and DANE that cover it |
 | The setup without a satellite run end to end | Needs a site with its own mail-capable address |
 | `delete.sh` | Removes the Authentik objects, Nextcloud's Mail app settings and accounts, the nodes' relay and the MTA-STS route, and prints the DNS records to remove |
 | An undo for the nodes' relay | `site-relay.sh --remove`, restoring `main.cf.before-site-relay`; `relaySiteNotices: false` then undoes what it did |
@@ -113,7 +113,6 @@ To find out first: which mail programs handle a required client certificate well
 | Point | What is unverified |
 |---|---|
 | MTA-STS for a mail domain that is not the site's domain | The name `mta-sts.<mailDomain>` needs its own public record and a certificate through the proxy (`proxyTls`). Not run |
-| A sign-in through Authentik, watched end to end | That a user who signs in to Nextcloud through Authentik gets the mail account with the webmail's login at the first visit to Mail. Verified for a Nextcloud user with a password of its own. For a sign-in through Authentik it is read from the code of the Mail app and of `user_oidc` |
 | The drills | The restore drill, the incident exercise and the satellite replacement are procedures in `docs/runbooks.md` that have not been run yet |
 | The setup without a satellite | Built, not run end to end |
 | The `MailSendLimitHit` log text | The text Rspamd writes when a user hits the limit is to be confirmed on a live hit |

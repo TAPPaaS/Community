@@ -1,19 +1,19 @@
 # Security and compliance review
 
 Reviewed 22 November 2026 at version 0.3.0. The status of the findings was brought up to
-date on 25 November 2026 for version 0.5.0, which adds findings 23 to 27.
+date on 25 November 2026 for version 1.0.0, which adds findings 23 to 27.
 
 Subject: the module as built, running on a site in a private home and reached from the
 internet through a satellite (a rented public server running the TAPPaaS `satellite`
 module with the `mail-relay` role; it forwards the mail ports to the site and stores no
-mail). The review is measured against the module's risk register (below). The control
+mail). The review is measured against the module's risk register, at the end of this file. The control
 mapping to ISO/IEC 27001, 27017, NIS2 and GDPR is in [COMPLIANCE.md](../COMPLIANCE.md).
 
 Method: an audit of the running VM (listeners, accounts, secrets, firewall, the outpost
 container, Postfix, Dovecot and Rspamd settings, keys, backups), a read of the module's
 code, the module's automated checks (`test.sh`, `tests/s3-eval.sh`), and outside testers
 ([trust-scores.md](trust-scores.md)). Two faults that showed only on a fresh install were
-found and fixed in the 0.5.0 pass: the update's default login backend when the field was
+found and fixed in that pass: the update's default login backend when the field was
 absent, and a missing SASL mechanisms package on the Proxmox nodes that relay the site's
 notices.
 
@@ -79,65 +79,51 @@ mitigations), Fixed, Closed. Issue numbers are TAPPaaS issues.
 Severity: High means a single event exposes or loses all mail or the directory. Medium
 needs a second failure or affects availability. Low is hygiene.
 
-## Secure by default
+## The risk register
 
-What a new install gets without setting anything, and the field that changes it. Costs
-and numbers are in [performance.md](performance.md).
+The risks the module is built against, each with the control as built, what remains, and
+its state. A test id (F, D, N) is a check printed by `./test.sh`. State: **built** (the
+control exists and a test or file shows it), **partly**, or **open** (it waits for the
+platform or for the operator).
 
-| Protection | Default | Loosened by |
-|---|---|---|
-| Logins checked with Authentik, app passwords only | On | `authBackend: local` (bring-up; cannot be published) |
-| A revoked credential or removed user stops at once | On | `loginCacheSeconds` |
-| Malware scanning | On | `virusScanning: false` |
-| Limits on connections and login attempts per client | On | `smtpLimits: false` |
-| Limit on what one user can send | 200 per hour | `sendLimitPerHour` |
-| Receivers told to quarantine forged mail | `quarantine` | `dmarcPolicy` |
-| Only this server may send for the domain | SPF `-all` | Not a field |
-| TLS 1.2 or newer; no login without TLS | On | Not a field |
-| No mail port opens on the site's own connection | On: the module ships with `natVia=satellite` and has no public ports until a satellite carries them | `natVia=wan`, for a site whose own address can carry mail |
-| Publishing refused from a blocklisted domain or address | On | `--force` |
-| Mail programs in the site's client zones reach the server | On where the mail server's zone takes openings from them | `clientZones` |
-| No login opens more than one mailbox | Holds, except for a Nextcloud of the site that has the opening: it gets a master login, accepted from its address only | `webmailLogin: false` removes it |
+| # | Risk | Control as built | Residual | State |
+|---|---|---|---|---|
+| R1 | The satellite's provider or the WAN's owner obtains a certificate for `mail.<domain>` and intercepts IMAP and submission | CAA on `mail` limited to Let's Encrypt and DNS-01 (SPEC.md, DNS and deliverability) | A certificate issued by Let's Encrypt to someone who controls the zone; no watch of issued certificates and no binding to the ACME account ([ROADMAP.md](../ROADMAP.md)) | Partly: `lib/dns-records.sh`, test F9 |
+| R2 | The satellite strips STARTTLS on port 25 and reads inbound mail | MTA-STS (`mtaStsMode`), TLS-RPT, DANE in a signed zone | Senders that honour none of them | Built: F20, F21, F9 |
+| R3 | The satellite forges an internal source address to pass an address-based trust rule | OPNsense rules on the forwarded path; no trust rule keyed on address; the edge is never in `mynetworks` | Low | Built: F6 |
+| R4 | The satellite reaches other ports or routes into the dmz | natRules for four ports only; OPNsense rules and zone policy; forward chain drop on the VM | Low | Built: F8, F18 |
+| R5 | A compromised satellite sends mail that passes SPF | The satellite holds no DKIM key. DMARC policy `dmarcPolicy`, `quarantine` by default, `reject` as an option | SPF-aligned forgery stays possible | Built: `lib/dns-records.sh` |
+| R6 | The DNS credential on a dmz VM lets an attacker rewrite DNS | A token limited to one zone; with `acmeChallengeAlias`, a zone kept for the challenge; the site's own credential never on the VM | DNS of that zone (TAPPaaS issue #966, [ROADMAP.md](../ROADMAP.md)) | Partly: SPEC.md, Secrets |
+| R7 | The account password ends up in every mail client | The bind flow accepts app passwords only | None | Built: D2 |
+| R8 | A stolen app password gives full mailbox access with one factor | Per-device passwords, revocation, the per-user sending limit, `MailLoginFailed` where security monitoring is on | Single factor remains | Open: no multi-factor for mail clients |
+| R9 | Password guessing on 587 and 993 | Postfix per-client limits (`smtpLimits`); `MailLoginFailed`; long random app passwords | Failed logins do not feed the firewall's bans (TAPPaaS issue #967, [ROADMAP.md](../ROADMAP.md)) | Partly: F18 |
+| R10 | A disabled user keeps access through cached sessions | Direct bind; Dovecot's auth cache is off by default; `revoke-sessions.sh` ends sessions and clears the cache | Up to five minutes for the outpost's search; up to `loginCacheSeconds` more if set | Built: D5 |
+| R11 | A mail VM compromise exposes all mailboxes and the DKIM and TLS keys | Minimal services, nightly patching, dmz isolation, no path into mgmt, unprivileged outpost container | High impact, by nature | Built: F18 |
+| R12 | A mail VM compromise exposes the user directory through the outpost | Dmz isolation, patching, the confined outpost; `rotate-credentials.sh outpost-token` | Names, addresses and group membership of every user of the site. No passwords (TAPPaaS issue #968, [ROADMAP.md](../ROADMAP.md)) | Open |
+| R13 | The mail VM attacks Authentik over the path it needs | It uses the same published endpoint the internet already reaches; no pinhole into mgmt | As for any internet client | Built |
+| R14 | Theft or seizure of the server | Nothing on the module's side | The disk is unencrypted (TAPPaaS issue #965, [ROADMAP.md](../ROADMAP.md)) | Open |
+| R15 | Backups hold every mailbox for a long time | Retention five weeks, set by `update.sh`; the backup store encrypts on the client | Pre-update snapshots on the node are unencrypted and follow `snapshotRetention` (issue #969) | Built: F13; snapshots partly |
+| R16 | No off-site backup: one fire loses all mail | The module does not automate it | Depends on the site's backup service | Open |
+| R17 | A compromised account sends spam and burns the address reputation | Per-user rate limit, sender-login match, `MailSendLimitHit` and `MailOutboundRefused` | One burst | Built: D8, F18 |
+| R18 | Outbound falls back to IPv6 or a wrong address | IPv4 only; with a satellite, outbound 25 is policy-routed and source-NATed to it | Low | Built: F7 |
+| R19 | Outpost and Authentik versions drift apart after an identity upgrade | `pre-update.sh` sets the outpost to Authentik's version at each update; test F12 compares them | A login outage between the identity upgrade and the next update, visible as `MailLoginBackendDown` | Partly: F12 |
+| R20 | Supply chain: nixos-mailserver, the outpost image | Pin by commit and hash, and by digest; the platform's nightly vulnerability scan | Upstream compromise | Built: F18 |
+| R21 | Alert mail depends on a mail path that is itself blocked | With `relaySiteNotices`, the nodes relay through the mail server | A notice about the mail server itself cannot arrive while it is down | Partly: `site-relay.sh` |
+| R22 | Administrators can read every mailbox | SSH key-only, no root login, no admin interface, SSH logins in the logs | Inherent without end-to-end encryption; the rule on who may open a mailbox is the operator's | Partly: F18 |
+| R23 | The domain is hijacked at the registrar or DNS host | Registrar lock, multi-factor on both accounts, DNSSEC where offered: the operator's | Provider compromise | Open: operator |
+| R24 | Mailboxes of departed users are never deleted | `delete-mailbox.sh` | The module sets no period; backups hold the mailbox until they expire | Partly: the operator sets the rule |
+| R25 | A real domain or secret is committed | Settings come from JSON; the placeholder domain is `invalid.example` | The repository scan for secrets is not scripted ([ROADMAP.md](../ROADMAP.md)) | Partly |
+| R26 | A flood through the public address saturates the line | OPNsense limits and Postfix limits | A determined flood wins | Built: F18 |
+| R27 | Bounces to forged senders (backscatter) | Unknown recipients are refused during SMTP; an Authentik outage defers | Low | Built: D9 |
+| R28 | Nextcloud is compromised: the webmail's login opens every mailbox of the mail group | Accepted from the Nextcloud VM's address only; a hash on the mail server and no copy on the mothership; every use logged with the master user's name; every refusal alerted; rotation by one command; `webmailLogin: false` | Control of the Nextcloud VM is control of the group's mail | Built: N2, `MailWebmailLoginRefused` |
 
-## The risk register, as built
+## Where the rest is
 
-| # | Risk | As built |
-|---|---|---|
-| R1 | Whoever controls the public address gets a certificate | **Reduced.** CAA on `mail.<mailDomain>` allows Let's Encrypt, DNS-01 only. It is not bound to the ACME account, and a certificate transparency watch is not built |
-| R2 | STARTTLS stripped on the way in | **Reduced.** Outbound, the server verifies the DANE and MTA-STS policies of others (test F20 guards the DNSSEC validation this needs). Inbound, where the zone is signed the module publishes the DANE record, which covers senders that verify DANE; the MTA-STS policy, which Gmail uses, is published in `enforce` mode through the site's proxy (test F21) |
-| R3 | The satellite forges an internal source address | Met. Nothing on the VM trusts an address: Postfix trusts only itself |
-| R4 | The satellite reaches other ports | Met, tested from outside: four ports answer, nothing else; the VM does not forward (tests F5, F8) |
-| R5 | A compromised satellite sends mail that passes SPF | Partly. DKIM keys stay on the site. DMARC `quarantine` is the default and is published; `reject` is the operator's choice. SPF-aligned forgery stays possible |
-| R6 | DNS credential on the VM | **Reduced**, finding 4: with `acmeChallengeAlias` the credential is for a delegated challenge zone, not the mail domain's |
-| R7 | The account password in mail clients | Met, tested: refused (D2) |
-| R8 | A stolen app password | Mitigated as finding 13 says; one factor remains |
-| R9 | Password guessing | Partly. Dovecot's default 2-second delay per failed login, 20 login attempts per minute per client in Postfix, an alert at more than ten failures in ten minutes. Failed mail logins feed no bans on the firewall (issue #967) |
-| R10 | A disabled user keeps access | Met, tested: login stops at once; delivery within five minutes; `revoke-sessions.sh` ends open sessions |
-| R11 | Compromise of the mail VM | Reduced: four public mail ports, nightly patching, dmz zone isolation, confined outpost. Impact stays high, more so while finding 2 is open |
-| R12 | The mail VM exposes the directory | **Open**, finding 1, issue #968. The exposure is the whole directory, not the mail group |
-| R13 | The mail VM attacks Authentik | Met: it uses the endpoint the internet already reaches |
-| R14 | Theft or seizure | **Open**, finding 2 |
-| R15 | Backups kept too long | Met: five weeks. Pre-update snapshots are kept by count (finding 15) |
-| R16 | No off-site backup | **Open** unless the operator sets one up, finding 3 |
-| R17 | A compromised account sends spam | Met: sending limit, sender must match the login (tested), alert on refusals |
-| R18 | Outbound leaves from the wrong address | Met, tested on every run (F7) |
-| R19 | Outpost and Authentik drift apart | Met: the update sets the outpost to Authentik's version; tested on every run (F12) |
-| R20 | Supply chain | Met for what the module pins: nixos-mailserver by commit and hash, the outpost by digest. Upstream compromise remains |
-| R21 | Alerts depend on a blocked mail path | **Closed** by `relaySiteNotices`, finding 16 |
-| R22 | Administrators read mail | Inherent, finding 19 |
-| R23 | Domain hijack | Owner: registrar lock and a second factor on the registrar and DNS host accounts; DNSSEC where the DNS host offers it |
-| R24 | Leavers' mailboxes are never deleted | Reduced. `delete-mailbox.sh` and a runbook exist. How long a leaver's mailbox is kept is the operator's decision |
-| R25 | A secret is committed | Partly: settings come from JSON, and the repository scans every commit for secrets; a static scan of the module itself is not scripted |
-| R26 | A flood through the public address | Partly: Postfix limits; the firewall's limits on the tunnel are not verified |
-| R27 | Backscatter | Met, tested: unknown recipients are refused during SMTP (D9) |
-| R28 | Nextcloud is compromised | Accepted, finding 23: the webmail's login is bound to Nextcloud's address, hashed on the mail server, logged, alerted on refusal, rotated by one command. Tested on every run (N2) |
-
-## Controls and open items
-
-The current mapping to ISO/IEC 27001:2022 Annex A, ISO/IEC 27017, NIS2 Article 21(2) and
-GDPR is in [COMPLIANCE.md](../COMPLIANCE.md). Planned work is in
-[ROADMAP.md](../ROADMAP.md); the operator's duties are in COMPLIANCE.md under "What the
-operator must do".
+- How the module is protected, with the check that shows each control: [DESIGN.md](../DESIGN.md).
+- What each setting's default enforces, the mapping to ISO/IEC 27001:2022 Annex A,
+  ISO/IEC 27017, NIS2 Article 21(2) and GDPR, and the operator's duties:
+  [COMPLIANCE.md](../COMPLIANCE.md).
+- What is planned to close the open findings: [ROADMAP.md](../ROADMAP.md).
 
 ## Evidence
 

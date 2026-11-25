@@ -25,7 +25,7 @@ For an operator who must answer to ISO/IEC 27001, ISO/IEC 27017, NIS2 or GDPR an
 
 ## The principle
 
-The module is secure by default. A new install gets the strict choice for every setting below, with three stated exceptions that open something inside the site: `clientZones` (the mail ports for the client zones the mail server's zone already takes openings from), `clientModules` (the pinhole for the site's Nextcloud, with ManageSieve) and `webmailLogin` (where Nextcloud has that opening, it gets a login that opens every mailbox). Each can be closed. Every loosening is a named field in `fields.json`, and `docs/performance.md` says what it costs. Some protections are not fields at all and cannot be switched off (next section but one).
+The module is secure by default. A new install gets the strict choice for every setting below, with three stated exceptions that open something inside the site: `clientZones` (the mail ports for the client zones the mail server's zone already takes openings from), `clientModules` (the pinhole for the site's Nextcloud, with ManageSieve) and `webmailLogin` (where Nextcloud has that opening, it gets a login that opens every mailbox). Each can be closed. Every loosening is a named field in `fields.json`, and `docs/performance.md` says what it costs. Some protections are not fields at all and cannot be switched off (see "Protections that are not settings").
 
 ## Settings
 
@@ -59,33 +59,7 @@ Set the module's fields with `./set-field.sh <field> <value>` (INSTALL.md).
 
 ## Protections that are not settings
 
-| Protection | Value | Where it is shown |
-|---|---|---|
-| Open ports | 25, 465, 587, 993 only; 143, 110 and 995 closed. 4190 (ManageSieve) only for a module of the site named in `clientModules`, never on the public address | `mailserver.nix`; tests F2, F3, N1 |
-| TLS | 1.2 and 1.3 only (the mail package's default); no login without TLS | Test D13, on 465 and 993 |
-| Passwords in mail clients | App passwords only; the account password is never accepted | Tests D1, D2 |
-| Who has a mailbox | Members of the instance's Authentik group only | Test D4 |
-| The webmail's login | Accepted from the Nextcloud VM's address only. The mail server keeps a hash. It reaches members' mailboxes only and, logged in to one mailbox, cannot send as another address | `mailserver.nix`; test N2 |
-| Sender must match the login | Sending as another address is refused | Test D8 |
-| Open relay and anonymous submission | Refused | Tests D6, D7 |
-| Unknown recipients | Refused during SMTP, so no backscatter | Test D9 |
-| Attachment types | `.exe`, `.js`, `.scr` and similar are refused | Test D11 |
-| SPF | `-all`: only this server may send for the domain | `lib/dns-records.sh` |
-| Certificates | DNS-01 only, enforced by CAA | `lib/dns-records.sh`; `check` reports a missing CAA record (test F9 does not fail on it) |
-| Certificate key | Kept across renewals so the DANE record stays true | `mailserver.nix` |
-| Mail transport | IPv4 only; no AAAA record | `mailserver.nix` |
-| Forwarding | The VM forwards no packets | Test F18 |
-| Trust | Nothing on the VM trusts an address; `mynetworks` is the mail package's default, loopback only | Test D6 |
-| SSH | Key only, no root login, no TCP forwarding | `mailserver.nix`; test F18 |
-| Secrets | Files under `/etc/secrets/` readable by root only | Test F18 |
-| Outpost | Own uid, no capabilities, read-only root, no new privileges, loopback only, pinned by digest | Test F18 |
-| Outpost version | Equals Authentik's | Test F12 |
-| Login method | Direct bind: every login asks Authentik | Test D5 |
-| Message size | 20 MB, the mail package's default | `docs/performance.md` |
-| Directory refresh | New group members seen within five minutes | `docs/performance.md` |
-| Publishing | Refused from a blocklisted domain or address (`--force` overrides) and in `local` mode | `lib/dns-records.sh` |
-| Bring-up passwords | Removed from the VM when `authBackend` is `ldap` | Test F18 |
-| Queue | Retried for two days, warning after four hours | `mailserver.nix` |
+These protections are not fields and cannot be switched off. They are listed with the check that shows each in [DESIGN.md](DESIGN.md), "Security controls".
 
 ## Control mapping
 
@@ -138,7 +112,7 @@ NIS2 binds an organisation by sector and size. For an in-scope organisation, a m
 
 | Measure | Status | What the module provides, and what remains |
 |---|---|---|
-| (a) Risk analysis and security policies | Operator | The risk register in SPEC section 11 and the review are inputs. The policy is the operator's |
+| (a) Risk analysis and security policies | Operator | The risk register and the findings in `docs/security-review.md` are inputs. The policy is the operator's |
 | (b) Incident handling | Built; Operator | Nine alert rules; incident runbook with the 24-hour early warning, 72-hour notification and one-month final report. The runbook is not drilled; contacts and the decision to notify are the operator's |
 | (c) Continuity, backup, crisis | Open; Operator | Daily backup, HA restart. An off-site copy depends on the site's backup setup; restore not drilled; single site |
 | (d) Supply chain | Built; Operator | Components pinned; a satellite, where used, is replaceable by runbook. Contracts are the operator's |
@@ -192,31 +166,13 @@ NIS2 binds an organisation by sector and size. For an in-scope organisation, a m
 
 ## Considerations specific to the module
 
-- **The update acts on other modules.** To set up the webmail's login it reaches the site's Nextcloud over SSH as `tappaas`, uses `sudo`, `nextcloud-occ` and a database read, and creates a temporary Nextcloud administrator token (`tappaas-mailserver`) that it removes at the end of the call. It also fills in the e-mail address of mail-group members who have none, in Authentik and in Nextcloud, and writes the Mail app's settings. The operator accepts this when leaving `webmailLogin` on (#715).
-- **The update rewrites the module's installed config:** its `ingress` list, port list, `natDomain`, proxy route and outpost image. Own entries in `ingress` are replaced.
-- **Deleting the module leaves objects behind:** Authentik objects and tokens, DNS records, Nextcloud's Mail app settings, the nodes' relay (INSTALL.md, "Before you delete the module").
+- **The update acts on other systems with administrator rights**: Authentik, the site's Nextcloud (including a temporary administrator token), the nodes' mail relay and the module's installed config. The operator accepts this when leaving `webmailLogin` on; details are in [DESIGN.md](DESIGN.md), "What the update changes outside the mail VM".
+- **Deleting the module leaves objects behind** (INSTALL.md, "Before you delete the module").
 - **Outside calls** of tests and tools are listed in DESIGN.md, "What leaves the site".
 
 ## Open gaps
 
-| Gap | Issue |
-|---|---|
-| No encryption at rest | #965 |
-| The outpost reads the whole directory | #968 |
-| The DNS credential on the VM (reduced by `acmeChallengeAlias`) | #966 |
-| Failed mail logins do not feed the firewall's bans; the intrusion detection does not inspect the satellite tunnel | #967 |
-| Pre-update snapshots hold every mailbox: the newest five per guest, with no maximum age | #969 |
-| The mail name is unreachable from inside a site on a platform release without the inside name; clients there use the public path | #964 (released) |
-| The update sets up Nextcloud's Mail app over SSH with administrator rights | #715 |
-| Deleting the module leaves objects behind | INSTALL.md, "Before you delete the module" |
-| Off-site backup is not automated by the module. The operator sets it up in TAPPaaS's backup service: a remote peer that pulls the site's backups (`backup-manager peer add remote <name>`) or a satellite with the `backup` role | |
-| One-factor mail login; webmail is behind Authentik's sign-in | |
-| The webmail holds a login that opens every mailbox: accepted with the protections above, or `webmailLogin: false` | |
-| Single site and single public address | |
-| No certificate transparency watch | |
-| Restore, incident and satellite replacement not drilled | |
-
-What closes each gap is in [ROADMAP.md](ROADMAP.md).
+The open, reduced and accepted findings, with their TAPPaaS issue numbers, are in [docs/security-review.md](docs/security-review.md). What closes them is in [ROADMAP.md](ROADMAP.md). The four reasons under "Scope and standing" summarise them.
 
 ## Evidence
 

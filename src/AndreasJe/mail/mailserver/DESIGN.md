@@ -237,6 +237,18 @@ The outpost's token and the lookup account can read the whole Authentik director
 | Blocklist listing is reported | Checked on every test and update; told, never failed | F14 |
 | Backups exist and are recent | Proxmox Backup Server, daily | F13 |
 | Mail volume and queue | Check (F10, F11); alert MailQueueDeferred | F10, F11 |
+| Only this server may send for the domain | SPF `-all` | F9 (SPF record) |
+| Certificates by DNS-01 only | CAA on `mail.<mailDomain>` | Not failed by any check: F9 reports a missing CAA record |
+| Certificate key kept across renewals, so the DANE record stays true | `--reuse-key` in `mailserver.nix` | None |
+| Mail is IPv4 only; no AAAA record | `mailserver.nix` | None |
+| SSH: key only, no root login, no TCP forwarding | `mailserver.nix` | F18 (forwarding only) |
+| Nothing on the VM trusts an address: `mynetworks` is the mail package's default, loopback only | Package default | D6 |
+| Every login asks Authentik | Direct bind; no cache unless `loginCacheSeconds` | D5 |
+| Bring-up test passwords removed from the VM when `authBackend` is `ldap` | A cleanup unit in `mailserver.nix` | F18 |
+| Publishing refused from a blocklisted domain or address, and in `local` mode | `lib/dns-records.sh publish` (`--force` overrides the first) | None |
+| Message size 20 MB | The mail package's default | None |
+| New group members seen within five minutes | The outpost's cached directory view | None |
+| Queue: retried two days, delay warning after four hours | `mailserver.nix` | None |
 | Internal names resolve | kresd and the site resolver | F19, F22 |
 
 ## How it plugs into TAPPaaS
@@ -265,50 +277,17 @@ Operating scripts: `set-field.sh`, `revoke-sessions.sh`, `delete-mailbox.sh`, `r
 
 ### Fields
 
-Set with `./set-field.sh <field> <value>` (INSTALL.md), then `module-manager update mailserver`. Full text and defaults in [fields.json](fields.json).
-
-| Field | One line |
-|---|---|
-| `mailDomain` | The mail domain. Unset, the server runs as `mail.invalid.example` with a self-signed certificate |
-| `authBackend` | `ldap` (default) or `local` (two test accounts, never publishable) |
-| `postmasterTarget` | Mailbox for `postmaster@` and `abuse@`; unset, they do not exist |
-| `mailQuota` | Per-mailbox quota, default 5G |
-| `virusScanning` | ClamAV on or off, default on |
-| `smtpLimits` | Per-client connection, message and login limits, default on |
-| `sendLimitPerHour` | Messages per user per hour, default 200 |
-| `loginCacheSeconds` | How long a successful login is remembered, default 0 |
-| `dmarcPolicy` | `quarantine` (default), `reject` or `none` |
-| `mtaStsMode` | `enforce` (default), `testing` or `none` |
-| `dkimSelector` | Selector of the DKIM key, default `mail`; changing it rotates the key |
-| `clientZones` | Zones inside the site whose mail programs reach the server directly; unset, the active client zones the mail server's zone takes openings from |
-| `clientModules` | Modules that reach the server directly, filters included; unset, the site's `nextcloud` |
-| `webmailLogin` | The site's Nextcloud gets a login of its own that opens any mailbox, so it creates its users' mail accounts itself; on by default |
-| `relaySiteNotices` | The site's nodes send their notices through the mail server; off by default |
-| `acmeDnsProvider` | lego provider of the DNS host that takes the DNS-01 challenge; default `desec`, set it to your own |
-| `acmeChallengeAlias` | Delegates the challenge to a name in another zone |
-| `dnsHost` | Unset by default; `cloudflare` is the only host `publish` supports |
-| `outpostImage` | Set by `pre-update.sh` |
+Set fields with `./set-field.sh <field> <value>` (INSTALL.md), then `module-manager update mailserver`. The full list is in [SPEC.md](SPEC.md), "Module fields"; what each default enforces is in [COMPLIANCE.md](COMPLIANCE.md), "Settings".
 
 ### Tests
 
 `test.sh` runs in one pass: F (services, ports, certificate, DNS, public path, hardening), N (N1 ManageSieve, N2 the webmail's login) and D (login and mail flow with test accounts). With `ldap` it creates three temporary Authentik users with short-lived app passwords, their mailboxes and test mail, and removes them. The public-path checks (F5 to F9, F20, F21) need the public address: a satellite that carries the module, or `MAILSERVER_PUBLIC_IP`. `tests/s3-eval.sh` evaluates `mailserver.nix` with sample settings. `module-manager validate --blueprint .` checks the module files. `tests/load.py` repeats the load figures in [docs/performance.md](docs/performance.md).
 
-## Limits today
+## Limits
 
-| Limit | Issue |
-|---|---|
-| The mail name is unreachable from inside a site on a platform release without the inside name: clients there use the public path | TAPPaaS issue #964 (released) |
-| No encryption at rest | #965 |
-| The certificate DNS credential sits on the VM (reduced by `acmeChallengeAlias`) | #966 |
-| Failed mail logins do not feed the firewall's bans; the intrusion detection inspects the WAN only | #967 |
-| The outpost on the VM can read the whole directory | #968 |
-| Pre-update snapshots hold every mailbox: the site keeps the newest five per guest (`snapshotRetention`), with no maximum age and no per-module value | #969 |
-| The update sets up Nextcloud's Mail app over SSH, with administrator rights | #715 |
-| Off-site backup is not automated by the module; it is a setting of the site's backup service | |
-| Mail login is one factor; webmail is behind Authentik's sign-in | |
-| The webmail holds a login that opens every mailbox: accepted from the Nextcloud VM's address only, logged by Dovecot, alerted when refused; `webmailLogin: false` removes it | |
-| The setup without a satellite is built but not run end to end | |
-| Deleting the module leaves objects behind (INSTALL.md) | |
-| No certificate transparency watch, no optional outbound relay | |
+- Publishing DNS records is implemented for Cloudflare only.
+- Mail is IPv4 only.
+- One mail domain per instance.
+- The setup without a satellite is built but not run end to end.
 
-Plans and what closes each limit are in [ROADMAP.md](ROADMAP.md).
+Security findings, with their TAPPaaS issue numbers, are in [docs/security-review.md](docs/security-review.md); plans are in [ROADMAP.md](ROADMAP.md).

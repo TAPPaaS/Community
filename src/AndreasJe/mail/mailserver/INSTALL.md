@@ -296,14 +296,10 @@ mailboxes (see the [README](README.md#tests)).
 
 ## What an update changes outside the mail VM
 
-Each update converges, besides the VM: the Authentik objects for mail login
-(group, bind flow, LDAP provider, application, role, outpost, service account),
-the installed config (`pre-update.sh` rewrites the module's `ingress`, its
-port list, `natDomain`, the MTA-STS proxy route and the outpost image), the
-DNS records at the DNS host (first publication, then the ones the server
-determines), Nextcloud's Mail app, and, with `relaySiteNotices`, the nodes'
-Postfix. Your own `ingress` entries for this module are replaced on every
-update. The full list is in [DESIGN.md](DESIGN.md).
+An update changes the Authentik objects for mail login, Nextcloud's Mail app
+settings, the nodes' mail relay when `relaySiteNotices` is on, and the
+module's own installed config (your own `ingress` entries for it are replaced).
+The full list is in [DESIGN.md](DESIGN.md), "What the update changes outside the mail VM".
 
 ## Updating from an earlier version
 

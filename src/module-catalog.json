@@ -203,7 +203,7 @@
             "moduleName": "mailserver",
             "repo": "community",
             "moduleJson": "src/AndreasJe/mail/mailserver/mailserver.json",
-            "vmid": 160,
+            "vmid": 330,
             "stack": "collaboration",
             "category": "email",
             "status": "Development"

@@ -10,20 +10,20 @@ needs no open port 25, or on the site's own address where that can carry mail.
 Installing the module opens nothing to the internet. Terms are explained at the
 end of this file.
 
-## Documentation
+## Where to find what
 
-| File | What |
-|---|---|
-| [DESIGN.md](DESIGN.md) | Architecture and security: parts, paths, DNS, exposure, what the update changes outside the VM, controls, limits |
-| [COMPLIANCE.md](COMPLIANCE.md) | Settings and considerations for ISO/IEC 27001, 27017, NIS2 and GDPR |
-| [INSTALL.md](INSTALL.md) | Prerequisites, install, domain, certificate, DNS records, satellite, webmail, site notices, backups, updating, removal |
-| [SPEC.md](SPEC.md) | The specification: what the module is and does, its fields, alerts and tests |
-| [ROADMAP.md](ROADMAP.md) | What is planned, and what waits on the platform |
-| [docs/runbooks.md](docs/runbooks.md) | Incident, user leaving, mailbox deletion, restore, satellite, rotation, blocklist, certificate |
-| [docs/user-notice.md](docs/user-notice.md) | The notice to hand to mail users |
-| [docs/security-review.md](docs/security-review.md) | Dated review: findings and risk register |
-| [docs/performance.md](docs/performance.md) | Load figures and what each loosening costs |
-| [docs/trust-scores.md](docs/trust-scores.md) | What outside testers say |
+| Group | File | Question it answers |
+|---|---|---|
+| Install and run | [INSTALL.md](INSTALL.md) | How do I install, configure, update and remove it? |
+| | [docs/runbooks.md](docs/runbooks.md) | What do I do when something happens (incident, leaver, restore, rotation)? |
+| | [docs/user-notice.md](docs/user-notice.md) | What do I tell the mail users? |
+| Security and compliance | [DESIGN.md](DESIGN.md) | How is it built and protected, and what does an update change outside the VM? |
+| | [docs/security-review.md](docs/security-review.md) | What is open, accepted or fixed, and what are the risks? |
+| | [COMPLIANCE.md](COMPLIANCE.md) | What do the settings enforce, how does it map to ISO/IEC 27001, 27017, NIS2 and GDPR, and what must the operator do? |
+| Reference and plans | [SPEC.md](SPEC.md) | What are its fields, files, alerts and tests? |
+| | [ROADMAP.md](ROADMAP.md) | What is planned, and what waits on the platform? |
+| | [docs/performance.md](docs/performance.md) | How fast is it, and what does each loosening cost? |
+| | [docs/trust-scores.md](docs/trust-scores.md) | What do outside testers say? |
 
 ## Status
 
@@ -33,26 +33,16 @@ DNSSEC, DANE and MTA-STS, webmail through the site's Nextcloud, alert rules,
 and the module's own test suite. What outside testers say is in
 [docs/trust-scores.md](docs/trust-scores.md).
 
-Not ready for regulated mail yet. The open findings are in
-[docs/security-review.md](docs/security-review.md): no encryption at rest,
-one-factor mail login, the mail VM can read the whole Authentik directory, an
-off-site backup only where the site's backup service has one, and the
-webmail's login, which opens every mailbox (it can be switched off).
+Not ready for regulated mail yet: no encryption at rest, one-factor mail
+login, the mail VM can read the whole Authentik directory, and an off-site
+backup only where the site's backup service has one. The webmail's login also
+opens every mailbox (it can be switched off). All findings are in
+[docs/security-review.md](docs/security-review.md).
 
 Operating procedures are in [docs/runbooks.md](docs/runbooks.md). Restore,
 incident and breach, satellite replacement and the other runbooks have not
 been exercised; [COMPLIANCE.md](COMPLIANCE.md) lists the drills done.
 [docs/user-notice.md](docs/user-notice.md) is the notice to hand to mail users.
-
-## Limits and plans
-
-| Limit | Issue |
-|---|---|
-| Encryption at rest, directory exposure, certificate credential on the VM, bans from failed logins, pre-update snapshots | TAPPaaS issues #965, #968, #966, #967, #969 |
-| The update sets up Nextcloud's Mail app over SSH | TAPPaaS issue #715 |
-| Setup without a satellite built, not run end to end | |
-
-All planned work is in [ROADMAP.md](ROADMAP.md); [DESIGN.md](DESIGN.md) has the limits table.
 
 ## Mail users
 
