@@ -15,7 +15,7 @@ Websites on TAPPaaS: each site in its own locked-down container, published by pu
 
 | Version | Status | Maintainer | Stack |
 |---|---|---|---|
-| 0.21.0 | Production | @AndreasJe | web-hosting |
+| 0.22.0 | Production | @AndreasJe | web-hosting |
 
 <p>
   <img src="docs/screenshots/dashboard.png" alt="The Sites dashboard: visitors right now, the week's numbers and a world map of where visitors come from" width="76%">

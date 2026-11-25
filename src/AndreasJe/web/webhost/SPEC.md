@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Version** | 0.21 (module version 0.21.0) |
+| **Version** | 0.22 (module version 0.22.0) |
 | **Date** | 2026-11-24 |
 | **Status** | Production. Unit tests and the platform's module tests pass on a TAPPaaS cluster; the end-to-end suites cover the site lifecycle, presets, manager, portal, administration, restore, analytics and crawlers, and do not yet cover the Security page, SBOMs or the platform settings checklist |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships |
 | **Builds on** | ADR-007b (Apps), ADR-007f (Manager → Controller → Service), ADR-020 (declared-field changes), ADR-023 (proxy access rules), ADR-035 (module managers), ADR-038 (declarations; under review), ADR-039 (alert rules), ADR-044 (deployment sizes) |
-| **Changelog** | v0.21 (2026-11-25): canaries are acknowledged in the platform's health report; a failed fetch no longer fails the site agent; the SSH client is removed too. v0.20 (2026-11-24): the scan after a publish is queued outside the mirror's loop; a browser library finding never counts as critical; what leaves the cluster and the scanners' trust are stated; corrections (publish time, Caddy's source, status). v0.19 (2026-11-24): dependencies without a lockfile and every third-party script are found, checked and listed in the SBOM; a platform settings checklist per template; PHP session and error hardening (D30). v0.18 (2026-11-24): browser libraries are scanned in every release, static ones included, and listed in the SBOM (D30); the portal shows a site's real state. v0.17 (2026-11-24): the decision record is rewritten as this specification; the vulnerability scan's schedule is a setting (D30); module status Production. v0.16: nightly vulnerability scan, SBOMs and the Security page (D30). v0.15: documents tidied. v0.14: environments (D29). v0.13: backups deleted by retention; canaries not backed up (D28). v0.12: Administration pages (D28). v0.11: growth limits on sites (D11). v0.10: core's journal client (D11); crawlers built (D27). v0.9: fallbacks brought up to date with core. v0.8: crawlers (D27). v0.7: portal dashboard design (D24). v0.6: analytics insertion; first schema from the release (D25, D26). v0.5: visitor analytics (D25). v0.4: readable portal (D24). v0.3: data folders, PHP-FPM reload, deploy target (D21–D23). v0.2: site portal, release inspection (D17, D18). v0.1: first version. |
+| **Changelog** | v0.22 (2026-11-25): unused packages of the stock image are removed (wget, the DNS tools with lmdb); the module ships its CVE decisions for the platform's scan (18.4). v0.21 (2026-11-25): canaries are acknowledged in the platform's health report; a failed fetch no longer fails the site agent; the SSH client is removed too. v0.20 (2026-11-24): the scan after a publish is queued outside the mirror's loop; a browser library finding never counts as critical; what leaves the cluster and the scanners' trust are stated; corrections (publish time, Caddy's source, status). v0.19 (2026-11-24): dependencies without a lockfile and every third-party script are found, checked and listed in the SBOM; a platform settings checklist per template; PHP session and error hardening (D30). v0.18 (2026-11-24): browser libraries are scanned in every release, static ones included, and listed in the SBOM (D30); the portal shows a site's real state. v0.17 (2026-11-24): the decision record is rewritten as this specification; the vulnerability scan's schedule is a setting (D30); module status Production. v0.16: nightly vulnerability scan, SBOMs and the Security page (D30). v0.15: documents tidied. v0.14: environments (D29). v0.13: backups deleted by retention; canaries not backed up (D28). v0.12: Administration pages (D28). v0.11: growth limits on sites (D11). v0.10: core's journal client (D11); crawlers built (D27). v0.9: fallbacks brought up to date with core. v0.8: crawlers (D27). v0.7: portal dashboard design (D24). v0.6: analytics insertion; first schema from the release (D25, D26). v0.5: visitor analytics (D25). v0.4: readable portal (D24). v0.3: data folders, PHP-FPM reload, deploy target (D21–D23). v0.2: site portal, release inspection (D17, D18). v0.1: first version. |
 
 This specification says what the module does and the rules it keeps. How each part is built is in [DESIGN.md](DESIGN.md); installing and operating it is in [INSTALL.md](INSTALL.md); what users get is in [README.md](README.md). Section headings carry the decision ids (D1–D30) that code comments and the other documents refer to; the index is in section 22.
 
@@ -568,6 +568,15 @@ Each row is retired when the gap is closed upstream.
 | CVE scanning of Debian containers | `health-manager scan` covers NixOS closures and OCI images | dependency scan of releases (8.3); OS packages by snapshot (7.1) |
 
 Retired: container templates (#896, closed: the stock template with signed repositories is enough); guests without SSH in the settle check (#910); alert rules not applied (#912); journal shipping for containers (#903); container backups not listed (#913).
+
+### 18.4 CVE decisions for the platform's scan
+
+The platform scans the Debian packages of the webhost container and of every site and counts each open CVE until the module says how it is affected (platform ADR-047). The module ships those decisions: `webhost-components.json` and `website/website-components.json`, one record per source package with how the module uses it and a level and reason per CVE.
+
+- A CVE is "not affected" only where the vulnerable code cannot be reached by what the module runs; where a site's own code can reach a library (libxml2 through PHP, Python for a Python site), the upstream level stands or is lowered with a reason.
+- A record holds for every site of the `website` module, so a static site is counted like a PHP site.
+- Records are reviewed within 90 days, and whenever the scripts they rest on change (for example if the mirror started to merge, or the portal to parse XML). `health-manager cve validate <file>` checks a file; `health-manager cve preview <file>` shows what it changes.
+- The cheaper answer comes first: a package nothing uses is removed (9.1), not decided.
 
 ## 19. Security: risk register
 

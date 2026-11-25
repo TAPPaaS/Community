@@ -260,6 +260,7 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
 webhost.json install.sh update.sh test.sh delete.sh    webhost module
 webhost-alerts.json website/website-alerts.json       alert rules (ADR-039)
 SPEC.md                                               specification
+webhost-components.json website/website-components.json   CVE decisions for the platform's scan (platform ADR-047)
 webhost-manager.json manager/webhost-manager/          the manager, its schema and release declaration
 guest/          files for the webhost container (mirror, webhost-inspect.py, webhost-rescan.sh, webhost-ingest.py, webhost-analytics-prune.py, webhost-portal.py, portal_*.py, Caddy, apt-cacher-ng)
 services/       packages/ (webhost:packages)

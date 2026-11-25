@@ -1,0 +1,317 @@
+{
+ "schema": 1,
+ "components": {
+  "website/deb:acl": {
+   "use": "libacl1 is linked by coreutils, tar and dpkg. The site agent, running as root, copies a release's data folders with cp -a when it first sets them up, so libacl handles paths in a tree whose content the site owner supplies; the folder itself must not be a symlink.",
+   "reason": "other",
+   "versions": "2.*",
+   "cves": {
+    "CVE-2026-54369": {
+     "level": "same",
+     "why": "Symlink traversal in libacl's path functions: the site agent runs cp -a as root over data folders from the owner's release. The effect stays inside the site's own container, but it is not ruled out, so the upstream level stands."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "website/deb:curl": {
+   "use": "Two users in a site container: the site agent's health check, a plain HTTP request to the site itself on loopback, and, on PHP sites, the site's own code through php-curl. Outbound traffic is dropped except DNS, the webhost container, the logging host, the site's own name and the hosts its template lists.",
+   "reason": "client-only",
+   "versions": "8.*",
+   "cves": {
+    "CVE-2026-12064": {
+     "level": "low",
+     "why": "Skipped SSH host key check with a default protocol of sftp or scp: the agent never sets one, and a site's own PHP code could only reach the few hosts the egress filter allows, none of which serve SFTP."
+    },
+    "CVE-2026-8458": {
+     "level": "low",
+     "why": "Wrong connection reused for Negotiate-authenticated requests: the agent sends no credentials, and a site's own PHP code would have to use Negotiate against one of the few hosts the egress filter allows."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "website/deb:expat": {
+   "use": "Linked by Python's standard library, git (WebDAV push, unused), dbus and unattended-upgrades. The site agent parses no XML; only a Python site's own code can feed expat visitor XML, and static, PHP and Node sites cannot.",
+   "reason": "other",
+   "versions": "2.*",
+   "cves": {
+    "CVE-2026-113351": {
+     "level": "medium",
+     "why": "Denial of service only (A:H, nothing else) when a parser is reused after XML_ParserReset; Python's xml.etree and sax normally create a new parser per document. Expat is used by Python's standard library (xml.etree, xml.dom, xmlrpc, plistlib); the module's agent parses no XML and PHP's XML extensions use libxml2, so only a Python site whose own code parses visitor XML reaches it."
+    },
+    "CVE-2026-115506": {
+     "level": "medium",
+     "why": "CPU exhaustion from nested entity expansion, a denial of service limited to the one site's process. Expat is used by Python's standard library (xml.etree, xml.dom, xmlrpc, plistlib); the module's agent parses no XML and PHP's XML extensions use libxml2, so only a Python site whose own code parses visitor XML reaches it."
+    },
+    "CVE-2026-117610": {
+     "level": "medium",
+     "why": "Crash needs control of the parse chunking of an external entity subparser, which Python's default parsers do not enable for untrusted input. Expat is used by Python's standard library (xml.etree, xml.dom, xmlrpc, plistlib); the module's agent parses no XML and PHP's XML extensions use libxml2, so only a Python site whose own code parses visitor XML reaches it."
+    },
+    "CVE-2026-118370": {
+     "level": "low",
+     "why": "Needs a document over 2 GB with more than 2^30 attributes on one tag, which a site's request size and its container memory do not allow; crash of the one site's process only. Expat is used by Python's standard library (xml.etree, xml.dom, xmlrpc, plistlib); the module's agent parses no XML and PHP's XML extensions use libxml2, so only a Python site whose own code parses visitor XML reaches it."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "website/deb:git": {
+   "use": "The site container's git only runs ls-remote and a bare clone against the webhost mirror over plain HTTP (protocol.allow=never, http only) to export a release tree with git archive or a checkout of a fetched tree. It never merges, uses submodules or runs fast-import or fast-export, and the container has no shell users.",
+   "reason": "feature-disabled",
+   "versions": "1:2.*",
+   "cves": {
+    "CVE-2026-105437": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Heap overflow in the three-way merge (xdiff) via conflict-marker-size from a committed .gitattributes. The site agent only runs ls-remote and a bare clone and exports a tree; it never runs a merge, so the merge code is not reached."
+    },
+    "CVE-2026-111760": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Needs git clone --recurse-submodules to overwrite a submodule gitfile. The site agent clones --bare --no-tags without recursing into submodules and never updates submodules, so the vulnerable path is not run."
+    },
+    "CVE-2026-114466": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Arbitrary read/write through git fast-import and fast-export features not marked unsafe. The site agent runs neither command, and the vector is local (AV:L) with no shell users in the container."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "website/deb:libxml2": {
+   "use": "Linked into PHP-FPM through the xml, dom, simplexml, xmlreader and xsl extensions on PHP sites, where the site's own code parses XML. Static, Node and Python sites run no process that loads it; the module's own agent parses no XML.",
+   "reason": "other",
+   "versions": "2.*",
+   "cves": {
+    "CVE-2026-6653": {
+     "level": "same",
+     "why": "Use-after-free in xmlParseInternalSubset affects 2.9.11 to 2.11.0, which includes Debian's 2.9.14 base, and is reached by a crafted DTD in any XML a PHP site parses from a visitor. Reachable only on a site that runs PHP-FPM, whose DOM, SimpleXML, XMLReader and xml extensions parse whatever XML the site's code receives (feeds, uploads, XML-RPC, imports). Static, Node and Python sites load no libxml2 at all."
+    },
+    "CVE-2026-74860": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_present",
+     "why": "Double free in the SAX attributeDecl callback exists only with the libxml2 Python bindings enabled; python3-libxml2 is not installed and PHP does not use bindings."
+    },
+    "CVE-2026-86138": {
+     "level": "same",
+     "why": "Integer overflow in xmlDictAddQString leading to heap overflow in the parser's name dictionary. Reachable only on a site that runs PHP-FPM, whose DOM, SimpleXML, XMLReader and xml extensions parse whatever XML the site's code receives (feeds, uploads, XML-RPC, imports). Static, Node and Python sites load no libxml2 at all."
+    },
+    "CVE-2026-86139": {
+     "level": "same",
+     "why": "Integer overflow in xmlURIEscapeStr, used by the parser when it resolves system identifiers and base URIs. Reachable only on a site that runs PHP-FPM, whose DOM, SimpleXML, XMLReader and xml extensions parse whatever XML the site's code receives (feeds, uploads, XML-RPC, imports). Static, Node and Python sites load no libxml2 at all."
+    },
+    "CVE-2026-86140": {
+     "level": "same",
+     "why": "Stack overflow in xmlSnprintfElements when DTD validation builds an error message; reached when a PHP site validates attacker XML against a DTD (LIBXML_DTDVALID, DOMDocument::validate). Reachable only on a site that runs PHP-FPM, whose DOM, SimpleXML, XMLReader and xml extensions parse whatever XML the site's code receives (feeds, uploads, XML-RPC, imports). Static, Node and Python sites load no libxml2 at all."
+    },
+    "CVE-2026-86142": {
+     "level": "medium",
+     "why": "Heap overflow in xmlXPtrEvalXPtrPart needs an oversized xpointer() expression, evaluated only through XInclude (DOMDocument::xinclude) or XPointer, which ordinary PHP applications do not call on visitor input; the vector is local and needs a login."
+    },
+    "CVE-2026-86143": {
+     "level": "same",
+     "why": "Negative length passed to xmlIO write callbacks when output is serialised; PHP serialises through its own stream callbacks, so it cannot be ruled out. Reachable only on a site that runs PHP-FPM, whose DOM, SimpleXML, XMLReader and xml extensions parse whatever XML the site's code receives (feeds, uploads, XML-RPC, imports). Static, Node and Python sites load no libxml2 at all."
+    },
+    "CVE-2026-86144": {
+     "level": "medium",
+     "why": "XInclude does not propagate XML_PARSE_NONET; it only matters when a site calls DOMDocument::xinclude on visitor XML, and the resulting fetch is limited by the site's outbound rule to DNS, the webhost container and the logging host, so not the internet."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "website/deb:ncurses": {
+   "use": "libncursesw6/libtinfo are linked by the base image's procps, nano, fdisk and the python3 stdlib in a website container; no service uses a terminal and nothing parses terminfo from outside.",
+   "reason": "not-used",
+   "versions": "6.*",
+   "cves": {
+    "CVE-2025-69720": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Flaw is in terminfo string analysis (analyze_string, tic/infocmp tooling); nothing here compiles or reads attacker-supplied terminfo, and no interactive terminal exists (no SSH). Description from sibling TAPPaaS records."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "website/deb:openssl": {
+   "use": "OpenSSL libssl3t64 is the TLS library for PHP-FPM and MariaDB (loopback only), postfix and curl. Nothing in the container creates an OpenSSL QUIC listener or connection: there are no UDP listeners except DHCP, Caddy serves plain HTTP on :80 behind the proxy, and outbound traffic is dropped by nftables.",
+   "reason": "feature-disabled",
+   "versions": "3.*",
+   "cves": {
+    "CVE-2026-107494": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Unlimited RETIRE_CONNECTION_ID frames from a malicious QUIC peer cause memory exhaustion in OpenSSL's QUIC stack. No process uses that stack and no UDP/QUIC port is open, so no peer can reach it."
+    },
+    "CVE-2026-124709": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "A QUIC server retains rejected stream state until a client runs out the process memory. There is no QUIC server in the container (no UDP listener), so the code is never run."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "website/deb:perl": {
+   "use": "The site agent runs one perl -0pi substitution over the release's HTML files to insert or remove the analytics tag; the rest is dpkg, git and debconf helpers. Nothing calls Archive::Tar or reads tar archives with Perl.",
+   "reason": "feature-disabled",
+   "versions": "5.*",
+   "cves": {
+    "CVE-2026-9538": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Memory exhaustion in Archive::Tar from a crafted tar header size. Archive::Tar is installed (perl-modules) but only the manual ptar tools use it; nothing in the module calls it, and the one Perl use is a one-line substitution on HTML files."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "website/deb:python-urllib3": {
+   "use": "Present only as a dependency of reportbug and requests from the image's apt tooling, which is never run. The shipped site agent uses curl and git, not Python. Egress is dropped except DNS, the webhost and the logging host.",
+   "reason": "client-only",
+   "versions": "2.*",
+   "cves": {
+    "CVE-2025-66471": {
+     "level": "low",
+     "why": "Decompression bomb needs a program that streams a compressed response through Debian's urllib3 from a hostile server. The image's only dependents are reportbug/debianbts (not run), and nftables lets the container talk only to DNS, the webhost and the logging host, so no hostile server is reachable. A python-runtime app could use it; lowered, not none, for that reason."
+    },
+    "CVE-2026-97687": {
+     "level": "low",
+     "why": "Needs a program that uses urllib3 with an HTTPS proxy and CERT_NONE or separate target TLS settings. No proxy is configured anywhere in the module and egress goes only to the webhost, DNS and logging host; the attacker would have to impersonate that proxy."
+    },
+    "CVE-2026-97689": {
+     "level": "low",
+     "why": "Unbounded chunk-size line from a hostile server; the only servers the container can reach are the operator's webhost and logging host, and no shipped program calls Debian's urllib3. A python-runtime app that uses it could be affected, so not none."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "website/deb:python3.13": {
+   "use": "Installed because the image's network tool and apt helpers need it; no shipped site service runs Python, except that python-runtime sites run the site's own app (gunicorn, loopback only) on this interpreter. Egress is dropped except DNS, the webhost and the logging host.",
+   "reason": "other",
+   "versions": "3.*",
+   "cves": {
+    "CVE-2026-15308": {
+     "level": "same",
+     "why": "html.parser quadratic rescan on chunked feed(); the shipped tooling does not use it, but a python-runtime app runs its own code on this interpreter and may parse untrusted HTML."
+    },
+    "CVE-2026-19445": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Needs a Python TLS server with sni_callback. The only listener open to the network is Caddy on :80 (plain HTTP, TLS ends at the platform proxy); a python-runtime app listens on loopback over plain HTTP."
+    },
+    "CVE-2026-19553": {
+     "level": "medium",
+     "why": "Hostname verification skipped when an app passes no server_hostname to wrap_bio/asyncio. Only a python-runtime app's own code could hit it, and egress is limited to DNS, the webhost and the logging host (operator-controlled), so a man-in-the-middle is unlikely. Lowered one step."
+    },
+    "CVE-2026-7210": {
+     "level": "same",
+     "why": "Hash-flooding in expat/ElementTree; shipped tooling parses no XML, but a python-runtime app may parse XML from visitors, so the upstream level stands."
+    },
+    "CVE-2026-82049": {
+     "level": "same",
+     "why": "tarfile filter bug via hard link to symlink; local vector and no shipped tooling extracts tar in the container, but a python-runtime app might extract uploaded archives, so the upstream level stands."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "website/deb:sqlite3": {
+   "use": "Linked by Python's sqlite3 module, libnss3 and the login-record libraries. The site agent and the runtimes use no sqlite; PHP has no sqlite extension, so only a Python site's own code can open a sqlite database.",
+   "reason": "other",
+   "versions": "3.*",
+   "cves": {
+    "CVE-2026-119373": {
+     "level": "medium",
+     "why": "Heap overflow in FTS5 prefix merging needs the site's own Python code to build an FTS5 detail=none index with negative rowids from visitor data and run prefix searches; only Python sites can, the vector is local with user interaction, and Debian builds FTS5 in."
+    },
+    "CVE-2026-119374": {
+     "level": "low",
+     "why": "Needs the site's Python code to open a crafted database file with a corrupted FTS5 index and delete from it with secure-delete on; a site that opens only its own database files cannot be hit."
+    },
+    "CVE-2026-119379": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "sqlite3changeset_apply is in the session extension, which Python's sqlite3 module does not expose and no installed program calls; PHP has no sqlite extension."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "website/deb:systemd": {
+   "use": "systemd is PID 1 of a website container with journald, logind and networkd; libnss-systemd is only the nss module (passwd/group lookups). systemd-homed is not installed and no user is homed-managed.",
+   "reason": "not-used",
+   "versions": "257.*",
+   "cves": {
+    "CVE-2026-16742": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_present",
+     "why": "Flaw is in systemd-homed signature verification; the systemd-homed package and /usr/lib/systemd/systemd-homed are absent (checked), so only the libnss-systemd client module is present. Description from sibling TAPPaaS records."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "website/deb:util-linux": {
+   "use": "Base-image utilities in a website container (mount, nsenter, login, fdisk, bsdextrautils column/hexdump/script). Nothing in the module invokes mount or nsenter at runtime; /etc/fstab has no entries and no login users exist.",
+   "reason": "feature-disabled",
+   "versions": "2.*",
+   "cves": {
+    "CVE-2026-76642": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "requires_configuration",
+     "why": "libmount post-mount hooks after a failed helper concern fstab entries with the user option; /etc/fstab is empty and there is no unprivileged local user to run the setuid mount. Description taken from sibling TAPPaaS records, not re-read upstream."
+    },
+    "CVE-2026-78409": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "requires_configuration",
+     "why": "X-mount.subdir symlink traversal applies to fstab-authorised user mounts; /etc/fstab is empty and there is no local user to mount. Description taken from sibling TAPPaaS records."
+    },
+    "CVE-2026-78410": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "requires_configuration",
+     "why": "Restricted bind-mount source swap applies to fstab user entries; /etc/fstab is empty and there is no local user. Description taken from sibling TAPPaaS records."
+    },
+    "CVE-2026-78408": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "nsenter --join-cgroup is only a problem when root runs it; no service, cron job or the module's scripts call nsenter, and there is no shell access (no SSH, no login users). Description taken from sibling TAPPaaS records."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  }
+ }
+}

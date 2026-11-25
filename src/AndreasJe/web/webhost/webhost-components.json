@@ -1,0 +1,361 @@
+{
+ "schema": 1,
+ "components": {
+  "webhost/deb:acl": {
+   "use": "libacl1 is linked by coreutils, tar and dpkg. The mirror, running as the unprivileged user webhost-mirror, copies each uploaded package's unpacked tree with cp -a, so libacl handles paths in a tree whose content, symlinks included, a site owner supplies.",
+   "reason": "other",
+   "versions": "2.*",
+   "cves": {
+    "CVE-2026-54369": {
+     "level": "same",
+     "why": "Symlink traversal in libacl's path functions: cp -a in the mirror walks a tree the site owner controls, as an unprivileged user and inside a temporary directory. Not ruled out, so the upstream level stands."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "webhost/deb:curl": {
+   "use": "The webhost container's curl is a client run by the maintenance script that resolves upstream releases: fixed HTTPS URLs to GitHub, the Debian mirror and wordpress.org, with -fsSL. No sftp or scp URLs, no --proto-default and no Negotiate (Kerberos/SPNEGO) authentication; libcurl is not used by a service that takes URLs from the network.",
+   "reason": "client-only",
+   "versions": "8.*",
+   "cves": {
+    "CVE-2026-12064": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Schemeless URL with --proto-default sftp/scp skips SSH host key checks. No module script uses --proto-default or sftp/scp; every curl URL is a fixed https:// URL."
+    },
+    "CVE-2026-8458": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "libcurl may reuse a wrong connection for Negotiate-authenticated requests. No module script sends Negotiate authentication or credentials, so connection reuse across services is not reached."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "webhost/deb:expat": {
+   "use": "Linked by Python's standard library, git's HTTP helper, dbus-daemon and unattended-upgrades. The portal and the other scripts parse no XML, git only fetches over HTTPS (expat serves its WebDAV push), and dbus reads local configuration.",
+   "reason": "not-used",
+   "versions": "2.*",
+   "cves": {
+    "CVE-2026-113351": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Needs an application that reuses one parser through XML_ParserReset after a large document. Expat in this container serves Python's standard library (loaded by the portal, which parses no XML), git (WebDAV push only, never used: sites are fetched, not pushed), dbus (its own local config) and unattended-upgrades; none parses XML from a network peer or a mirrored repository."
+    },
+    "CVE-2026-115506": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Billion-laughs CPU use needs a parser reading attacker DTD entities. Expat in this container serves Python's standard library (loaded by the portal, which parses no XML), git (WebDAV push only, never used: sites are fetched, not pushed), dbus (its own local config) and unattended-upgrades; none parses XML from a network peer or a mirrored repository."
+    },
+    "CVE-2026-117610": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "NULL dereference needs an attacker controlling stream chunking of an external entity subparse. Expat in this container serves Python's standard library (loaded by the portal, which parses no XML), git (WebDAV push only, never used: sites are fetched, not pushed), dbus (its own local config) and unattended-upgrades; none parses XML from a network peer or a mirrored repository."
+    },
+    "CVE-2026-118370": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Needs a multi-gigabyte document with over 2^30 attributes on one tag. Expat in this container serves Python's standard library (loaded by the portal, which parses no XML), git (WebDAV push only, never used: sites are fetched, not pushed), dbus (its own local config) and unattended-upgrades; none parses XML from a network peer or a mirrored repository."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "webhost/deb:git": {
+   "use": "The webhost container's git mirrors site owners' repositories over HTTPS only (clone --mirror, fetch --prune, protocol.allow=never) and runs git archive on the fetched revision; uploads are built with init, add, commit and push into local bare repositories, then published for the sites over Caddy's dumb HTTP file server (update-server-info). It never merges, rebases, uses submodules or runs fast-import.",
+   "reason": "feature-disabled",
+   "versions": "1:2.*",
+   "cves": {
+    "CVE-2026-105437": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Heap overflow in the three-way merge (xdiff) when a committed .gitattributes sets a huge conflict-marker-size. The module only clones, fetches, archives and pushes; no module script runs merge, pull, rebase, cherry-pick or apply, so the merge code is never run on the fetched repositories."
+    },
+    "CVE-2026-111760": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Needs git clone --recurse-submodules from an attacker-hosted repository to overwrite a submodule gitfile. The mirror clone is --mirror without --recurse-submodules and no module script initialises or updates submodules, so the vulnerable path is not run."
+    },
+    "CVE-2026-114466": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Arbitrary read/write through git fast-import and fast-export features not marked unsafe. No module script runs either command, and the vector is local (AV:L), so the vulnerable commands are never invoked."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "webhost/deb:libxml2": {
+   "use": "Linked by PostgreSQL 17 (xml type and xpath functions), libxslt and shared-mime-info (reads its own local XML database). The portal, ingest, mirror and inspection scripts and Umami parse no XML, and the container accepts no XML upload.",
+   "reason": "not-used",
+   "versions": "2.*",
+   "cves": {
+    "CVE-2026-6653": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Use-after-free in xmlParseInternalSubset needs a crafted DTD handed to the parser. Nothing in the container parses XML from a visitor or a site repository: the portal, ingest and inspection scripts import no XML library, and the only loaded user of libxml2 is PostgreSQL, whose XML functions need SQL access that only the portal and Umami have, with fixed queries on loopback."
+    },
+    "CVE-2026-74860": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_present",
+     "why": "Double free in the SAX attributeDecl callback exists only with the libxml2 Python bindings enabled; python3-libxml2 is not installed, and Debian's libxml2 package ships no bindings."
+    },
+    "CVE-2026-86138": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Integer overflow in xmlDictAddQString needs a parser fed an enormous qualified name. Nothing in the container parses XML from a visitor or a site repository: the portal, ingest and inspection scripts import no XML library, and the only loaded user of libxml2 is PostgreSQL, whose XML functions need SQL access that only the portal and Umami have, with fixed queries on loopback."
+    },
+    "CVE-2026-86139": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Integer overflow in xmlURIEscapeStr needs a parser or application escaping an attacker-sized URI. Nothing in the container parses XML from a visitor or a site repository: the portal, ingest and inspection scripts import no XML library, and the only loaded user of libxml2 is PostgreSQL, whose XML functions need SQL access that only the portal and Umami have, with fixed queries on loopback."
+    },
+    "CVE-2026-86140": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Stack overflow in xmlSnprintfElements is in DTD validation error reporting; no process validates XML against a DTD. Nothing in the container parses XML from a visitor or a site repository: the portal, ingest and inspection scripts import no XML library, and the only loaded user of libxml2 is PostgreSQL, whose XML functions need SQL access that only the portal and Umami have, with fixed queries on loopback."
+    },
+    "CVE-2026-86142": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Overflow in xmlXPtrEvalXPtrPart needs an oversized xpointer() expression, which only an XInclude or XPointer user evaluates; none exists here. Nothing in the container parses XML from a visitor or a site repository: the portal, ingest and inspection scripts import no XML library, and the only loaded user of libxml2 is PostgreSQL, whose XML functions need SQL access that only the portal and Umami have, with fixed queries on loopback."
+    },
+    "CVE-2026-86143": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Negative length reaching xmlIO write callbacks matters only to an application that serialises XML through custom callbacks; none exists here. Nothing in the container parses XML from a visitor or a site repository: the portal, ingest and inspection scripts import no XML library, and the only loaded user of libxml2 is PostgreSQL, whose XML functions need SQL access that only the portal and Umami have, with fixed queries on loopback."
+    },
+    "CVE-2026-86144": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "XInclude does not propagate parser flags such as XML_PARSE_NONET; no process in the container runs XInclude processing."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "webhost/deb:ncurses": {
+   "use": "libncursesw6/libtinfo are linked by the base image's procps, nano, fdisk and the python3 stdlib in the webhost container; no service uses a terminal and nothing parses terminfo from outside.",
+   "reason": "not-used",
+   "versions": "6.*",
+   "cves": {
+    "CVE-2025-69720": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Flaw is in terminfo string analysis (analyze_string, tic/infocmp tooling); nothing here compiles or reads attacker-supplied terminfo, and no interactive terminal exists (no SSH). Description from sibling TAPPaaS records."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "webhost/deb:openssl": {
+   "use": "OpenSSL libssl3t64 is the TLS library for python3 (portal and analytics), PostgreSQL on loopback, apt-cacher-ng, postfix, curl and git's HTTPS client. Nothing in the container creates an OpenSSL QUIC listener or connection: there are no UDP listeners except DHCP, and Caddy terminates only plain HTTP behind the proxy.",
+   "reason": "feature-disabled",
+   "versions": "3.*",
+   "cves": {
+    "CVE-2026-107494": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Unlimited RETIRE_CONNECTION_ID frames from a malicious QUIC peer cause memory exhaustion in OpenSSL's QUIC stack. No process uses that stack and no UDP/QUIC port is open, so no peer can reach it."
+    },
+    "CVE-2026-124709": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "A QUIC server retains rejected stream state until a client runs out the process memory. There is no QUIC server in the container (no UDP listener), so the code is never run."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "webhost/deb:perl": {
+   "use": "Perl is present for git, dpkg and debconf helpers only. No webhost script or service calls Perl, and nothing calls Archive::Tar; uploads are unpacked by Python's tarfile.",
+   "reason": "feature-disabled",
+   "versions": "5.*",
+   "cves": {
+    "CVE-2026-9538": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Memory exhaustion in Archive::Tar from a crafted tar header size. Archive::Tar is installed (perl-modules) but only the manual ptar tools use it; uploads are unpacked by Python's tarfile and Perl runs only for git, dpkg and debconf helpers."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "webhost/deb:python-urllib3": {
+   "use": "Present only as a dependency of reportbug (via apt-listchanges). None of the webhost scripts, the portal, release inspection, ingest or the mirror import urllib3 or requests; the portal talks to Umami with the stdlib urllib.request.",
+   "reason": "not-used",
+   "versions": "2.*",
+   "cves": {
+    "CVE-2025-66471": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Streaming decompression bomb in urllib3's HTTPResponse.stream; needs a program that streams a compressed response through urllib3. Nothing in the webhost container imports urllib3: the portal, inspection, ingest and mirror scripts use the stdlib or git/curl, and the library is only present as a dependency of reportbug."
+    },
+    "CVE-2026-97687": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Proxy TLS settings leak into the target connection only when a program uses urllib3 with an HTTPS proxy; no program in the container imports urllib3 and no HTTPS proxy is configured."
+    },
+    "CVE-2026-97689": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Unbounded chunk-size line in urllib3's read_chunked/stream, triggered by a hostile server; no program in the container imports urllib3."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "webhost/deb:python3.13": {
+   "use": "Runs the site portal (a stdlib HTTP server on :8080 behind the platform proxy), release inspection, upload ingest (zipfile and tarfile) and the apt/unattended-upgrades helpers. No TLS, XML or HTML parsing is done in Python.",
+   "reason": "other",
+   "versions": "3.*",
+   "cves": {
+    "CVE-2026-15308": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "html.parser CPU DoS on chunked feed(); no webhost script imports html.parser (portal builds HTML, it does not parse it)."
+    },
+    "CVE-2026-19445": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Needs a Python TLS server setting sni_callback. The portal is a plain-HTTP server on :8080 behind the platform proxy and imports no ssl module; TLS ends at the proxy."
+    },
+    "CVE-2026-19553": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Hostname check skipped in SSLContext.wrap_bio/asyncio when server_hostname is missing; no webhost script uses ssl, wrap_bio or asyncio, and the portal's Umami calls (urllib.request) go to a local http address."
+    },
+    "CVE-2026-7210": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Weak hash-flooding entropy in expat/ElementTree; no webhost script parses XML (portal and inspection handle JSON, forms and archives)."
+    },
+    "CVE-2026-82049": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "tarfile data/tar filter bug needs a hard link pointing at a symlink in the archive. The ingest script refuses every member that is not a regular file, folder or symlink before extractall(filter='data'), so hard links never reach extraction."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "webhost/deb:sqlite3": {
+   "use": "Linked by Python's sqlite3 module, libnss3 and the wtmpdb/lastlog2 login-record libraries. The portal, ingest and inspection scripts open no sqlite database; analytics use PostgreSQL, and Umami's own bundled sqlite is not this package.",
+   "reason": "not-used",
+   "versions": "3.*",
+   "cves": {
+    "CVE-2026-119373": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "Heap overflow in FTS5 prefix merging needs an FTS5 detail=none table with negative rowids and a prefix MATCH. Debian's libsqlite3 is loaded here only by Python's _sqlite3 module (imported by no script of the module), libnss3 (certificate store of the nss tools) and the login-record libraries; Umami ships its own sqlite, and no program opens an attacker's database or runs FTS5 queries."
+    },
+    "CVE-2026-119374": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "FTS5 secure-delete overflow needs a corrupted FTS5 database opened and deleted from. Debian's libsqlite3 is loaded here only by Python's _sqlite3 module (imported by no script of the module), libnss3 (certificate store of the nss tools) and the login-record libraries; Umami ships its own sqlite, and no program opens an attacker's database or runs FTS5 queries."
+    },
+    "CVE-2026-119379": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "sqlite3changeset_apply is in the session extension, which Python's sqlite3 module does not expose and no installed program calls."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "webhost/deb:systemd": {
+   "use": "systemd is PID 1 of the webhost container with journald, logind and networkd; libnss-systemd is only the nss module (passwd/group lookups). systemd-homed is not installed and no user is homed-managed.",
+   "reason": "not-used",
+   "versions": "257.*",
+   "cves": {
+    "CVE-2026-16742": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_present",
+     "why": "Flaw is in systemd-homed signature verification; the systemd-homed package and /usr/lib/systemd/systemd-homed are absent (checked), so only the libnss-systemd client module is present. Description from sibling TAPPaaS records."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  },
+  "webhost/deb:util-linux": {
+   "use": "Base-image utilities in the webhost container (mount, nsenter, login, fdisk, bsdextrautils column/hexdump/script). Nothing in the module invokes mount or nsenter at runtime; /etc/fstab has no entries and no login users exist.",
+   "reason": "feature-disabled",
+   "versions": "2.*",
+   "cves": {
+    "CVE-2026-76642": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "requires_configuration",
+     "why": "libmount post-mount hooks after a failed helper concern fstab entries with the user option; /etc/fstab is empty and there is no unprivileged local user to run the setuid mount. Description taken from sibling TAPPaaS records, not re-read upstream."
+    },
+    "CVE-2026-78409": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "requires_configuration",
+     "why": "X-mount.subdir symlink traversal applies to fstab-authorised user mounts; /etc/fstab is empty and there is no local user to mount. Description taken from sibling TAPPaaS records."
+    },
+    "CVE-2026-78410": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "requires_configuration",
+     "why": "Restricted bind-mount source swap applies to fstab user entries; /etc/fstab is empty and there is no local user. Description taken from sibling TAPPaaS records."
+    },
+    "CVE-2026-78408": {
+     "level": "none",
+     "state": "not_affected",
+     "justification": "code_not_reachable",
+     "why": "nsenter --join-cgroup is only a problem when root runs it; no service, cron job or the module's scripts call nsenter, and there is no shell access (no SSH, no login users). Description taken from sibling TAPPaaS records."
+    }
+   },
+   "author": "AndreasJe",
+   "decided": "2026-11-25",
+   "reviewBy": "2027-02-23"
+  }
+ }
+}
