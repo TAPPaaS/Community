@@ -621,6 +621,25 @@ expect "backups: a canary with backups off has all its backups planned for delet
 expect "backups: and its newest one can go too" "[[ \$(cat '${WORK}/bk/o17') == 1 ]]"
 expect "backups: every update reconciles the backup job after the canaries" "grep -q 'backup-manager reconcile --apply' '${ROOT}/install.sh'"
 expect "backups: every update turns a canary's backups off" "grep -A1 'canary_ensure \"\${rt}\"' '${ROOT}/install.sh' | grep -q 'canary_no_backup \"canary-\${rt}\"'"
+# canary_no_backup against a platform that takes a reason for a backup that is off, and one that does not.
+(
+    C="${WORK}/cnb"; mkdir -p "${C}"
+    info() { :; }; warn() { :; }
+    eval "$(sed -n '/^canary_no_backup() {/,/^}/p' "${ROOT}/install.sh" | sed "s#/home/tappaas/logs#${C}#; s#\${WEBHOST_CONFIG_DIR}#${C}#")"
+    health-manager() { echo "$1" >>"${C}/health"; }
+    backup-manager() {
+        [[ "$1" == modify ]] || return 0
+        [[ "$*" != *--reason* ]] || { [[ -n "${TAKES_REASON}" ]] || return 1; }
+        jq --arg r "$([[ "$*" == *--reason* ]] && echo "${*: -1}")" '.backup = {enabled: false} + (if $r != "" then {reason: $r} else {} end)' "${C}/$2.json" >"${C}/t" && mv "${C}/t" "${C}/$2.json"
+    }
+    run() { echo '{"vmid": 6303}' >"${C}/canary-php.json"; : >"${C}/health"; TAKES_REASON="$1" canary_no_backup canary-php; TAKES_REASON="$1" canary_no_backup canary-php; }
+    run 1; jq -r '(.backup.enabled | tostring) + " " + (.backup.reason // "")' "${C}/canary-php.json" >"${C}/o1"; tr '\n' ' ' <"${C}/health" >"${C}/o2"
+    run ""; jq -r '(.backup.enabled | tostring) + " " + (.backup.reason // "")' "${C}/canary-php.json" >"${C}/o3"; tr '\n' ' ' <"${C}/health" >"${C}/o4"
+)
+expect "backups: a canary's config says why it is not backed up" "[[ \$(cat '${WORK}/cnb/o1') == 'false a webhost canary:'* ]]"
+expect "backups: and its old acknowledgement is lifted, once" "[[ \$(cat '${WORK}/cnb/o2') == 'unack ' ]]"
+expect "backups: a platform that takes no reason still turns the backup off" "[[ \$(cat '${WORK}/cnb/o3') == 'false ' ]]"
+expect "backups: and has the canary acknowledged on every update" "[[ \$(cat '${WORK}/cnb/o4') == 'ack ack ' ]]"
 expect "backups: periods parse as days (m = 30, y = 365) and junk is refused" "[[ \$(cat '${WORK}/bk/o1') == '35 90 365 14 400 ' ]]"
 expect "backups: the plan deletes expired backups and keeps the newest ones" "[[ \$(cat '${WORK}/bk/o2') == '6301:40,6301:50,6301:100' ]]"
 expect "backups: a site whose only backup is expired keeps it" "! grep -q 6302 '${WORK}/bk/o3'"

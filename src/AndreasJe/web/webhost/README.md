@@ -15,7 +15,7 @@ Websites on TAPPaaS: each site in its own locked-down container, published by pu
 
 | Version | Status | Maintainer | Stack |
 |---|---|---|---|
-| 0.22.0 | Production | @AndreasJe | web-hosting |
+| 0.23.0 | Production | @AndreasJe | web-hosting |
 
 <p>
   <img src="docs/screenshots/dashboard.png" alt="The Sites dashboard: visitors right now, the week's numbers and a world map of where visitors come from" width="76%">
@@ -238,7 +238,7 @@ The list is `website/crawlers.json`.
 - The backups of a deleted site are kept for its restore window (30 days by default) and then purged.
 - Installers can delete a single backup (not the newest) on the site's page, and turn the clean-up off under Settings, Retention. A deleted backup cannot be restored.
 - `webhost-manager backups prune` shows what the clean-up would delete; `--apply` deletes it. With the clean-up off, `--apply` only previews.
-- Canaries (webhost's own test sites, one per runtime in use) are rebuilt from their config, so they are not backed up. They leave the nightly backup job (`backup-manager reconcile`, #972) and the clean-up removes their restore points.
+- Canaries (webhost's own test sites, one per runtime in use) are rebuilt from their config, so they are not backed up; their backup policy says so, and the platform's health report shows it as a decision. They leave the nightly backup job (`backup-manager reconcile`, #972) and the clean-up removes their restore points.
 
 ## Keeping sites small
 

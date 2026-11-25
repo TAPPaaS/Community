@@ -246,24 +246,28 @@ canary_remove() {
     rm -rf "${WEBHOST_DECL_DIR:?}/$1"
 }
 
-# canary_no_backup <site> — a canary is rebuilt from its config, so it is not backed up.
+# canary_no_backup <site> — a canary is rebuilt from its config, so it is not backed up, and its config says why:
+# the platform's health report then tells it as a decision.
 canary_no_backup() {
-    [[ -f "${WEBHOST_CONFIG_DIR}/$1.json" ]] || return 0
-    [[ "$(jq -r '.backup.enabled != false' "${WEBHOST_CONFIG_DIR}/$1.json")" == false ]] && return 0
-    if backup-manager modify "$1" --enabled false >"/home/tappaas/logs/webhost-$1-backup.log" 2>&1 \
-        && backup-manager delete "$1" >>"/home/tappaas/logs/webhost-$1-backup.log" 2>&1; then
-        info "webhost: $1 is not backed up (a canary is rebuilt from its config)"
-    else
-        warn "could not turn off backups for $1 — see /home/tappaas/logs/webhost-$1-backup.log"
+    local cfg="${WEBHOST_CONFIG_DIR}/$1.json" log="/home/tappaas/logs/webhost-$1-backup.log"
+    [[ -f "${cfg}" ]] || return 0
+    if [[ "$(jq -r '.backup.enabled != false' "${cfg}")" == true ]]; then
+        if backup-manager modify "$1" --enabled false >"${log}" 2>&1 && backup-manager delete "$1" >>"${log}" 2>&1; then
+            info "webhost: $1 is not backed up (a canary is rebuilt from its config)"
+        else
+            warn "could not turn off backups for $1 — see ${log}"
+            return 0
+        fi
     fi
-}
-
-# canary_ack <name> — a canary is stopped and not backed up on purpose. The platform's health report counts a
-# disabled backup as critical and a silent host as a warning; this acknowledges them, with the reason, on every update.
-canary_ack() {
+    [[ -z "$(jq -r '.backup.reason // empty' "${cfg}")" ]] || return 0
     command -v health-manager >/dev/null 2>&1 || return 0
-    health-manager ack "lxc/$1" --sticky --note "webhost canary: a stopped test site, rebuilt from its config and not backed up, on purpose" \
-        >/dev/null 2>&1 || true
+    if backup-manager modify "$1" --enabled false --reason "a webhost canary: a test site rebuilt from its config" >>"${log}" 2>&1; then
+        health-manager unack "lxc/$1" >/dev/null 2>&1 || true
+    else
+        # A platform whose backup-manager takes no reason reports a canary as a failure every day.
+        health-manager ack "lxc/$1" --sticky --note "webhost canary: a stopped test site, rebuilt from its config and not backed up, on purpose" \
+            >/dev/null 2>&1 || true
+    fi
 }
 
 canary_ensure() {
@@ -328,7 +332,6 @@ if [[ "$(basename "$0")" == update.sh ]]; then
         if in_use "${rt}"; then
             canary_ensure "${rt}" "$(canary_template "${rt}")"
             canary_no_backup "canary-${rt}"
-            canary_ack "canary-${rt}"
         elif [[ -f "${WEBHOST_CONFIG_DIR}/canary-${rt}.json" ]]; then
             canary_remove "canary-${rt}"
         fi

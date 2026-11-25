@@ -64,7 +64,7 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
   - An update creates it after the first site of that runtime exists, recreates it when the heaviest template changes, and removes it when no site uses the runtime; the install creates none. A canary is tested right after it is created.
   - When a lock is older than 20 hours, the webhost update takes a candidate (a timestamp and the latest pins), resumes the canary, runs `update-module.sh` with `WEBHOST_SNAPSHOT` and `WEBHOST_PINS` set and then `test-module.sh`, promotes on success, logs `canary-failed` otherwise, and suspends the canary again.
   - The first lock of a runtime is promoted without a canary (`SOURCE=bootstrap`).
-  - `canary_no_backup` (`install.sh`, every update) turns a canary's backups off (`backup-manager modify --enabled false`, `backup-manager delete`); `backup-manager reconcile --apply` then takes it out of the shared job (#972).
+  - `canary_no_backup` (`install.sh`, every update) turns a canary's backups off (`backup-manager modify --enabled false`, `backup-manager delete`) and records why (`--reason`, kept as `backup.reason`); `backup-manager reconcile --apply` then takes it out of the shared job (#972).
 - **Update wave.** The first site that fails to upgrade to a lock writes `<runtime>.halt` on the webhost container. Later sites skip their package step for that lock and print `DEFERRED`. A retry that succeeds, or a new promoted lock, clears it.
 - **Git mirrors.** The webhost container keeps a bare mirror of each declared repo (30 s timer, https only), served over git's dumb HTTP protocol. The cicd side writes the list from the declarations. Content of a new commit is live within about two minutes.
 
@@ -145,7 +145,7 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
 - **Unlisted dependencies.** `assess()` in `webhost-inspect` runs OSV-Scanner at most twice per release: over its own lockfiles, and over lockfiles it writes into a temporary directory for what none lists (`server/composer.lock` from `installed.json` and the PHP version constants, `server-py/requirements.txt` from `dist-info`, `server-node/package-lock.json` copied from npm's hidden lockfile, `browser/package-lock.json` for exact CDN versions RetireJS does not name). Findings name where each package was found. `--all-packages` gives every package, which the SBOM lists; webhost writes the SBOM itself.
 - **Platform settings.** `portal_baseline` (`lib/portal.sh`) runs `runtimes/_guest/site-baseline.sh <runtime>` in every running site through `pct exec` when `/srv/webhost/portal/baseline.json` is older than 6 hours; the webhost install marks the file stale so the next sync checks again. The script uses `ss`, `nft`, `mariadb`, `psql` and `systemctl` read-only and prints `[{id, title, ok, detail}]`.
 
-- **Canaries in the health report.** `canary_ack` (`install.sh`) runs `health-manager ack lxc/canary-<runtime> --sticky` with a note on every update, after the canary's backup is turned off.
+- **Canaries in the health report.** A canary is suspended and its backup is off with a reason, which the platform reports as a decision. Where `backup-manager` takes no reason, `canary_no_backup` runs `health-manager ack lxc/canary-<runtime> --sticky` with a note on every update; once the reason is recorded it lifts that acknowledgement (`health-manager unack`).
 
 ## Site state
 
