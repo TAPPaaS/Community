@@ -8,7 +8,7 @@
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships |
 | **Builds on** | ADR-007b (Apps), ADR-007f (Manager → Controller → Service), ADR-020 (declared-field changes), ADR-023 (proxy access rules), ADR-035 (module managers), ADR-038 (declarations; under review), ADR-039 (alert rules), ADR-044 (deployment sizes) |
-| **Changelog** | v0.23 (2026-11-25): a canary's backup policy says why it is off, so the platform's health report tells it as a decision (#982); the acknowledgement stays only for a platform without that; the fallbacks closed upstream are retired (#982, #983). v0.22 (2026-11-25): unused packages of the stock image are removed (wget, the DNS tools with lmdb); the module ships its CVE decisions for the platform's scan (18.4). v0.21 (2026-11-25): canaries are acknowledged in the platform's health report; a failed fetch no longer fails the site agent; the SSH client is removed too. v0.20 (2026-11-24): the scan after a publish is queued outside the mirror's loop; a browser library finding never counts as critical; what leaves the cluster and the scanners' trust are stated; corrections (publish time, Caddy's source, status). v0.19 (2026-11-24): dependencies without a lockfile and every third-party script are found, checked and listed in the SBOM; a platform settings checklist per template; PHP session and error hardening (D30). v0.18 (2026-11-24): browser libraries are scanned in every release, static ones included, and listed in the SBOM (D30); the portal shows a site's real state. v0.17 (2026-11-24): the decision record is rewritten as this specification; the vulnerability scan's schedule is a setting (D30); module status Production. v0.16: nightly vulnerability scan, SBOMs and the Security page (D30). v0.15: documents tidied. v0.14: environments (D29). v0.13: backups deleted by retention; canaries not backed up (D28). v0.12: Administration pages (D28). v0.11: growth limits on sites (D11). v0.10: core's journal client (D11); crawlers built (D27). v0.9: fallbacks brought up to date with core. v0.8: crawlers (D27). v0.7: portal dashboard design (D24). v0.6: analytics insertion; first schema from the release (D25, D26). v0.5: visitor analytics (D25). v0.4: readable portal (D24). v0.3: data folders, PHP-FPM reload, deploy target (D21–D23). v0.2: site portal, release inspection (D17, D18). v0.1: first version. |
+| **Changelog** | v0.23 (2026-11-25): a canary's backup policy says why it is off, so the platform's health report tells it as a decision (#982); the acknowledgement stays only for a platform without that; the fallbacks closed upstream are retired (#982, #983); wording corrections. v0.22 (2026-11-25): unused packages of the stock image are removed (wget, the DNS tools with lmdb); the module ships its CVE decisions for the platform's scan (18.4). v0.21 (2026-11-25): canaries are acknowledged in the platform's health report; a failed fetch no longer fails the site agent; the SSH client is removed too. v0.20 (2026-11-24): the scan after a publish is queued outside the mirror's loop; a browser library finding never counts as critical; what leaves the cluster and the scanners' trust are stated; corrections (publish time, Caddy's source, status). v0.19 (2026-11-24): dependencies without a lockfile and every third-party script are found, checked and listed in the SBOM; a platform settings checklist per template; PHP session and error hardening (D30). v0.18 (2026-11-24): browser libraries are scanned in every release, static ones included, and listed in the SBOM (D30); the portal shows a site's real state. v0.17 (2026-11-24): the decision record is rewritten as this specification; the vulnerability scan's schedule is a setting (D30); module status Production. v0.16: nightly vulnerability scan, SBOMs and the Security page (D30). v0.15: documents tidied. v0.14: environments (D29). v0.13: backups deleted by retention; canaries not backed up (D28). v0.12: Administration pages (D28). v0.11: growth limits on sites (D11). v0.10: core's journal client (D11); crawlers built (D27). v0.9: fallbacks brought up to date with core. v0.8: crawlers (D27). v0.7: portal dashboard design (D24). v0.6: analytics insertion; first schema from the release (D25, D26). v0.5: visitor analytics (D25). v0.4: readable portal (D24). v0.3: data folders, PHP-FPM reload, deploy target (D21–D23). v0.2: site portal, release inspection (D17, D18). v0.1: first version. |
 
 This specification says what the module does and the rules it keeps. How each part is built is in [DESIGN.md](DESIGN.md); installing and operating it is in [INSTALL.md](INSTALL.md); what users get is in [README.md](README.md). Section headings carry the decision ids (D1–D30) that code comments and the other documents refer to; the index is in section 22.
 
@@ -16,7 +16,7 @@ This specification says what the module does and the rules it keeps. How each pa
 
 webhost hosts many small websites on a TAPPaaS installation: static sites, WordPress, and PHP, Node.js and Python applications, some with a database of their own.
 
-- Each site is its own unprivileged Debian 13 container in the `dmz` zone, with no SSH and no outbound internet.
+- Each site is its own unprivileged Debian 13 container in the `dmz` zone, with no SSH and outbound traffic filtered to a short list.
 - Content comes from a git repository or an uploaded package. Every new release is inspected before it can go live, and every live release, static sites included, is scanned again on a schedule for known vulnerabilities in its dependencies and browser libraries, with an SBOM per release.
 - Operating system and runtime packages come from dated Debian snapshots that a test site (a canary) runs before any real site gets them.
 - A portal lets people who are not administrators create and run their own sites. It holds no rights: it files requests that the mothership checks and carries out.
@@ -26,7 +26,7 @@ webhost hosts many small websites on a TAPPaaS installation: static sites, WordP
 
 ## 2. Principles
 
-1. **One site, one container.** A compromised site reaches nothing but itself.
+1. **One site, one container.** A compromised site is confined to its own container and the few destinations it is allowed.
 2. **Nothing unreviewed goes live.** Content is inspected before publication; packages are tried on a canary before rollout.
 3. **Sites need nothing from the internet.** Packages, content and their logs' transport all go through the webhost container or the platform.
 4. **The portal holds no rights.** Every change it asks for is validated again on the mothership.
@@ -51,7 +51,7 @@ webhost hosts many small websites on a TAPPaaS installation: static sites, WordP
 - Building: no build steps, editors or shells in sites.
 - Outbound internet from sites (WordPress's own update host excepted), mail from sites, SSH into sites.
 - Other runtimes (Ruby, Go, Java) and containers inside a site.
-- A web application firewall: attacks are stopped before a release goes live, and crawler control is not a firewall.
+- A web application firewall: inspection checks releases, not requests, and crawler control is not a firewall.
 
 ## 4. Architecture
 
@@ -185,7 +185,7 @@ A site's size defaults to its template's, which is small; the declaration's `siz
 | `lamp`, `pern`, `django` | 1 | 1 GB | 8–10 GB |
 | `wordpress`, `mern` | 2 | 2 GB | 10–12 GB |
 
-The webhost container follows the platform's deployment size (ADR-044): small 1 core, 1 GB, 16 GB; medium (default) 1 core, 2 GB, 16 GB; large 2 cores, 4 GB, 48 GB. Memory is a limit, not a reservation. Medium is sized for a few dozen sites and around a million page views a month; a busier installation gives the container more cores first. (D25)
+The webhost container follows the platform's deployment size (ADR-044): small 1 core, 1 GB, 16 GB; medium (default) 1 core, 2 GB, 16 GB; large 2 cores, 4 GB, 48 GB. Memory is a limit, not a reservation. As a rough guide, medium is sized for a few dozen sites and around a million page views a month; a busier installation gives the container more cores first. (D25)
 
 ## 7. Packages and updates
 
@@ -386,7 +386,7 @@ Shown and served only to the admin groups; everyone else gets a 403 page.
 
 - Each site's access log names known crawlers in a `crawler` field, `<id>:verified`, `<id>:claimed` or `<id>:unverified`, from a pinned list (`website/crawlers.json`: id, name, operator, category, `User-Agent` pattern, the operator's published address ranges or none). Categories: `ai-training`, `ai-answers`, `search`, `other`. No request headers are kept and client addresses stay masked.
 - **Verified**: the address is inside the operator's published ranges, fetched less than 7 days ago. The address is checked at request time and never stored. A crawler claiming a known name from outside those ranges is refused (403) whatever the policy. An operator without ranges, or with ranges older than 7 days, is never refused as an impostor.
-- **Policy** (`options.crawlers`): `allow` (default) refuses only impostors; `no-training` also refuses AI training crawlers; `no-ai` also refuses AI answer crawlers. Search engines are always let in. A refusing policy serves a `robots.txt` that starts with its rules and continues with the site's own; `/robots.txt` is never refused. Crawlers seen only through `robots.txt` (Google-Extended, Applebot-Extended) appear only there.
+- **Policy** (`options.crawlers`): `allow` (default) refuses only impostors; `no-training` also refuses AI training crawlers; `no-ai` also refuses AI answer crawlers. No policy refuses search engines. A refusing policy serves a `robots.txt` that starts with its rules and continues with the site's own; `/robots.txt` is never refused. Crawlers seen only through `robots.txt` (Google-Extended, Applebot-Extended) appear only there.
 - Range lists are read at each webhost install and update; a failed fetch keeps the previous list. Sites take them at their next update.
 - The portal shows per site the crawlers of the last 7 days (verification, requests, refusals, top pages, whether `robots.txt` was read), read from the site's journal every 30 minutes.
 - This is crawler control, not a firewall: a `User-Agent` can be faked, and for operators without published ranges the refusal relies on the name.
@@ -471,7 +471,8 @@ Schema `manager/webhost-manager/schema.json` (ADR-038 subset). The webhost updat
 | `/srv/webhost/portal/baseline.json` | platform settings checklist of every running site |
 | `/var/lib/webhost/jsrepository.json` | RetireJS's browser library database |
 | `/srv/webhost/portal/requests`, `uploads`, `tokens` | the portal's requests, uploaded packages, tokens in transit |
-| `/srv/webhost/portal/portal.json`, `health.json`, `backups.json`, `sites.json`, `crawlers.json` | state the sync hands the portal |
+| `/etc/webhost/portal.json` | the portal's settings |
+| `/srv/webhost/portal/health.json`, `backups.json`, `sites.json`, `crawlers.json`, `baseline.json` | state the sync hands the portal |
 | `/etc/webhost/mirrors.list`, `retain.list`, `tokens/` | the mirror's site list, deleted sites kept for restore, deploy tokens |
 
 ### 16.4 Timers
@@ -554,7 +555,6 @@ Each row is retired when the gap is closed upstream.
 | Gap | Upstream state | What the module does |
 |---|---|---|
 | Per-guest backup retention | the platform records the value only | webhost deletes its own guests' expired restore points (14.3) |
-| A guest leaving the backup job | #972, fixed upstream | canaries have backups off and are reconciled out of the job; the clean-up deletes any restore points they have |
 | Container volumes | #894, open | site data on the root disk |
 | VMID ranges | #895 / #294, open | `siteVmidRange`, `--vmid` |
 | Linked clones | #898, open | full creates |
@@ -562,10 +562,7 @@ Each row is retired when the gap is closed upstream.
 | Module-owned fields that validate | #899, open | webhost validates `options` itself |
 | Per-module egress below the zone | #911, open | nftables in the guest (9.2) |
 | Extra hostnames, redirects, wildcard routes | #897, open | one hostname per site |
-| The site's CA on containers without SSH | not filed | the module installs the CA bundle through `pct exec` (15) |
-| CVE scanning of Debian containers | `health-manager scan` covers NixOS closures and OCI images | dependency scan of releases (8.3); OS packages by snapshot (7.1) |
-
-Retired: container templates (#896, closed: the stock template with signed repositories is enough); guests without SSH in the settle check (#910); alert rules not applied (#912); journal shipping for containers (#903); container backups not listed (#913).
+| The site's CA on containers without SSH | no issue yet | the module installs the CA bundle through `pct exec` (15) |
 
 ### 18.4 CVE decisions for the platform's scan
 
@@ -608,7 +605,7 @@ The platform scans the Debian packages of the webhost container and of every sit
 - The decision on HA for site containers waits for the platform (#900).
 - Additional hostnames and redirects per site wait for #897.
 - Per-module egress below the zone waits for #911; until then egress is filtered in each guest.
-- The site CA delivery to containers without SSH is to be filed upstream.
+- The site CA delivery to containers without SSH has no upstream issue yet.
 
 ## 22. Decision index
 

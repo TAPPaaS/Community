@@ -4,7 +4,7 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
 
 ## Platform and sites
 
-- **Boundary.** Community code only; no core edits. Proxmox is touched only through `cluster:lxc` and `pct exec` on the node that hosts the container, resolved with `pvesh` across every node in `configuration.json` (`tappaas-nodes`).
+- **Boundary.** Community code only; no core edits. Proxmox is touched only through `cluster:lxc`, `pct exec` on the node that hosts the container (resolved with `pvesh` across every node in `configuration.json`, `tappaas-nodes`), `pvesh` to read guest status and restore points, and `pvesm free` to delete a restore point.
 - **One LXC per site**, unprivileged, Debian 13 (`debian-13-standard_13.6-1_amd64.tar.zst`). `nesting=1` (the `cluster:lxc` default): with `nesting=0`, systemd 257 boots `degraded` (`tmp.mount`, `run-lock.mount`, `dev-mqueue.mount` fail).
 - **Declarations hold site settings**, not instance JSON (`config/declarations/<site>/website.json`).
   - Per-instance values the platform needs (domain, size, TLS) are passed to `install-module.sh` as `--field value` overrides.
@@ -107,7 +107,7 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
   - The site page runs in this order: header, status and findings, how to update and recent pulls, visitors, last inspection, backups (one radio form, one confirm), what your site gets (folded), danger zone.
   - The Owner column shows for installers.
   - The page text for each inspection rule is in `RULES`; add a rule there when `guest/webhost-inspect.py` gains one.
-- **User menu.** `page()` renders a no-script `<details class="user">` behind the signed-in name (desktop) or avatar (phone): who is signed in, the role (Installer or Site owner) and Log out, which goes to Authentik's `/outpost.goauthentik.io/sign_out` and ends the session. The side menu has Sites, and Administration (Settings, Health) for installers.
+- **User menu.** `page()` renders a no-script `<details class="user">` behind the signed-in name (desktop) or avatar (phone): who is signed in, the role (Installer or Site owner) and Log out, which goes to Authentik's `/outpost.goauthentik.io/sign_out` and ends the session. The side menu has Sites, and Administration (Settings, Health, Security) for installers.
 - **Visitor map.** The home page draws where visitors come from as inline SVG (no script, no image request, so the portal's CSP holds).
   - `guest/portal_geo.py` holds one path per country, the canvas size and a view box per region. `tests/portal/pages/world_map.py --write` generates it from Natural Earth's 50m admin-0 countries (public domain, pinned tag), Miller projection, simplified per country.
   - `?map=world|europe|north-america|south-america|africa|asia|oceania` picks the view and keeps the other query values; an unknown value gives the world.
@@ -137,7 +137,7 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
 - **Deploy tokens.** `webhost-manager site token`, or the portal via `/srv/webhost/portal/tokens/<request>` (taken and removed by the sync), store them in `~/.webhost-tokens/<site>`. `mirrors_sync` copies them to `/etc/webhost/tokens/` (0640, group `webhost-mirror`), and the mirror sends one as `http.<host>.extraHeader` through the environment, never on a command line.
 - **Alert.** A block logs `inspection-blocked site=… rules=…`, matched by an alert rule on the webhost container (capture `site`).
 - **Scheduled scan.** `guest/webhost-rescan.sh` (`tappaas-webhost-rescan.timer`, user `webhost-mirror`, on the schedule `security.scanEvery` sets: a drop-in `schedule.conf` written by `webhost_scan_schedule` at install, update and when Settings changes it; daily 05:30 by default; after publishing, the mirror appends the site to `/srv/webhost/inspect/.rescan-queue`, which `tappaas-webhost-rescan-queue.path` hands to `webhost-rescan --queue`, outside the mirror's loop) exports each site's served revision and runs `webhost-inspect --vulns <dir> <runtime> <accepted> <sbom>`: dependencies only, written to `/srv/webhost/inspect/<site>.vulns.json` (`scanned`, `reason`, `packages`, `findings`, `critical`, `high`, `other`, `accepted`). A critical advisory not in the previous file logs `vulnerability-found site=… ids=…`.
-- **Browser libraries.** `webhost-inspect` loads RetireJS's `jsrepository-v4.json` from `/var/lib/webhost/` (fetched by `install.sh` on every install and update; kept when a fetch fails), compiles each library's `filename`, `uri` and `filecontent` patterns (`§§version§§` → `[0-9][0-9.a-z_\-]+`) and its `hashes`, and matches `.js` files and the `<script src>` addresses of pages; `package@version` on npm CDNs maps through the library's `npmname`. Versions compare as RetireJS does (`at_or_above`). Findings are grouped per library version with every place it is used (`files`). They always `warn`, at inspection and in the scheduled scan; a critical one is counted with the high findings and raises no alert.
+- **Browser libraries.** `webhost-inspect` loads RetireJS's database, `/var/lib/webhost/jsrepository.json` (fetched by `install.sh` on every install and update; kept when a fetch fails), compiles each library's `filename`, `uri` and `filecontent` patterns (`§§version§§` → `[0-9][0-9.a-z_\-]+`) and its `hashes`, and matches `.js` files and the `<script src>` addresses of pages; `package@version` on npm CDNs maps through the library's `npmname`. Versions compare as RetireJS does (`at_or_above`). Findings are grouped per library version with every place it is used (`files`). They always `warn`, at inspection and in the scheduled scan; a critical one is counted with the high findings and raises no alert.
 - **SBOM.** The same run writes `/srv/webhost/inspect/<site>.sbom.json` (OSV-Scanner, CycloneDX 1.5) for the lockfiles, adds a component per browser library version, and removes the file when there is neither. The portal serves it at `/sites/<site>/sbom` to the owner and installers.
 - **Portal.** `guest/portal_security.py`: the Security page, the Health card, the site page's Dependencies card and the home page's "vulnerable" row.
 - **Ingest.** `guest/webhost-ingest.py` builds a site's repository from uploaded packages (`.zip`, `.tgz`, `.tar.gz`, up to the portal's upload limit `portal.maxUploadMb`, default 100 MB) for sites with `source.upload: true`. It refuses absolute paths, `..`, links out of the package, device files, and more than 2 GB or 50,000 files; each upload becomes a commit the mirror inspects.
@@ -149,7 +149,7 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
 
 ## Site state
 
-- `portal_sites` reads each guest's real status once per sync (`pvesh get /cluster/resources` from the first node that answers). A site whose config carries the platform's `suspended` mark but whose guest runs is shown as live with `recorded_suspended` (started outside `module-manager resume`, so the nightly update skips it; installers see it under Needs a person). A guest stopped without the mark is `stopped`. When no node answers, the mark decides as before.
+- `portal_sites` reads each guest's real status once per sync (`pvesh get /cluster/resources` from the first node that answers). A site whose config carries the platform's `suspended` mark but whose guest runs is shown as live with `recorded_suspended` (started outside `module-manager resume`, so the nightly update skips it; installers see it under Needs a person). A guest stopped without the mark is `stopped`. When no node answers, the recorded mark decides.
 
 ## Backup and restore
 
@@ -201,7 +201,7 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
 
 ## Administration
 
-`guest/portal_admin.py` serves `/admin/settings` and `/admin/health` to members of `admin_groups` only (other users get the 403 page; `page(admin=True)` adds the Administration menu group).
+`guest/portal_admin.py` serves `/admin/settings` and `/admin/health`, and `guest/portal_security.py` `/admin/security`, to members of `admin_groups` only (other users get the 403 page; `page(admin=True)` adds the Administration menu group).
 
 ### Settings
 
@@ -279,7 +279,7 @@ tests/          unit.sh crawlers.sh portal/ (unit tests; pages/ holds the page t
 
 | Suite | Needs | Covers |
 |---|---|---|
-| `tests/unit.sh` | nothing | declaration validation, CSP rules, Caddyfile rendering, the certificate rule, release and rollback, the journal client (apt cache pass-through), the egress rules, the repo mirror, custom template rules, `options.analytics` validation, the `/_a/` route (absent unless asked), the site agent's `tag_pages` and `db_init`, and a "portal pages" section running `tests/portal/test_*.py` (core, home, site, new, request, analytics, admin, retention: pull times, backup label against restored point, the step a failed schema stops at, a blocked pull listed, the Settings and Health pages, retention) |
+| `tests/unit.sh` | nothing | declaration validation, CSP rules, Caddyfile rendering, the certificate rule, release and rollback, the journal client (apt cache pass-through), the egress rules, the repo mirror, custom template rules, `options.analytics` validation, the `/_a/` route (absent unless asked), the site agent's `tag_pages` and `db_init`, and a "portal pages" section running `tests/portal/test_*.py` (core, home, site, new, request, analytics, admin, retention, security) |
 | `tests/crawlers.sh` | nothing | the crawler list, policies, Caddy rules (every refusal excludes `/robots.txt`), `robots.txt`, range refresh and log statistics; also run by `tests/unit.sh` |
 | `manager/webhost-manager/test.sh` | nothing | the declaration schema, `--help --json` |
 | `tests/e2e.sh <public-repo.git>` | a cluster with `webhost` | static and WordPress sites: install, update, restart, media, the journal and a heartbeat line reaching Loki, content changes, snapshots and egress (a corrupted cached `.deb` is refused), the delete guard |

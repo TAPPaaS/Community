@@ -15,7 +15,7 @@ Primary audience: TAPPaaS admin.
 
 This creates the webhost container, in about four minutes.
 
-Each night the update also keeps one small test site for each kind of site you run (`canary-static`, `canary-php`, `canary-node`, `canary-python`), on the heaviest template you use for it. A new night's packages are tried on it before any real site gets them. It is created the night after the first site of that kind, removed when the last one goes, stays stopped except during the test, and needs no attention. With only static sites there is one: `canary-static`. Canaries are rebuilt from their config, so they are not backed up.
+Each night the update also keeps one small test site for each kind of site you run (`canary-static`, `canary-php`, `canary-node`, `canary-python`), on the heaviest template you use for it. A new night's packages are tried on it before any real site gets them. It is created the night after the first site of that kind, removed when the last one goes, stays stopped except during the test, and needs no attention. With only static sites there is one: `canary-static`. Canaries are rebuilt from their config, so they are not backed up. The README's Package updates and canaries draws the whole path.
 
 The install links the manager into `/home/tappaas/bin`; call it as `webhost-manager`.
 
@@ -34,7 +34,7 @@ Write the site's declaration, for example `blog.json`:
 
     webhost-manager site add blog blog.json
 
-Add `"environment": "<name>"` (or `--environment <name>` to `site add`) to create the site in another TAPPaaS environment than the default; its domain should then lie under that environment's domains or be a domain of your own. The site is created and live in about two minutes. `public.zones: ["internet"]` makes it public; leave it out to reach the site only from your own zones. Every field is described in [website/declarations.schema.json](./website/declarations.schema.json); [examples/](./examples/) has a static site and a WordPress site.
+Add `"environment": "<name>"` (or `--environment <name>` to `site add`) to create the site in another TAPPaaS environment than the default; its domain should then lie under that environment's domains or be a domain of your own. The site is created and live in two to three minutes. `public.zones: ["internet"]` makes it public; leave it out to reach the site only from your own zones. Every field is described in [website/declarations.schema.json](./website/declarations.schema.json); [examples/](./examples/) has a static site and a WordPress site.
 
 ## Site portal
 
@@ -49,7 +49,7 @@ Add each person:
     identity-manager user modify <user> --add-groups webhost
 
 - Members of `webhost` see only their own sites, at most 10 (Settings changes the limit).
-- Members of `installer` see and manage every site, and get the Administration pages (Settings, Health).
+- Members of `installer` see and manage every site, and get the Administration pages (Settings, Health, Security).
 - A new site's address defaults to `<name>.<domain>`; the person may tick "public on the internet", or use a domain of their own. With several environments the form lists the domains by environment; installers choose which groups may use which environment under Settings, Environments.
 - The largest upload is 100 MB by default (`portal.maxUploadMb`, Settings, Limits).
 - The request page shows the result, the steps, a plain-language log and, only under "Show technical log", the full log. A failed create can be tried again from there; if it used an access token or a package, the form opens instead and asks for them again.
@@ -71,7 +71,7 @@ The site page has a Backups card and the home page lists deleted sites; restorin
 
 - An owner turns analytics on from the site page in the portal, or you set `options.analytics: true` in the declaration (`webhost-manager site modify <site> --set options.analytics=true`). The change reloads only the site's web server; no site update or restart. Static and PHP sites get the script line from webhost; Node and Python owners add it themselves (the site page says how). Numbers are on the portal's home page and each site's analytics page.
 - The first site that turns it on builds Umami from nixpkgs on the mothership (needs `nix`) and copies it into the webhost container, which takes a few minutes. When the last site turns it off the service stops; the data stays. `webhost-manager analytics sync` applies the current state by hand; install and update run it too.
-- Umami listens on `127.0.0.1:3000` inside the webhost container only. For its admin pages, open a tunnel from inside that container; the admin login is in `/etc/webhost/umami-admin.json`.
+- Umami listens on `127.0.0.1:3000` inside the webhost container only. It is not published: its admin pages are reachable from inside that container only (`pct enter` on its node). The admin login is in `/etc/webhost/umami-admin.json`.
 - Files in the container: `/etc/webhost/umami.env`, `/etc/webhost/umami-admin.json` (both 0600), `/etc/webhost/portal-umami.json` (the portal's view-only account, 0640), `/etc/webhost/analytics-sites.json` (site to Umami website). Service: `webhost-analytics.service`.
 - A nightly dump (01:30) goes to `/srv/webhost/analytics/backup`, the last 14 kept, so the container's backup holds a consistent copy.
 - Visit data is kept forever by default. `retention.analyticsMonths` (Settings, Retention) keeps a number of months instead; a daily clean-up (03:40) in the container deletes older visits.
@@ -206,7 +206,7 @@ To accept a finding on purpose, add `inspection.accept` to the site's entry in t
 Accepted findings are shown as "accepted". Uploaded packages are also refused if they contain absolute paths, `..`, links out of the package, device files, or more than 2 GB or 50,000 files.
 
 **A portal request fails with "<tool> not found on PATH".**
-The sync service needs `~/bin` on its `PATH`; `install.sh` sets it. The service runs the manager through `bash`, so a checkout without executable bits does not stop it. Re-run the webhost install or update, then `systemctl --user daemon-reload` and `systemctl --user restart webhost-portal-sync.timer`.
+The sync service needs `~/bin` on its `PATH`; `install.sh` sets it. Re-run the webhost install or update, then `systemctl --user daemon-reload` and `systemctl --user restart webhost-portal-sync.timer`.
 
 **Restore a site.**
 `webhost-manager site backups <site>` lists restore points; `webhost-manager site restore <site> [--backup ID]` restores it, also after a delete. Changes after the backup are lost. `tests/e2e-restore.sh` exercises it.

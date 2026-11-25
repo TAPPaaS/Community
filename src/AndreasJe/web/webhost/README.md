@@ -8,9 +8,9 @@ Websites on TAPPaaS: each site in its own locked-down container, published by pu
 
 **Why webhost**
 
-- **Safe by default, without being an expert.** Every release is inspected before it goes live, every package update is tried on a test site first, and each site is isolated: its own container, no SSH, no outbound internet.
+- **Safe by default, without being an expert.** Every release is inspected before it goes live, every package update is tried on a test site first, and each site is isolated: its own container, no SSH, and no connections out to the internet beyond what its template lists.
 - **You know what your sites run.** Every release has an SBOM, and live releases are scanned again on a schedule for known vulnerabilities in their dependencies and browser libraries.
-- **Private by design.** Cookie-free analytics, crawler and AI-training control per site, and everything on your own hardware.
+- **Private by design.** Cookie-free analytics, crawler and AI-training control per site, and your sites and their data stay on your own cluster.
 - **It looks after itself.** Logs and backups are kept within limits, and the Health and Security pages show what is in order and what needs a person.
 
 | Version | Status | Maintainer | Stack |
@@ -42,7 +42,7 @@ The same is possible without the portal: `webhost-manager site add <site> <decla
 | Publishing by `git push` | your git host | live within about two minutes; a release that does not answer is rolled back |
 | A database per site (MariaDB, PostgreSQL or MongoDB) | the site itself, on loopback | `DATABASE_URL` in the site's environment |
 | Nightly updates, tested first | — | each night's packages are tried on a test site for each runtime you use before any real site gets them |
-| Every release inspected | — | a release with server code in a static site, a web shell, a leaked secret or a critical known vulnerability never goes live; the site keeps its last good release |
+| Every release inspected | — | a release with server code in a static site, a web shell, a leaked secret or a critical known vulnerability is held back; the site keeps its last good release |
 | Scheduled vulnerability scan and SBOM | the site portal | every live release is scanned again on a schedule (daily by default); a newly known critical vulnerability shows up and raises an alert; an SBOM per release; see Security |
 | One place to manage every site | the TAPPaaS mothership | `webhost-manager site add / list / show / modify / quarantine / release / delete` |
 | Restore | the TAPPaaS mothership | `webhost-manager site backups <site>`, `site restore <site> [--backup ID]`; also for a deleted site |
@@ -176,7 +176,7 @@ In the site's declaration:
 
 Three layers keep sites patched and their releases known:
 
-- **Operating system and runtimes.** Sites install Debian packages, security updates included, from a dated snapshot. Each night a newer snapshot is tried on a canary (a stopped test site on the heaviest template in use for its runtime) and promoted only if its tests pass; sites then take it in their own update. A security fix typically reaches sites within a day or two, and only after a test site ran it. A failed canary keeps the old snapshot and raises an alert.
+- **Operating system and runtimes.** Sites install Debian packages, security updates included, from a dated snapshot. Each night a newer snapshot is tried on a canary (a stopped test site on the heaviest template in use for its runtime) and promoted only if its tests pass; sites then take it in their own update. A security fix typically reaches sites within a day or two, and only after a test site ran it. A failed canary keeps the old snapshot and raises an alert. See Package updates and canaries.
 - **Every new release.** Inspected before it can go live: a dependency with a known critical vulnerability (CVSS 9 or higher, OSV-Scanner over the lockfiles) blocks it, as do web shells, leaked secrets and server code in a static site. A browser library with a known vulnerability (old jQuery, Bootstrap…) only warns.
 - **Every live release, on a schedule.** Each live release's dependencies and browser libraries are scanned again against current vulnerability data: daily at 05:30 by default, or every 6 or 12 hours, or weekly (Settings, Vulnerability scan). A newly known critical vulnerability does not stop the site: it shows on the site's page, under Needs a person and on Administration, Security, and raises an alert (`vulnerability-found`). Owners update the dependency and release again, or accept the advisory with `inspection.accept`.
 
@@ -194,9 +194,33 @@ Each live release has an SBOM (CycloneDX 1.5) listing everything it uses: lockfi
 
 <img src="docs/screenshots/security.png" alt="Administration, Security: a summary line, every live release with its findings grouped per library version, its SBOM, and what is covered" width="100%">
 
+## Package updates and canaries
+
+A package update can break a site, and leaving packages alone leaves sites unpatched. webhost does neither blindly: every night's packages are first tried on a test site that is built like yours, and reach real sites only when that test passes.
+
+```mermaid
+flowchart TD
+    A["Tonight's candidate:<br>a newer Debian snapshot and<br>the latest pinned components"] --> B["The runtime's canary is started<br>and updated to the candidate"]
+    B --> C{"The canary's<br>tests pass?"}
+    C -- no --> E["The old packages stay for every site<br>alert: canary-failed"]
+    C -- yes --> D["The candidate becomes<br>the runtime's lock"]
+    D --> F["Sites upgrade to the lock,<br>one after another, in their own update"]
+    F --> G{"A site fails<br>to upgrade?"}
+    G -- no --> H["Every site of the runtime<br>runs the tested packages"]
+    G -- yes --> I["The sites after it keep the old packages<br>alert: update-wave-halted"]
+```
+
+- **What a canary is.** A site of webhost's own, one for each runtime in use: `canary-static`, `canary-php`, `canary-node`, `canary-python`. It serves the module's test content, is not open to the internet and stays stopped except during its test.
+- **How it is built.** By the same install as a real site, on the heaviest template in use for its runtime (WordPress before a plain PHP app, an app with a database before one without), so it has the packages, database and pinned components your sites have. The first update after a site of a runtime exists creates it, a heavier template in use rebuilds it, and it is removed when the last site of that runtime goes.
+- **What is tested.** A candidate is the newest Debian snapshot (the archive and its security updates at one timestamp) with the latest WordPress, wp-cli and Percona Server for MongoDB where a site uses them. A new candidate is taken when the current packages are older than 20 hours (`snapshotRefresh`). The canary is updated to it and runs the same tests as a site: it answers, its services run, the database opens with the site's credentials, and the lockdown (only port 80, the outbound filter) still holds.
+- **What sites get.** Only a candidate that passed, recorded as the runtime's lock. Sites upgrade to the lock in their own update; the first one that fails stops the rest from taking that lock, and a newer lock that passes clears the halt.
+- **How long a fix takes.** A Debian security fix reaches sites within about one to two days. No passing candidate for two days raises `snapshot-stale`.
+- **What it costs.** The disk of one stopped container for each runtime in use, and its CPU and memory during the test. Canaries are rebuilt from their config and are not backed up.
+- **Its limit.** A defect that the canary's tests do not exercise can still reach sites; the halt after the first failing site is the second line.
+
 ## Crawlers
 
-- Every site's access log names the known crawlers that visit, in a `crawler` field (`<id>:verified`, `claimed` or `unverified`). Crawlers do not run the analytics tracker, so they are not in the visitor numbers; the site page shows them for the last 7 days: each verified, not who it says or not verifiable, with requests, refusals, top pages and whether it read `robots.txt`.
+- Every site's access log names the known crawlers that visit, in a `crawler` field (`<id>:verified`, `claimed` or `unverified`). Crawlers do not run the analytics tracker, so they are not in the visitor numbers; the site page shows them for the last 7 days: each marked as verified, not who it claims to be, or not verifiable, with requests, refusals, top pages and whether it read `robots.txt`.
 - **Verified**: the request came from addresses the operator publishes, fetched less than 7 days ago. A crawler that claims a known name from outside those addresses is refused (403), whatever the policy. Operators that publish no addresses cannot be verified and are never refused as impostors.
 - `options.crawlers`, set in the portal or with `webhost-manager site modify <site> --set options.crawlers=no-training`:
 
@@ -260,7 +284,7 @@ Only what your sites need. Everything else is added when the first site that nee
 | …plus visitor analytics | the webhost container also runs Umami and PostgreSQL, while a site has analytics on |
 | …plus a Node.js or Python app | that site has Node.js or Python, and its database if its preset has one |
 
-PHP, Node.js, Python, databases and WordPress exist only inside the sites that use them. The webhost container never runs them.
+The runtimes of sites (PHP, Node.js, Python), their databases and WordPress exist only inside the sites that use them. The webhost container runs its own services only.
 
 ## What is not included
 
@@ -317,7 +341,7 @@ steps:
       - git push -f "https://ci:$${TOKEN}@$${CI_REPO_CLONE_URL#https://}" release
 ```
 
-The `check` step scans your own code for common security mistakes (input passed unchecked into SQL, pages or shell commands; weak password hashing; secrets in the code) and stops the pipeline on a finding, so nothing reaches the release branch until it is fixed or marked as a false positive. It fetches its rules from the Semgrep registry; [Opengrep](https://github.com/opengrep/opengrep) is an open-source alternative with the same command line. webhost itself does not scan your code (see What is not included).
+The `check` step scans your own code for common security mistakes and stops the pipeline on a finding, so nothing reaches the release branch until it is fixed or marked as a false positive. It fetches its rules from the Semgrep registry; [Opengrep](https://github.com/opengrep/opengrep) is an open-source alternative with the same command line. webhost itself does not scan your code (see What is not included).
 
 ### Private repositories
 
@@ -328,6 +352,12 @@ webhost-manager site token <site>     # prompts; empty input removes it
 ```
 
 The token is `<token>` or `<user>:<token>` (a bare token is sent as user `x-access-token`, which Forgejo, Gitea and GitHub accept; GitLab deploy tokens need their user). It is kept in `~/.webhost-tokens/` on the mothership, readable only there, and given to the webhost container's mirror alone, as an `Authorization` header for the repository's host. Sites never see it, and the portal keeps no copy.
+
+## License
+
+webhost is licensed under the Mozilla Public License 2.0 ([LICENSE](./LICENSE)). The portal's world map uses country outlines from Natural Earth (public domain).
+
+It installs other software from its own sources and does not ship it: Debian packages, Caddy (Apache-2.0), OSV-Scanner (Apache-2.0), RetireJS's vulnerability data (Apache-2.0), Umami (MIT), and for the sites that use them WordPress (GPL-2.0-or-later), wp-cli (MIT) and Percona Server for MongoDB (SSPL).
 
 ## Learn more
 
