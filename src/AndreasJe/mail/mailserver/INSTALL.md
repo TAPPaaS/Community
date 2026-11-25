@@ -1,6 +1,22 @@
 # Installing mailserver
 
+Terms (mothership, satellite, zone, pinhole, outpost, environment) are explained in the [README](README.md#terms).
+
 ## Before you start
+
+What you need, and what you do by hand:
+
+| Need | Notes |
+|---|---|
+| Authentik, the platform's identity module | Installed on the site. Its API credential `~/.authentik-credentials.txt` on the mothership is the platform's own; the update uses it |
+| A domain you control, and its DNS host | Check the domain and address first (next section) |
+| A public address that may carry mail | The site's own, or a satellite with the `mail-relay` role. Reverse DNS of the address is set at the address's provider, to `mail.<mailDomain>` |
+| `~/secrets/mailserver-dns.env` | Optional. `CF_DNS_API_TOKEN=...` for publishing the records at Cloudflare, the only DNS host `lib/dns-records.sh publish` supports |
+| `~/secrets/mailserver-acme-dns.env` | The credential for the certificate challenge, in [lego](https://go-acme.github.io/lego/dns/)'s format for your DNS host |
+| DNSSEC at the DNS host, and the DS record at the registrar | Only if you want DANE. The module publishes the DANE record in a signed zone |
+| Zone permission | The mail server's zone must take pinholes from the client zones and from Nextcloud's zone. The update says which command allows one, and opens nothing until it is allowed |
+| Users | Members of the Authentik group `mail-users`. Their e-mail address in Authentik is at the mail domain; the update fills in an empty one |
+| Nextcloud, optional | For the webmail: the Mail app installed, and user ids that are the Authentik user names |
 
 Mail only works from a domain and an address that other mail servers accept.
 Check both before you buy or rent anything you cannot change:
@@ -10,28 +26,37 @@ lib/preflight.sh <mail-domain> <public-ipv4> [--via root@<satellite-address>]
 ```
 
 It changes nothing and ends with one of three answers: ready, fixable (it says
-how), or pick another domain or address. What it looks for:
+how), or pick another domain or address. `--via` tests outbound port 25 from
+the satellite instead of from this site. What it looks for:
 
 - **A domain you registered yourself.** A name under a suffix shared with
   other customers shares their reputation; when the suffix is blocklisted, so
-  is your name.
-  The mail domain may be the site's own domain. Clients on the site's own
-  network can use `mail.<domain>` once the site runs the release with
-  TAPPaaS issue #964: the module then sets `natDomain`, and mail programs in
-  the site's client zones reach the server directly, with the same settings
-  as outside. `clientZones` limits that to the zones you name, or closes it.
+  is your name. The mail domain may be the site's own domain.
 - **An address that is not blocklisted.** A new server's address may carry an
-  earlier tenant's reputation. Check it the day you get it: most providers give
-  a new one while the server is new.
+  earlier tenant's reputation. Check it the day you get it.
 - **Reverse DNS you can set**, to `mail.<mail-domain>`, at the address's provider.
 - **Outbound port 25.** Many providers block it on new accounts and open it on
   request; a home connection usually blocks it for good, and mail then leaves
-  through a `mail-relay` satellite.
+  through a satellite.
 
-Installing does not need any of this: the server can be built and tested at
-home first. Publishing its DNS records is the step that makes it public: it
-happens once the DNS host's token is on the mothership, and it refuses a
-blocklisted domain or address.
+Installing does not need any of this: the server can be built and tested
+inside the site first. Publishing its DNS records is the step that makes it
+public. It happens once the DNS host's token is on the mothership, and it
+refuses a blocklisted domain or address.
+
+## Setting the module's fields
+
+The module's own fields (`fields.json`) are not set with `module-manager modify`.
+Set one with `set-field.sh` in the module's directory, which writes it into the
+installed config and keeps the file's owner and mode, then apply it:
+
+```bash
+./set-field.sh <field> <value>        # true, false, a number, text, or JSON such as '["home"]'
+./set-field.sh <field> --unset        # back to the default
+module-manager update mailserver
+```
+
+The other examples below use this.
 
 ## Install
 
@@ -42,41 +67,54 @@ module-manager add mailserver
 `--node` and `--memory` place and size the VM. 2048 MB is enough without
 ClamAV; with it, use 4096.
 
-## Public ports: direct or through a satellite
+## Public ports: through a satellite or direct
 
-The module declares its mail ports (25, 465, 587, 993) and outbound SMTP. Where
-they are opened is the site's choice:
+The module declares its mail ports (25, 465, 587, 993) and outbound SMTP, and
+ships with `natVia` set to `satellite`: installing it opens nothing to the
+internet. It is installed and testable inside the site until you choose how it
+is reached.
 
-- **Direct**, on a site whose own address can do mail: nothing to do, the ports
-  are forwarded on the WAN.
-- **Through a `mail-relay` satellite**, on a home connection: mark the module
-  *before* it is installed or updated, so its ports never open on the home line,
+- **Through a satellite**, where the site's connection cannot carry mail: add
+  the TAPPaaS `satellite` module with the role `mail-relay`, naming this module
+  (TAPPaaS satellite INSTALL.md, "Mail through the satellite"). Its tunnel then
+  carries the ports and outbound port 25. The order does not matter: without a
+  satellite that names it, the module has no public ports.
+- **Direct**, on a site whose own address can carry mail: open the ports there.
 
   ```bash
-  module-manager modify mailserver --set natVia=satellite
+  module-manager modify mailserver --set natVia=wan
   ```
 
-  then add the satellite naming it (TAPPaaS satellite INSTALL.md, "Mail through
-  the satellite"). Until a satellite carries it the module is held: installed
-  and testable at home, with no public ports.
+  This setup is built but has not been run end to end. The public address is
+  not stored anywhere, so set it in the environment of `module-manager update`,
+  `lib/dns-records.sh` and `./test.sh`: `MAILSERVER_PUBLIC_IP=<public-address>`.
 
 ## The mail domain: certificate and DNS records
 
-1. Set the fields in `/home/tappaas/config/mailserver.json`:
+1. Set the fields:
 
    | Field | Value |
    |---|---|
    | `mailDomain` | The domain, e.g. `example.org`; the server is `mail.example.org` |
-   | `acmeDnsProvider` | The [lego](https://go-acme.github.io/lego/dns/) name of the DNS host that takes the certificate challenge |
-   | `dnsHost` | `cloudflare`, for publishing the records. With any other DNS host, set by hand what `lib/dns-records.sh print` shows |
+   | `postmasterTarget` | The mailbox that receives `postmaster@` and `abuse@`, DMARC and TLS-RPT reports and the certificate authority's notices. Set it: without it those addresses do not exist |
+   | `acmeDnsProvider` | The lego name of the DNS host that takes the certificate challenge; default `desec`, so set it to your own |
+   | `dnsHost` | `cloudflare`, the only host `lib/dns-records.sh publish` supports. With another DNS host, set by hand what `lib/dns-records.sh print` shows |
    | `acmeChallengeAlias` | Optional, see below |
+
+   ```bash
+   ./set-field.sh mailDomain example.org
+   ./set-field.sh postmasterTarget admin@example.org
+   ./set-field.sh acmeDnsProvider cloudflare
+   ./set-field.sh dnsHost cloudflare
+   ```
 
 2. Put the credentials on the mothership, mode 0600:
 
    - `~/secrets/mailserver-acme-dns.env`: lego's variables for `acmeDnsProvider`.
      This one is copied to the mail VM.
    - `~/secrets/mailserver-dns.env`: `CF_DNS_API_TOKEN=...` for `dnsHost`
-     `cloudflare` (a token for that zone, DNS edit). It stays on the mothership.
+     `cloudflare`: a token for that zone with Zone:Read and DNS:Edit. It stays
+     on the mothership.
 
 3. Apply:
 
@@ -92,17 +130,19 @@ they are opened is the site's choice:
    later with `lib/dns-records.sh publish mailserver`, or by another update.
 
    In a DNSSEC-signed zone `publish` also writes the DANE record (TLSA) of the
-   server's key, so other mail servers can verify they reach yours. The key is
-   kept across certificate renewals. A record that no longer matches the key
-   makes servers that verify DANE (Microsoft 365 among them) hold their mail
-   back, so after a rebuild of the VM `module-manager update` publishes the
-   new one; with a DNS host `publish` does not know, set it by hand from
-   `lib/dns-records.sh print`. Test F9 fails when the two differ.
+   server's key, so other mail servers can verify they reach yours. Signing
+   the zone and the DS record at the registrar are your steps. The key is kept
+   across certificate renewals. A record that no longer matches the key makes
+   servers that verify DANE hold their mail back, so after a rebuild of the VM
+   `module-manager update` publishes the new one; with a DNS host `publish`
+   does not know, set it by hand from `lib/dns-records.sh print`. Check F9 of
+   `test.sh` fails when the two differ.
 
    Publishing refuses a blocklisted domain or address, and stops at records
    that contradict its own (another MX, a second SPF or DMARC): an update
    never removes those. Run `lib/dns-records.sh publish mailserver --replace`
-   yourself to remove them, when the domain's mail is to move here. The checks for certificate and DNS records fail until the last step.
+   yourself to remove them, when the domain's mail is to move here. The checks
+   for certificate and DNS records fail until the last step.
 
 4. Set the reverse DNS of the public address to `mail.<mailDomain>` at the
    address's provider, then compare with public DNS:
@@ -114,12 +154,12 @@ they are opened is the site's choice:
 **MTA-STS.** With a mail domain set, the module publishes its policy through
 the site's proxy as `https://mta-sts.<mailDomain>/.well-known/mta-sts.txt`, and
 `publish` adds the `_mta-sts` record once the file can be read there. Mail
-servers that honour it (Gmail, Microsoft 365) then deliver only over verified
-TLS. Under the site's own domain nothing more is needed. A mail domain outside
-the site's domain needs a public record for `mta-sts.<mailDomain>` pointing at
-the site, and a certificate for it (`proxyTls`, see network:proxy); this case
-has not been verified. `mtaStsMode` set to `testing` makes senders report
-instead of refuse; `none` publishes nothing.
+servers that honour it deliver only over verified TLS. Under the site's own
+domain nothing more is needed. A mail domain outside the site's domain needs a
+public record for `mta-sts.<mailDomain>` pointing at the site, and a
+certificate for it (`proxyTls`, see network:proxy); this case has not been
+tested. `mtaStsMode` set to `testing` makes senders report instead of refuse;
+`none` publishes nothing.
 
 **Keeping the DNS credential off the mail VM.** Most DNS hosts only issue
 credentials that can change the whole zone. With `acmeChallengeAlias` set to a
@@ -128,58 +168,77 @@ name in another zone kept for this purpose (e.g.
 that name by CNAME: `acmeDnsProvider` and its credential are that other zone's,
 and the mail VM holds nothing that can change the mail domain's records.
 
+**Inside the site.** The update sets `natDomain`, so `mail.<mailDomain>` leads
+to the mail VM from inside the site. Mail programs in the site's client zones
+use the same settings inside and outside. `clientZones` limits that to the
+zones you name, or closes it with `[]`. A client zone the mail server's zone
+takes no openings from goes through the public address; the update names such
+zones and prints the command that allows one:
+
+```bash
+network-manager modify <mail-zone> --set pinhole-allowed-from=<current list>,<zone>
+module-manager update mailserver
+```
+
 ## Webmail: Nextcloud
 
 Where the site has a `nextcloud` module, the update opens a pinhole from that
 VM alone to the mail server: IMAP (993), sending (465, 587) and ManageSieve
 (4190) for filters and vacation replies. ManageSieve runs only then and never
-faces the internet. `clientModules` names other modules, or closes it with an
-empty list.
+faces the internet. `clientModules` names other modules, or closes it with `[]`.
 
-The mail server's zone must accept pinholes from Nextcloud's zone. Where it
-does not, the update opens nothing and prints the command that allows it:
+What must hold:
 
-```bash
-network-manager modify <mail-zone> --set pinhole-allowed-from=<current list>,<nextcloud-zone>
-module-manager update mailserver
-```
+- The mail server's zone accepts pinholes from Nextcloud's zone. Where it does
+  not, the update opens nothing and prints the command shown above.
+- The Mail app is installed in Nextcloud. Without it the update does nothing there.
+- Nextcloud's user ids are the Authentik user names, which is how the Nextcloud
+  module sets up a new site. Where they are not, the update says so and leaves
+  the accounts to the users.
 
-The same update sets up Nextcloud's Mail app. A member of the mail group finds
-the mail account ready on opening Mail, with filters and the autoresponder
-working and no password to enter.
+What the update does on Nextcloud. It connects from the mothership over SSH as
+`tappaas` and uses `sudo`, `nextcloud-occ` and a database read for the Mail
+app's settings and stored password. It creates a temporary administrator token
+named `tappaas-mailserver` for the call to the Mail app's own interface on
+127.0.0.1 and removes it at the end. It then sets the Mail app's provisioning
+for the mail domain, and gives each mail account the login described below.
+When it rotates the password it sets the new one on existing accounts with
+`occ mail:account:update`, so the password is briefly in a command line on the
+Nextcloud VM.
 
-Nextcloud recognises a member by an e-mail address at the mail domain:
+A member of the mail group finds the mail account ready on opening Mail, with
+filters and the autoresponder working and no password to enter. Nextcloud
+recognises a member by an e-mail address at the mail domain:
 
-- A member with no e-mail address in Authentik gets the mailbox's own,
-  `<username>@<mailDomain>`, from the update.
-- A member whose address in Authentik is somewhere else gets no account by
-  itself. The update names these members; change the address in Authentik, or
-  let them add the account by hand.
-- A member added after the last update gets the account at the first sign-in
-  after the next one. To have it at once, give the address when adding the
-  user: `identity-manager user modify <name> --add-groups mail-users --email <name>@<mailDomain>`.
-
-Nextcloud's user ids must be the Authentik user names, which is how the
-Nextcloud module sets up a new site. Where they are not, the update says so
-and leaves the accounts to the users.
+- No e-mail address in Authentik: the update sets `<username>@<mailDomain>`,
+  and in a Nextcloud that knows the user.
+- An address somewhere else: the member gets no account by itself. The update
+  names these members; change the address in Authentik, or let them add the
+  account by hand.
+- A member added after the last update: give the address when adding the user,
+  and the account is there at the first sign-in:
+  `identity-manager user modify <name> --add-groups mail-users --email <name>@<mailDomain>`.
+  Otherwise the next update fills it in.
 
 For this, Nextcloud gets a login of its own on the mail server that opens any
 mailbox of the mail group. The mail server accepts it from the Nextcloud VM's
-address only and keeps a hash of its password; Nextcloud keeps the password;
-the mothership keeps nothing. Whoever controls the Nextcloud VM can therefore
-read and send as every mailbox ([COMPLIANCE.md](COMPLIANCE.md)). To run
-without that login:
+address only and keeps a hash of its password; Nextcloud's database keeps the
+password (the Mail app stores it there in clear); the mothership keeps
+nothing. Whoever controls the Nextcloud VM can therefore read and send as
+every mailbox ([COMPLIANCE.md](COMPLIANCE.md)). To run without that login:
 
 ```bash
-jq '.webmailLogin = false' /home/tappaas/config/mailserver.json > /tmp/m.json \
-  && mv /tmp/m.json /home/tappaas/config/mailserver.json
+./set-field.sh webmailLogin false
 module-manager update mailserver
 ```
 
-Each user then adds the account in the Mail app by hand: the address, an app
-password, `mail.<mailDomain>` for IMAP (993, SSL/TLS) and SMTP (465, SSL/TLS),
-and under the account's settings the Sieve server: `mail.<mailDomain>`, port
-4190, STARTTLS, the same login.
+Turning the login off, or on again, deletes and recreates the accounts the
+Mail app made; the mail stays on the server. Each user then adds the account
+in the Mail app by hand: the address, an app password, `mail.<mailDomain>` for
+IMAP (993, SSL/TLS) and SMTP (465, SSL/TLS), and under the account's settings
+the Sieve server: `mail.<mailDomain>`, port 4190, STARTTLS, the same login.
+If Nextcloud cannot be reached when you turn the login off, the update removes
+it from the mail server and warns that Nextcloud's own mail settings stay.
 
 ## The site's own notices through the mail server
 
@@ -189,16 +248,21 @@ check `mail-queue` warns about it). Once the mail server sends and receives,
 make the nodes relay through it:
 
 ```bash
-jq '.relaySiteNotices = true' /home/tappaas/config/mailserver.json > /tmp/m.json \
-  && mv /tmp/m.json /home/tappaas/config/mailserver.json
+./set-field.sh relaySiteNotices true
 module-manager update mailserver
 ```
 
 Every update then runs `site-relay.sh` for all nodes of the site (the script
-also takes node names by hand). It creates the service account `site-notify` in the mail group and sets each
-node's Postfix to send through the mail server with that login, over TLS, as
-`site-notify@<mailDomain>`. Where the mail name works from inside the site
-(`natDomain`), the nodes relay to that name and verify its certificate. Test it:
+also takes node names by hand). It creates the service account `site-notify`
+in the mail group with a non-expiring app password. On each node it installs
+the package `libsasl2-modules` where missing (Postfix needs it to log in), and
+sets Postfix to send through the mail server with that login, over TLS, as
+`site-notify@<mailDomain>`: `relayhost`, `/etc/postfix/sasl_passwd` (root only)
+and `sender_canonical`. The original `main.cf` is kept as
+`/etc/postfix/main.cf.before-site-relay`. Where the mail name works from inside
+the site (`natDomain`), the nodes relay to that name and verify its
+certificate; otherwise they relay to `<vmname>.<zone>.internal` with TLS but
+without certificate verification. Test it:
 
 ```bash
 echo test | /home/tappaas/TAPPaaS/src/foundation/tappaas-cicd/scripts/site-notify.sh --subject "Test notice" --what "test notice"
@@ -207,23 +271,17 @@ echo test | /home/tappaas/TAPPaaS/src/foundation/tappaas-cicd/scripts/site-notif
 It must answer "sent to ... through <node>". Notices about the mail server
 itself cannot arrive this way while it is down.
 
+Setting `relaySiteNotices` back to `false` undoes nothing. To undo: on each
+node restore `/etc/postfix/main.cf.before-site-relay`, remove
+`/etc/postfix/sasl_passwd*` and `sender_canonical`, reload Postfix, and delete
+the service account `site-notify` in Authentik.
+
 ## Backup retention
 
-Daily backups kept five weeks (7 daily, 4 weekly). The install sets this
-where the module has no retention yet; change it with
+Daily backups kept five weeks. The update sets this where the module has no
+retention yet; change it with
 `backup-manager modify mailserver --retention <spec>`, and the module keeps
 your value.
-
-## Module fields
-
-Module fields are not accepted as `--<field>` options. Set them in
-`/home/tappaas/config/mailserver.json` after the install, then apply:
-
-```bash
-jq '.virusScanning = true' /home/tappaas/config/mailserver.json > /tmp/m.json \
-  && mv /tmp/m.json /home/tappaas/config/mailserver.json
-module-manager update mailserver
-```
 
 ## Check
 
@@ -231,8 +289,55 @@ module-manager update mailserver
 module-manager test mailserver
 ```
 
-## Remove
+This runs `./test.sh`: checks F (function, hardening, public path), N
+(ManageSieve and the webmail's login) and D (login and mail flow). The ids are
+printed with each result. It creates and removes temporary Authentik users and
+mailboxes (see the [README](README.md#tests)).
+
+## What an update changes outside the mail VM
+
+Each update converges, besides the VM: the Authentik objects for mail login
+(group, bind flow, LDAP provider, application, role, outpost, service account),
+the installed config (`pre-update.sh` rewrites the module's `ingress`, its
+port list, `natDomain`, the MTA-STS proxy route and the outpost image), the
+DNS records at the DNS host (first publication, then the ones the server
+determines), Nextcloud's Mail app, and, with `relaySiteNotices`, the nodes'
+Postfix. Your own `ingress` entries for this module are replaced on every
+update. The full list is in [DESIGN.md](DESIGN.md).
+
+## Updating from an earlier version
+
+A site that ran an earlier version gets on its next update, with no further
+step:
+
+- Openings from the site's client zones (465, 587, 993) and from its Nextcloud
+  (465, 587, 993, 4190), where the mail server's zone takes pinholes from them.
+- The webmail's login on the mail server and in Nextcloud's Mail app, unless
+  `webmailLogin` is `false`, and e-mail addresses filled in for mail-group
+  members who have none.
+- The first publication of DNS records, if the domain has no MX yet and the
+  Cloudflare token file exists.
+
+To stay as before, set `clientZones` and `clientModules` to `[]` and
+`webmailLogin` to `false` first.
+
+## Before you delete the module
 
 ```bash
 module-manager delete mailserver
 ```
+
+removes the VM and its config only. Left behind, to be removed by hand:
+
+- The Authentik objects: group, bind flow and stages, LDAP provider,
+  application, role, outpost, the service accounts `<instance>-bind` and
+  `site-notify` with their tokens.
+- The DNS records at the DNS host.
+- Nextcloud's Mail app settings and the accounts made from them.
+- The nodes' Postfix relay, if `relaySiteNotices` was on: the site's alert
+  mail then goes to a server that is gone. Undo it first (see above).
+- The MTA-STS proxy route.
+- `~/secrets/mailserver-*.env` on the mothership.
+
+Export or delete the mail first: backups keep it for their retention
+([docs/runbooks.md](docs/runbooks.md), mailbox deletion).
