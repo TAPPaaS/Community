@@ -7,6 +7,7 @@
 #   internet; closed while there is no mail domain or mtaStsMode is none
 # - natDomain of network:nat: mail.<mailDomain>, so the name leads to this VM
 #   from inside the site as well (TAPPaaS #964)
+# - ingress: one opening per zone in clientZones, for mail programs inside the site
 # - outpostImage: the LDAP outpost must be the site's Authentik version (SPEC
 #   section 5, test F12), pinned by its digest
 #
@@ -44,6 +45,17 @@ if [[ -f "${CFG}" ]] && grep -q '"natDomain"' "${NAT_FIELDS}" 2>/dev/null; then
         jq --arg d "${want}" 'if $d == "" then del(.config["network:nat"].natDomain) else .config["network:nat"].natDomain = $d end' "${CFG}" > "${tmp}" && cat "${tmp}" > "${CFG}"
         rm -f "${tmp}"
         info "  inside name of the mail server: ${want:-none}"
+    fi
+fi
+
+# Inside openings for mail programs: one rule per zone named in clientZones.
+if [[ -f "${CFG}" ]]; then
+    want="$(jq -c '[(.clientZones // [])[] | {from: ., ports: [465, 587, 993], protocol: "TCP", description: "Mail programs in this zone reach the server directly"}]' "${CFG}")"
+    if [[ "$(jq -c '.ingress // []' "${CFG}")" != "${want}" ]]; then
+        tmp="$(mktemp "${CFG}.XXXXXX")"
+        jq --argjson i "${want}" 'if ($i | length) == 0 then del(.ingress) else .ingress = $i end' "${CFG}" > "${tmp}" && cat "${tmp}" > "${CFG}"
+        rm -f "${tmp}"
+        info "  inside openings for mail programs: $(jq -r '[.[].from] | join(", ") | if . == "" then "none" else . end' <<<"${want}")"
     fi
 fi
 

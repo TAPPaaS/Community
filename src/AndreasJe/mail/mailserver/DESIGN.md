@@ -232,6 +232,7 @@ Set in `/home/tappaas/config/mailserver.json`, then `module-manager update mails
 | `dmarcPolicy` | `quarantine` (default), `reject` or `none` |
 | `mtaStsMode` | `enforce` (default), `testing` or `none` |
 | `dkimSelector` | Selector of the DKIM key; changing it rotates the key |
+| `clientZones` | Zones inside the site whose mail programs reach the server directly; none by default |
 | `acmeDnsProvider` | lego provider for the DNS-01 challenge |
 | `acmeChallengeAlias` | Delegates the challenge to a name in another zone |
 | `dnsHost` | `cloudflare`, for publishing the records |
@@ -245,7 +246,7 @@ Set in `/home/tappaas/config/mailserver.json`, then `module-manager update mails
 
 | Limit | Issue | What changes in the module when it lands |
 |---|---|---|
-| The mail name is unreachable from inside a site whose wildcard DNS covers the domain | #964 | Fixed upstream, not released yet. The foundation gives each published name its own inside DNS entry: with `natDomain` (set by `pre-update.sh`) the mail name leads to the mail VM, and the module's `ingress` opens ports 465, 587 and 993 to the `home` zone. A client in another zone needs that zone in the dmz's `pinhole-allowed-from`. Test F22 checks it |
+| The mail name is unreachable from inside a site whose wildcard DNS covers the domain | #964 | Fixed upstream, not released yet. The foundation gives each published name its own inside DNS entry: with `natDomain` (set by `pre-update.sh`) the mail name leads to the mail VM, and the field `clientZones` names the zones whose mail programs may reach ports 465, 587 and 993. A zone must be in the dmz's `pinhole-allowed-from`. Test F22 checks it |
 | No encryption at rest | #965 | Waits on the foundation (ADR-051). To be designed in the module |
 | The certificate DNS credential sits on the VM (reduced by `acmeChallengeAlias`) | #966 | A foundation certificate service would remove the credential from the VM, and the module would stop copying `acme-dns-credentials.env` |
 | Failed mail logins do not feed the firewall's bans, and the intrusion detection does not inspect the satellite tunnel | #967 | Confirmed by the foundation: CrowdSec bans do apply to traffic through the tunnel, since the real client address is kept. Planned: a module supplies its own log sources for CrowdSec, and failed logins are then banned at the firewall |

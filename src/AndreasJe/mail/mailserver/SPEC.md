@@ -242,6 +242,7 @@ Defaults are the strict choice; each loosening is a field, and `docs/performance
 | `dmarcPolicy` | `quarantine` | Published DMARC policy: `none`, `quarantine` or `reject` |
 | `acmeDnsProvider` | `desec` | lego DNS provider for the DNS-01 challenge |
 | `dnsHost` | as `acmeDnsProvider` | DNS host that `lib/dns-records.sh publish` writes to |
+| `clientZones` | none | Zones inside the site whose mail programs reach ports 465, 587 and 993 directly |
 | `dkimSelector` | `mail` | Selector of the DKIM key. Changing it rotates the key; the old record stays until removed |
 | `mtaStsMode` | `enforce` | MTA-STS policy for inbound mail: `enforce`, `testing` (report only) or `none` |
 | `acmeChallengeAlias` | none | Name in another zone that takes the certificate challenge: `_acme-challenge.mail` is published as a CNAME to it, `acmeDnsProvider`'s credential belongs to that zone, and the VM holds no credential for the mail domain's DNS |
@@ -339,7 +340,7 @@ Alerts go to the site owner through main's notifier, which mails from a Proxmox 
 ### 10.3 Known limitations
 
 - **Home down, or the satellite tunnel down.** Mail cannot be read. Senders retry for days. There is no backup MX.
-- **Site domain as mail domain.** Works from outside. Inside the site, the name `mail.<site domain>` leads to the mail VM once the site runs the release with TAPPaaS issue #964: `network:nat` makes the inside DNS entry from `natDomain`, which `pre-update.sh` sets, and the module's `ingress` opens the client ports to the `home` zone (test F22). At that name the site resolver answers address records only, so the module compares its DNS records against public DNS. Before that release the name leads to the proxy from inside. Do not edit the Unbound zone by hand: two site-wide DNS outages came from attempts.
+- **Site domain as mail domain.** Works from outside. Inside the site, the name `mail.<site domain>` leads to the mail VM once the site runs the release with TAPPaaS issue #964: `network:nat` makes the inside DNS entry from `natDomain`, which `pre-update.sh` sets, and `clientZones` names the zones whose mail programs may reach the client ports (test F22). At that name the site resolver answers address records only, so the module compares its DNS records against public DNS. Before that release the name leads to the proxy from inside. Do not edit the Unbound zone by hand: two site-wide DNS outages came from attempts.
 - **Console.** The module gets the standard page. A tailored section needs a manager verb in foundation, so it is a later proposal.
 
 ## 11. Security: risk register

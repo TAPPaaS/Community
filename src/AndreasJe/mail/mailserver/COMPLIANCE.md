@@ -44,6 +44,7 @@ Set a field in `/home/tappaas/config/mailserver.json` and run `module-manager up
 | `acmeChallengeAlias` | none | Unset: the certificate challenge is written in the mail domain's zone, so the VM holds a credential that can change that zone | A name in another zone kept for this | Nothing in security: the VM's credential then reaches only the challenge zone. It needs one more zone |
 | `acmeDnsProvider` | `desec` | The DNS host that takes the challenge. The credential is on the VM, limited to that zone where the host allows | Any lego provider | Some hosts issue only credentials that reach every record of the account |
 | `dnsHost` | as `acmeDnsProvider` | Where `lib/dns-records.sh publish` writes. Its token stays on the mothership | `cloudflare` | With any other DNS host, set by hand what `lib/dns-records.sh print` shows |
+| `clientZones` | none | Nothing inside the site reaches the client ports (465, 587, 993) directly | A list of the site's zones | Each named zone can open connections to the mail VM on those three ports; login is still required |
 | `dkimSelector` | `mail` | The selector of the DKIM key | A new name | Changing it rotates the key; the old record stays in DNS until you remove it |
 | `outpostImage` | Set by `pre-update.sh` | The outpost runs Authentik's version, pinned by digest | A tag | A tag can be moved by its publisher. Not advised |
 | `postmasterTarget` | none | Without it `postmaster@` and `abuse@` do not exist | A mailbox | Set it: reports and abuse notices go there |

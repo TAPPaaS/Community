@@ -102,17 +102,5 @@
       "protocol": "TCP",
       "description": "Outbound SMTP (through the mail-relay satellite where there is one)"
     }
-  ],
-  "ingress": [
-    {
-      "from": "home",
-      "ports": [
-        465,
-        587,
-        993
-      ],
-      "protocol": "TCP",
-      "description": "Mail programs on the site's own client network reach the server directly, by the mail name"
-    }
   ]
 }

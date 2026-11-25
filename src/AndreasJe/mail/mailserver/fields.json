@@ -42,6 +42,12 @@
       "default": "desec",
       "example": "cloudflare"
     },
+    "clientZones": {
+      "description": "Zones of the site whose mail programs reach the server directly on ports 465, 587 and 993, by the mail name. Empty by default: nothing inside the site can reach the client ports until a zone is named. Each zone must exist on the firewall and be in the dmz's pinhole-allowed-from.",
+      "type": "array",
+      "default": [],
+      "example": ["home"]
+    },
     "dkimSelector": {
       "description": "Selector of the DKIM key the server signs with. Changing it rotates the key: the update makes a key under the new selector and publishes its record, and mail already on its way still verifies against the old record, which stays in DNS until you remove it.",
       "type": "string",
