@@ -40,7 +40,7 @@ webhost hosts many small websites on a TAPPaaS installation: static sites, WordP
 
 - Static sites, WordPress, and PHP, Node.js and Python apps, with an optional database (MariaDB, PostgreSQL, MongoDB) per site.
 - Publishing from git (any HTTPS host, private repositories with a deploy token) or from uploaded packages.
-- Release inspection, nightly vulnerability scanning and SBOMs of live releases.
+- Release inspection, scheduled vulnerability scanning and SBOMs of live releases, a platform settings checklist per site.
 - Package supply from Debian snapshots, canary testing and staged rollout.
 - The site portal with its Administration area; the `webhost-manager` CLI.
 - Visitor analytics, crawler visibility and policy, backups, restore, retention and clean-up.

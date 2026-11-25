@@ -181,6 +181,9 @@ The site was started outside the platform's resume (for example in the Proxmox U
 **A live site has a known critical vulnerability (`vulnerability-found`).**
 The webhost container scans every live release's dependencies again on the schedule set under Settings, Vulnerability scan (`security.scanEvery`: `6h`, `12h`, `daily` at 05:30 by default, or `weekly`). A newly published critical advisory does not stop the site; it shows on the site's page, under Needs a person and on Administration, Security. Update the dependency and release again, or accept the advisory with `inspection.accept` in the site's declaration. The details are in `/srv/webhost/inspect/<site>.vulns.json` on the webhost container; run `systemctl start tappaas-webhost-rescan.service` there to scan again at once.
 
+**A site's Platform settings card shows a setting that is off.**
+Every 6 hours each running site is checked against what webhost sets up for its template. A setting that is off was changed inside the container. Run `update-module.sh <site>` on the mothership: it applies the template's settings again; the card follows at the next check.
+
 **A release is blocked (`inspection-blocked`).**
 Every release is inspected before a site can serve it, for portal and operator-created sites alike. A blocked release never goes live; the site keeps its last good release. See the findings and how to fix them on the site's page in the portal, in `/srv/webhost/inspect/<site>.json` on the webhost container (`<site>.history.jsonl` holds the last 20 inspected revisions), or with `journalctl -t tappaas-webhost` (line `inspection-blocked site=… rules=…`). Push a fixed revision to try again.
 
@@ -190,9 +193,9 @@ What blocks:
 - links pointing outside the release; a file over 100 MB; a release over 2 GB
 - web-shell patterns in PHP
 - secrets: private keys, AWS, GitHub, Slack and Stripe keys
-- a dependency with a known critical vulnerability (CVSS 9 or higher), found in lockfiles by OSV-Scanner
+- a server dependency with a known critical vulnerability (CVSS 9 or higher), found by OSV-Scanner in lockfiles and in what the release holds without one (Composer's installed list, PHP libraries copied into the code, Python and Node packages)
 
-Lower-severity vulnerabilities and files such as `.env` only warn. `node_modules` and `vendor` are not pattern-scanned; the dependency scan covers them. OSV-Scanner is fetched on every webhost update and checked against the project's published SHA-256 list.
+Lower-severity vulnerabilities, vulnerable browser libraries (RetireJS's list) and files such as `.env` only warn. `node_modules` and `vendor` are not pattern-scanned; the dependency scan covers them. OSV-Scanner is fetched on every webhost update and checked against the project's published SHA-256 list; RetireJS's list is fetched then too.
 
 To accept a finding on purpose, add `inspection.accept` to the site's entry in the declaration: a list of rule names (for example `web-shell`) or advisory ids (`CVE-…`, `GHSA-…`):
 

@@ -13,7 +13,7 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
 - **Files go into a guest with `cat`**, not `install /dev/stdin`: in an unprivileged container the host-side pipe cannot be reopened by path.
 - **Secrets** are generated in the guest at `/etc/secrets/site.env` (0600) and escrowed with `module_secrets_file website <site>` when the platform provides it; otherwise a warning says they are not escrowed.
 - **Proxmox notes.** Core sets a summary note on VMs only; the module sets the same layout on every container it manages (`set_guest_notes`) at install and update.
-- **No SSH server.** `openssh-server` is purged at install and on every update; `website/test.sh` fails if anything but `:80` listens beyond loopback. Core asks a container whether it has settled through `pct exec`, so no SSH is needed; the sites' own `test.sh` checks readiness.
+- **No SSH, no unused tools.** The SSH server, client and SFTP server, `wget` and the DNS lookup tools (bind9 with lmdb) are purged at install and on every update; `website/test.sh` fails if anything but `:80` listens beyond loopback. Core asks a container whether it has settled through `pct exec`, so no SSH is needed; the sites' own `test.sh` checks readiness.
 - **Install order.** Caddy is configured before the site agent's first run: the agent checks a release through Caddy, and Debian's default Caddy page would pass a broken app.
 
 ## Web server and network

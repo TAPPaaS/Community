@@ -43,7 +43,7 @@ The same is possible without the portal: `webhost-manager site add <site> <decla
 | A database per site (MariaDB, PostgreSQL or MongoDB) | the site itself, on loopback | `DATABASE_URL` in the site's environment |
 | Nightly updates, tested first | — | each night's packages are tried on a test site for each runtime you use before any real site gets them |
 | Every release inspected | — | a release with server code in a static site, a web shell, a leaked secret or a critical known vulnerability never goes live; the site keeps its last good release |
-| Nightly vulnerability scan and SBOM | the site portal | every live release is scanned again on a schedule (daily by default); a newly known critical vulnerability shows up and raises an alert; an SBOM per release; see Security |
+| Scheduled vulnerability scan and SBOM | the site portal | every live release is scanned again on a schedule (daily by default); a newly known critical vulnerability shows up and raises an alert; an SBOM per release; see Security |
 | One place to manage every site | the TAPPaaS mothership | `webhost-manager site add / list / show / modify / quarantine / release / delete` |
 | Restore | the TAPPaaS mothership | `webhost-manager site backups <site>`, `site restore <site> [--backup ID]`; also for a deleted site |
 | Backup clean-up | the TAPPaaS mothership | old backups are deleted nightly; see Backup and restore |
