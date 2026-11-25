@@ -86,7 +86,7 @@ For an operator or reviewer deciding whether to run the `mailserver` module. The
 
 ### DNS, certificate and transport security
 
-`lib/dns-records.sh publish` writes these records for `<mailDomain>`. It publishes to Cloudflare; with any other DNS host, set by hand what `lib/dns-records.sh print` shows.
+`lib/dns-records.sh publish` writes these records for `<mailDomain>`; an update runs it the first time, for a domain with no MX yet, once the DNS host's token is on the mothership. It publishes to Cloudflare; with any other DNS host, set by hand what `lib/dns-records.sh print` shows.
 
 | Record | Purpose | When |
 |---|---|---|
@@ -199,7 +199,7 @@ Eight alert rules (`mailserver-alerts.json`) watch login failures, an unreachabl
 |---|---|
 | `cluster:vm`, `cluster:ha` | The VM and its restart on another node. Defaults: 2 cores, 4096 MB (ClamAV holds about 1 GB of it), a 32 GB disk, and a portable CPU model (`x86-64-v3`) so HA can move it between nodes with different CPUs |
 | `templates:nixos` | Builds `mailserver.nix` with `mailserver.json` on the mothership |
-| `backup:vm` | Daily PBS backup. Retention is five weeks, set with `backup-manager modify mailserver --retention 5w` |
+| `backup:vm` | Daily PBS backup. Retention is five weeks, set by the module where none is set; `backup-manager modify mailserver --retention <spec>` changes it |
 | `network:nat` | Forwards for 25, 465, 587, 993. A module with `natVia=satellite` has no forwards on the WAN |
 | `network:proxy` | Publishes the MTA-STS policy file from port 8080 |
 | `network:rules` | The pinhole to the log receiver |
@@ -232,7 +232,8 @@ Set in `/home/tappaas/config/mailserver.json`, then `module-manager update mails
 | `dmarcPolicy` | `quarantine` (default), `reject` or `none` |
 | `mtaStsMode` | `enforce` (default), `testing` or `none` |
 | `dkimSelector` | Selector of the DKIM key; changing it rotates the key |
-| `clientZones` | Zones inside the site whose mail programs reach the server directly; none by default |
+| `clientZones` | Zones inside the site whose mail programs reach the server directly; the site's active client zones by default |
+| `relaySiteNotices` | The site's nodes send their notices through the mail server; off by default |
 | `acmeDnsProvider` | lego provider for the DNS-01 challenge |
 | `acmeChallengeAlias` | Delegates the challenge to a name in another zone |
 | `dnsHost` | `cloudflare`, for publishing the records |

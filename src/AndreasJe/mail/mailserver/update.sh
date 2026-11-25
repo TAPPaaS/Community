@@ -68,6 +68,19 @@ if [[ "${AUTH_BACKEND}" == ldap ]]; then
     info "  authBackend ldap: outpost answers; members of ${AK_LDAP_GROUP} log in with Authentik app passwords"
 fi
 
+# First publication: a domain with no MX yet gets its records as soon as the DNS
+# host's token is on the mothership. publish itself refuses a blocklisted domain
+# or address and never removes mail records that are already there.
+_dns="$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh"
+FIRST_PUBLISH=no
+if [[ -n "${MAIL_DOMAIN:=$(get_config_value 'mailDomain' '')}" && "$(get_config_value 'dnsHost' '')" == cloudflare \
+      && -s "${MAILSERVER_DNS_ENV:-/home/tappaas/secrets/mailserver-dns.env}" ]] \
+   && ! grep -q '✓ @ MX' <<<"$("${_dns}" check "${VMNAME}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' || true)"; then
+    info "  ${MAIL_DOMAIN} has no mail records yet: publishing them"
+    if "${_dns}" publish "${VMNAME}"; then FIRST_PUBLISH=yes
+    else warn "  not published: see the lines above, then '${_dns} publish ${VMNAME}'"; fi
+fi
+
 # Certificate for a real mail domain: DNS-01 with a credential the operator keeps
 # on the mothership (lego's env format, limited to the mail domain's zone where
 # the DNS host allows it). Never the site's own DNS credential.
@@ -96,9 +109,8 @@ fi
 # of the certificate's key and the id of the MTA-STS policy. Once the domain's
 # mail records have been published, these follow the server by themselves.
 if [[ -n "${MAIL_DOMAIN}" ]]; then
-    _dns="$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh"
     _seen="$("${_dns}" check "${VMNAME}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' || true)"
-    if grep -q '✓ @ MX' <<<"${_seen}" && grep -qE '✗ ([^ ]+\._domainkey TXT|_25\._tcp\.mail TLSA|_mta-sts TXT)' <<<"${_seen}"; then
+    if { [[ "${FIRST_PUBLISH}" == yes ]] || grep -q '✓ @ MX' <<<"${_seen}"; } && grep -qE '✗ ([^ ]+\._domainkey TXT|_25\._tcp\.mail TLSA|_mta-sts TXT)' <<<"${_seen}"; then
         warn "  the server's DKIM key, DANE record or MTA-STS policy differs from DNS: publishing the records again"
         "${_dns}" publish "${VMNAME}" \
             || warn "  could not publish: set the records that '${_dns} print' shows by hand"
@@ -117,6 +129,20 @@ if [[ -n "${MAIL_DOMAIN}" ]]; then
             warn) info "  blocklist: ${_text}" ;;
         esac
     done < <(bl_domain "${MAIL_DOMAIN}"; [[ -n "${PUBLIC_IP}" ]] && bl_ip "${PUBLIC_IP}")
+fi
+
+# Backups: five weeks unless the operator set a retention for this module.
+if [[ -z "$(jq -r '.backup.retention // empty' "${CONFIG_DIR:-/home/tappaas/config}/${VMNAME}.json" 2>/dev/null)" ]]; then
+    backup-manager modify "${VMNAME}" --retention 5w >/dev/null 2>&1 \
+        && info "  backup retention set to five weeks" \
+        || warn "  could not set the backup retention: backup-manager modify ${VMNAME} --retention 5w"
+fi
+
+# The site's own notices through this server, on every node, when asked for.
+if [[ "$(get_config_value 'relaySiteNotices' 'false')" == true && -n "${MAIL_DOMAIN}" ]]; then
+    # shellcheck disable=SC2046
+    MAILSERVER_INSTANCE="${VMNAME}" "$(dirname "${BASH_SOURCE[0]}")/site-relay.sh" $(get_all_node_hostnames) \
+        || warn "  a node could not be set up to relay the site's notices (site-relay.sh)"
 fi
 
 info "${GN}✓${CL} mailserver converged"

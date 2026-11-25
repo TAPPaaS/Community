@@ -7,7 +7,8 @@
 #   internet; closed while there is no mail domain or mtaStsMode is none
 # - natDomain of network:nat: mail.<mailDomain>, so the name leads to this VM
 #   from inside the site as well (TAPPaaS #964)
-# - ingress: one opening per zone in clientZones, for mail programs inside the site
+# - ingress: openings for mail programs inside the site, from the site's client
+#   zones or from the zones named in clientZones
 # - outpostImage: the LDAP outpost must be the site's Authentik version (SPEC
 #   section 5, test F12), pinned by its digest
 #
@@ -48,12 +49,19 @@ if [[ -f "${CFG}" ]] && grep -q '"natDomain"' "${NAT_FIELDS}" 2>/dev/null; then
     fi
 fi
 
-# Inside openings for mail programs: one rule per zone named in clientZones.
+# Inside openings for mail programs. clientZones unset: every active client zone
+# the mail server's zone takes openings from. A list: those zones; []: none.
+ZONES="${CONFIG_DIR:-/home/tappaas/config}/zones.json"
 if [[ -f "${CFG}" ]]; then
-    want="$(jq -c '[(.clientZones // [])[] | {from: ., ports: [465, 587, 993], protocol: "TCP", description: "Mail programs in this zone reach the server directly"}]' "${CFG}")"
-    if [[ "$(jq -c '.ingress // []' "${CFG}")" != "${want}" ]]; then
+    zones="$(jq -c '.clientZones // empty' "${CFG}")"
+    if [[ -z "${zones}" && -f "${ZONES}" ]]; then
+        zones="$(jq -c --arg z "$(get_config_value 'zone0' 'dmz')" \
+            '. as $all | [($all[$z]["pinhole-allowed-from"] // [])[] | select($all[.].type == "Client" and $all[.].state == "Active")]' "${ZONES}")"
+    fi
+    want="$(jq -c '[.[] | {from: ., ports: [465, 587, 993], protocol: "TCP", description: "Mail programs in this zone reach the server directly"}]' <<<"${zones:-[]}")"
+    if [[ "$(jq -c '.config["network:rules"].ingress // []' "${CFG}")" != "${want}" ]] || jq -e 'has("ingress")' "${CFG}" >/dev/null; then
         tmp="$(mktemp "${CFG}.XXXXXX")"
-        jq --argjson i "${want}" 'if ($i | length) == 0 then del(.ingress) else .ingress = $i end' "${CFG}" > "${tmp}" && cat "${tmp}" > "${CFG}"
+        jq --argjson i "${want}" 'del(.ingress) | if ($i | length) == 0 then del(.config["network:rules"].ingress) else .config["network:rules"].ingress = $i end' "${CFG}" > "${tmp}" && cat "${tmp}" > "${CFG}"
         rm -f "${tmp}"
         info "  inside openings for mail programs: $(jq -r '[.[].from] | join(", ") | if . == "" then "none" else . end' <<<"${want}")"
     fi

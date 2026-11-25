@@ -78,7 +78,7 @@ can log in within about five minutes (the outpost's search cache).
 | `delete-mailbox.sh <address>` | Delete a mailbox for good, in two steps |
 | `rotate-credentials.sh lookup-password\|outpost-token\|certificate-key` | Rotate one credential |
 | `audit-log.sh <user> [days]` | A user's logins, with client addresses |
-| `site-relay.sh <node>...` | Send the site's own notices through the mail server |
+| `site-relay.sh <node>...` | Send the site's own notices through the mail server; run for every node by the update when `relaySiteNotices` is on |
 | `lib/dns-records.sh print\|publish\|check` | The mail domain's DNS records |
 | `lib/preflight.sh <domain> <address>` | Is a domain and address fit for mail |
 

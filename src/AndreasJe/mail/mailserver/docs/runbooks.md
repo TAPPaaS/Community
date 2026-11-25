@@ -15,7 +15,7 @@ For the site operator. Each runbook stands alone.
 ## 1. Security incident and personal-data breach
 - **Drilled:** no
 - **When to use this:** an alert you cannot explain (login failures, refused mail, relay probing, virus found), a stolen app password, mail sent by someone who should not have, signs that a stranger reached the mail VM, the mothership, Authentik or the satellite, or a lost disk, backup or satellite.
-- **Alerts:** alert mail reaches the operator through the mail server itself once `./site-relay.sh` has been run (`INSTALL.md`), so alerts about the mail server do not arrive while it is down. Watch the other channels meanwhile.
+- **Alerts:** alert mail reaches the operator through the mail server itself once `relaySiteNotices` is on (`INSTALL.md`), so alerts about the mail server do not arrive while it is down. Watch the other channels meanwhile.
 - **What this does not cover:** cleanup of other modules, and legal advice. Involve your data-protection contact early.
 
 ### Deadlines

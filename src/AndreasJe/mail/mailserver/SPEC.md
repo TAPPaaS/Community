@@ -221,7 +221,7 @@ N1 has one design point settled by today's facts: Nextcloud's zone cannot open a
 | `egress`, `ingress`, `ip` | none |
 | `natRules` | none until B3, then TCP 25, 465, 587, 993 to the VM |
 | `config."cluster:vm"` | `cputype: x86-64-v3`; memory 2048 without ClamAV, 4096 with; disk per section 10 |
-| Backup retention | Five weeks (`backup-manager modify mailserver --retention 5w` after install): 7 daily and 4 weekly restore points (D9). The site default is seven years. Not in the module JSON: the installer writes the `backup:vm` block itself |
+| Backup retention | Five weeks (set by `update.sh` with `backup-manager modify` where the module has no retention yet): 7 daily and 4 weekly restore points (D9). The site default is seven years. Not in the module JSON: the installer writes the `backup:vm` block itself |
 
 The retired `tier` field is dropped. The dmz zone reaches the internet by default, which covers ACME, DNS and the outpost image.
 
@@ -242,7 +242,8 @@ Defaults are the strict choice; each loosening is a field, and `docs/performance
 | `dmarcPolicy` | `quarantine` | Published DMARC policy: `none`, `quarantine` or `reject` |
 | `acmeDnsProvider` | `desec` | lego DNS provider for the DNS-01 challenge |
 | `dnsHost` | as `acmeDnsProvider` | DNS host that `lib/dns-records.sh publish` writes to |
-| `clientZones` | none | Zones inside the site whose mail programs reach ports 465, 587 and 993 directly |
+| `clientZones` | the site's active client zones | Zones inside the site whose mail programs reach ports 465, 587 and 993 directly |
+| `relaySiteNotices` | `false` | Every update sets each node's Postfix to relay the site's notices through the mail server |
 | `dkimSelector` | `mail` | Selector of the DKIM key. Changing it rotates the key; the old record stays until removed |
 | `mtaStsMode` | `enforce` | MTA-STS policy for inbound mail: `enforce`, `testing` (report only) or `none` |
 | `acmeChallengeAlias` | none | Name in another zone that takes the certificate challenge: `_acme-challenge.mail` is published as a CNAME to it, `acmeDnsProvider`'s credential belongs to that zone, and the VM holds no credential for the mail domain's DNS |

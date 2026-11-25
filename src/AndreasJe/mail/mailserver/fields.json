@@ -3,7 +3,7 @@
   "description": "Fields of the mailserver module itself (SPEC section 8.2).",
   "fields": {
     "mailDomain": {
-      "description": "The mail domain. Never the site domain: internal DNS answers every name under it with Caddy's address. Unset, the server runs as mail.invalid.example with a self-signed certificate.",
+      "description": "The mail domain; the server is mail.<mailDomain>. May be the site's own domain. Unset, the server runs as mail.invalid.example with a self-signed certificate.",
       "type": "string",
       "default": null,
       "example": "example.org"
@@ -43,10 +43,18 @@
       "example": "cloudflare"
     },
     "clientZones": {
-      "description": "Zones of the site whose mail programs reach the server directly on ports 465, 587 and 993, by the mail name. Empty by default: nothing inside the site can reach the client ports until a zone is named. Each zone must exist on the firewall and be in the dmz's pinhole-allowed-from.",
+      "description": "Zones of the site whose mail programs reach the server directly on ports 465, 587 and 993, by the mail name. Unset: every active client zone that the mail server's zone takes openings from (its pinhole-allowed-from), so a phone on the site's own network works with the same settings as outside. A list limits it to those zones, each of which must be in that pinhole-allowed-from. An empty list closes it: mail programs inside the site then cannot reach the mail name.",
       "type": "array",
-      "default": [],
-      "example": ["home"]
+      "default": null,
+      "example": [
+        "home"
+      ]
+    },
+    "relaySiteNotices": {
+      "description": "Send the site's own alerts and failure notices through this mail server: every update sets each Proxmox node's Postfix to relay through it, with the login of the service account site-notify, over TLS. For a site whose provider blocks outbound port 25, where those notices otherwise never leave the node. Off by default, because it changes the nodes' own mail setup.",
+      "type": "boolean",
+      "default": false,
+      "example": true
     },
     "dkimSelector": {
       "description": "Selector of the DKIM key the server signs with. Changing it rotates the key: the update makes a key under the new selector and publishes its record, and mail already on its way still verifies against the old record, which stays in DNS until you remove it.",

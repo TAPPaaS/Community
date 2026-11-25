@@ -18,8 +18,8 @@ how), or pick another domain or address. What it looks for:
   The mail domain may be the site's own domain. Clients on the site's own
   network can use `mail.<domain>` once the site runs the release with
   TAPPaaS issue #964: the module then sets `natDomain`, and mail programs in
-  the zones you name in `clientZones` reach the server directly. Each zone
-  must be in the dmz's `pinhole-allowed-from`.
+  the site's client zones reach the server directly, with the same settings
+  as outside. `clientZones` limits that to the zones you name, or closes it.
 - **An address that is not blocklisted.** A new server's address may carry an
   earlier tenant's reputation. Check it the day you get it: most providers give
   a new one while the server is new.
@@ -29,8 +29,9 @@ how), or pick another domain or address. What it looks for:
   through a `mail-relay` satellite.
 
 Installing does not need any of this: the server can be built and tested at
-home first. Publishing its DNS records (`lib/dns-records.sh publish`) is the
-step that makes it public, and it refuses a blocklisted domain or address.
+home first. Publishing its DNS records is the step that makes it public: it
+happens once the DNS host's token is on the mothership, and it refuses a
+blocklisted domain or address.
 
 ## Install
 
@@ -77,13 +78,18 @@ they are opened is the site's choice:
    - `~/secrets/mailserver-dns.env`: `CF_DNS_API_TOKEN=...` for `dnsHost`
      `cloudflare` (a token for that zone, DNS edit). It stays on the mothership.
 
-3. Apply, publish, apply:
+3. Apply:
 
    ```bash
-   module-manager update mailserver       # the server takes the domain and makes its DKIM key
-   lib/dns-records.sh publish mailserver  # A, MX, SPF, DKIM, DMARC, TLS-RPT, SRV, CAA
-   module-manager update mailserver       # orders the certificate if the first run could not
+   module-manager update mailserver
    ```
+
+   The server takes the domain and makes its DKIM key. With `dnsHost`
+   `cloudflare` and its token in place, the same update publishes the records
+   of a domain that has no MX yet (A, MX, SPF, DKIM, DMARC, TLS-RPT, SRV, CAA),
+   orders the certificate and adds the records that depend on it. Leave the
+   token out to build and test the server before it goes public; publish
+   later with `lib/dns-records.sh publish mailserver`, or by another update.
 
    In a DNSSEC-signed zone `publish` also writes the DANE record (TLSA) of the
    server's key, so other mail servers can verify they reach yours. The key is
@@ -93,9 +99,10 @@ they are opened is the site's choice:
    new one; with a DNS host `publish` does not know, set it by hand from
    `lib/dns-records.sh print`. Test F9 fails when the two differ.
 
-   `publish` refuses a blocklisted domain or address, and lists records that
-   contradict its own (another MX, a second SPF or DMARC); `--replace` removes
-   those. The checks for certificate and DNS records fail until the last step.
+   Publishing refuses a blocklisted domain or address, and stops at records
+   that contradict its own (another MX, a second SPF or DMARC): an update
+   never removes those. Run `lib/dns-records.sh publish mailserver --replace`
+   yourself to remove them, when the domain's mail is to move here. The checks for certificate and DNS records fail until the last step.
 
 4. Set the reverse DNS of the public address to `mail.<mailDomain>` at the
    address's provider, then compare with public DNS:
@@ -129,10 +136,13 @@ check `mail-queue` warns about it). Once the mail server sends and receives,
 make the nodes relay through it:
 
 ```bash
-./site-relay.sh tappaas1 tappaas2
+jq '.relaySiteNotices = true' /home/tappaas/config/mailserver.json > /tmp/m.json \
+  && mv /tmp/m.json /home/tappaas/config/mailserver.json
+module-manager update mailserver
 ```
 
-It creates the service account `site-notify` in the mail group and sets each
+Every update then runs `site-relay.sh` for all nodes of the site (the script
+also takes node names by hand). It creates the service account `site-notify` in the mail group and sets each
 node's Postfix to send through the mail server with that login, over TLS, as
 `site-notify@<mailDomain>`. Where the mail name works from inside the site
 (`natDomain`), the nodes relay to that name and verify its certificate. Test it:
@@ -146,11 +156,10 @@ itself cannot arrive this way while it is down.
 
 ## Backup retention
 
-Daily backups kept five weeks (7 daily, 4 weekly). Set after the install:
-
-```bash
-backup-manager modify mailserver --retention 5w
-```
+Daily backups kept five weeks (7 daily, 4 weekly). The install sets this
+where the module has no retention yet; change it with
+`backup-manager modify mailserver --retention <spec>`, and the module keeps
+your value.
 
 ## Module fields
 
