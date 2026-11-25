@@ -45,6 +45,7 @@ Set a field in `/home/tappaas/config/mailserver.json` and run `module-manager up
 | `acmeDnsProvider` | `desec` | The DNS host that takes the challenge. The credential is on the VM, limited to that zone where the host allows | Any lego provider | Some hosts issue only credentials that reach every record of the account |
 | `dnsHost` | as `acmeDnsProvider` | Where the records are published: by the first update for a domain with no MX yet, and by `lib/dns-records.sh publish`. Existing mail records are never removed without `--replace`. Its token stays on the mothership | `cloudflare` | With any other DNS host, set by hand what `lib/dns-records.sh print` shows |
 | `clientZones` | the site's active client zones | Devices in the client zones that the mail server's zone takes openings from reach the client ports (465, 587, 993) directly; login is still required. Service, IoT and guest zones do not | A list of zones, or an empty list | A list limits or widens it to the named zones. An empty list closes it: mail programs inside the site cannot reach the mail name |
+| `clientModules` | the site's `nextcloud`, where installed and where the mail server's zone takes pinholes from its zone | That one VM reaches 465, 587, 993 and 4190 (filters, vacation replies) directly; login is still required. Without the zone's permission nothing is opened | A list of modules, or an empty list | Each named module's VM gets the same opening. An empty list closes it, and ManageSieve stops |
 | `relaySiteNotices` | off | The module does not touch the Proxmox nodes | `true` | Every update sets each node's Postfix to relay through the mail server with the service account `site-notify`; its app password is then on every node, readable by root only |
 | `dkimSelector` | `mail` | The selector of the DKIM key | A new name | Changing it rotates the key; the old record stays in DNS until you remove it |
 | `outpostImage` | Set by `pre-update.sh` | The outpost runs Authentik's version, pinned by digest | A tag | A tag can be moved by its publisher. Not advised |
@@ -57,7 +58,7 @@ Set a field in `/home/tappaas/config/mailserver.json` and run `module-manager up
 
 | Protection | Value | Where it is shown |
 |---|---|---|
-| Open ports | 25, 465, 587, 993 only; 143, 110, 995 and 4190 closed | `mailserver.nix`; tests F2, F3 |
+| Open ports | 25, 465, 587, 993 only; 143, 110 and 995 closed. 4190 (ManageSieve) only for a module of the site named in `clientModules`, never on the public address | `mailserver.nix`; tests F2, F3, N1 |
 | TLS | 1.2 and 1.3 only; no login without TLS | Test D13 |
 | Passwords in mail clients | App passwords only; the account password is never accepted | Tests D1, D2 |
 | Who has a mailbox | Members of the instance's Authentik group only | Test D4 |

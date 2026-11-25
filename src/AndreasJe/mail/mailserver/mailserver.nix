@@ -57,6 +57,8 @@ let
   # with a certificate for the named MX. "testing" only reports; "none" publishes nothing.
   mtaStsMode = cfg.mtaStsMode or "enforce";
   mtaSts = !isPlaceholder && mtaStsMode != "none";
+  openings = cfg.ingress or (((cfg.config or { })."network:rules" or { }).ingress or [ ]);
+  sieve = builtins.isList openings && lib.any (r: lib.elem 4190 (r.ports or [ ])) openings;
   mtaStsPolicy = pkgs.writeTextDir ".well-known/mta-sts.txt" ''
     version: STSv1
     mode: ${mtaStsMode}
@@ -156,12 +158,13 @@ in
     inherit fqdn;
     domains = [ mailDomain ];
 
-    # SPEC 4.3: 25, 465, 587, 993 only. No IMAP 143, no POP3, no ManageSieve until N1.
+    # SPEC 4.3: 25, 465, 587, 993 only. No IMAP 143, no POP3. ManageSieve (4190) only
+    # where a module of the site has an opening for it (pre-update.sh, clientModules).
     enableImap = false;
     enableImapSsl = true;
     enableSubmission = true;
     enableSubmissionSsl = true;
-    enableManageSieve = false;
+    enableManageSieve = sieve;
     openFirewall = false;
 
     # A local resolver that hands everything to the site's, except this domain's own
@@ -361,6 +364,6 @@ in
   # decision: the forwards from the satellite or the WAN, and mgmt for SSH.
   networking.firewall = {
     enable = true;
-    allowedTCPPorts = [ 22 25 465 587 993 ] ++ lib.optional mtaSts 8080;
+    allowedTCPPorts = [ 22 25 465 587 993 ] ++ lib.optional mtaSts 8080 ++ lib.optional sieve 4190;
   };
 }

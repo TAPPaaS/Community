@@ -7,8 +7,8 @@
 #   internet; closed while there is no mail domain or mtaStsMode is none
 # - natDomain of network:nat: mail.<mailDomain>, so the name leads to this VM
 #   from inside the site as well (TAPPaaS #964)
-# - ingress: openings for mail programs inside the site, from the site's client
-#   zones or from the zones named in clientZones
+# - ingress: openings for mail programs inside the site (clientZones) and for the
+#   site's webmail (clientModules), where the zones allow them
 # - outpostImage: the LDAP outpost must be the site's Authentik version (SPEC
 #   section 5, test F12), pinned by its digest
 #
@@ -49,21 +49,45 @@ if [[ -f "${CFG}" ]] && grep -q '"natDomain"' "${NAT_FIELDS}" 2>/dev/null; then
     fi
 fi
 
-# Inside openings for mail programs. clientZones unset: every active client zone
-# the mail server's zone takes openings from. A list: those zones; []: none.
+# Inside openings. clientZones unset: every active client zone the mail server's
+# zone takes openings from. clientModules unset: the site's nextcloud. A list names
+# them; [] is none. A module also gets ManageSieve (4190), which is on only then.
 ZONES="${CONFIG_DIR:-/home/tappaas/config}/zones.json"
-if [[ -f "${CFG}" ]]; then
+if [[ -f "${CFG}" && -f "${ZONES}" ]]; then
+    zone="$(get_config_value 'zone0' 'dmz')"
     zones="$(jq -c '.clientZones // empty' "${CFG}")"
-    if [[ -z "${zones}" && -f "${ZONES}" ]]; then
-        zones="$(jq -c --arg z "$(get_config_value 'zone0' 'dmz')" \
-            '. as $all | [($all[$z]["pinhole-allowed-from"] // [])[] | select($all[.].type == "Client" and $all[.].state == "Active")]' "${ZONES}")"
-    fi
-    want="$(jq -c '[.[] | {from: ., ports: [465, 587, 993], protocol: "TCP", description: "Mail programs in this zone reach the server directly"}]' <<<"${zones:-[]}")"
+    [[ -n "${zones}" ]] || zones="$(jq -c --arg z "${zone}" \
+        '. as $all | [($all[$z]["pinhole-allowed-from"] // [])[] | select($all[.].type == "Client" and $all[.].state == "Active")]' "${ZONES}")"
+    named="$(jq -c '.clientModules // empty' "${CFG}")"
+    mods='[]'
+    for m in $(jq -r '.[]' <<<"${named:-[\"nextcloud\"]}"); do
+        mz="$(jq -r '.zone0 // empty' "$(dirname "${CFG}")/${m}.json" 2>/dev/null || true)"
+        if [[ -z "${mz}" ]]; then
+            [[ -z "${named}" ]] || warn "  clientModules: no module ${m} on this site"
+        elif jq -e --arg z "${zone}" --arg m "${mz}" '(.[$z]["pinhole-allowed-from"] // []) | index($m)' "${ZONES}" >/dev/null; then
+            mods="$(jq -c --arg m "${m}" '. + [$m]' <<<"${mods}")"
+        else
+            warn "  ${m} gets no opening to the mail server: zone ${zone} takes none from ${mz}. To allow it: network-manager modify ${zone} --set pinhole-allowed-from=$(jq -r --arg z "${zone}" --arg m "${mz}" '(.[$z]["pinhole-allowed-from"] // []) + [$m] | join(",")' "${ZONES}")"
+        fi
+    done
+    want="$(jq -cn --argjson z "${zones}" --argjson m "${mods}" \
+        '[$z[] | {from: ., ports: [465, 587, 993], protocol: "TCP", description: "Mail programs in this zone reach the server directly"}]
+       + [$m[] | {from: ., ports: [465, 587, 993, 4190], protocol: "TCP", description: "This module reaches the server directly, filters included"}]')"
     if [[ "$(jq -c '.config["network:rules"].ingress // []' "${CFG}")" != "${want}" ]] || jq -e 'has("ingress")' "${CFG}" >/dev/null; then
         tmp="$(mktemp "${CFG}.XXXXXX")"
         jq --argjson i "${want}" 'del(.ingress) | if ($i | length) == 0 then del(.config["network:rules"].ingress) else .config["network:rules"].ingress = $i end' "${CFG}" > "${tmp}" && cat "${tmp}" > "${CFG}"
         rm -f "${tmp}"
-        info "  inside openings for mail programs: $(jq -r '[.[].from] | join(", ") | if . == "" then "none" else . end' <<<"${want}")"
+        info "  inside openings to the mail server: $(jq -r '[.[].from] | join(", ") | if . == "" then "none" else . end' <<<"${want}")"
+    fi
+    # Port 4190 is one of the module's ports only while a module has that opening:
+    # an update waits for every declared port to answer.
+    sieve="$(jq -c 'length > 0' <<<"${mods}")"
+    fix='def f: map(select(.port != 4190)) + (if $on then [{port: 4190, protocol: "TCP", description: "ManageSieve (filters, vacation replies), for modules of the site only"}] else [] end);
+         if has("ports") then .ports |= f else .config["network:rules"].ports |= ((. // []) | f) end'
+    if [[ "$(jq -c --argjson on "${sieve}" "${fix}" "${CFG}")" != "$(jq -c . "${CFG}")" ]]; then
+        tmp="$(mktemp "${CFG}.XXXXXX")"
+        jq --argjson on "${sieve}" "${fix}" "${CFG}" > "${tmp}" && cat "${tmp}" > "${CFG}"
+        rm -f "${tmp}"
     fi
 fi
 

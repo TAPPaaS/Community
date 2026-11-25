@@ -55,7 +55,7 @@ done
 
 listening="$(on_vm "ss -Hltn | awk '{print \$4}' | sed 's/.*://' | sort -un | tr '\n' ' '")"
 for p in 25 465 587 993; do [[ " ${listening} " == *" ${p} "* ]] && pass "F2 ${p} listening" || fail "F2 ${p} not listening"; done
-for p in 110 143 995 4190; do
+for p in 110 143 995; do
     if [[ " ${listening} " == *" ${p} "* ]]; then fail "F3 ${p} listening"
     elif timeout 5 bash -c "</dev/tcp/${IP}/${p}" 2>/dev/null; then fail "F3 ${p} reachable"
     else pass "F3 ${p} closed"; fi
@@ -144,6 +144,22 @@ if [[ -n "$(jq -r '.config["network:nat"].natDomain // empty' "${CONFIG_DIR:-/ho
     [[ "$(getent ahostsv4 "mail.${DOMAIN}" | awk '{print $1; exit}')" == "${IP}" ]] \
         && pass "F22 mail.${DOMAIN} leads to the mail server from inside the site" \
         || fail "F22 mail.${DOMAIN} does not lead to the mail server from inside the site"
+fi
+
+# N1: ManageSieve answers exactly where a module of the site has an opening for it.
+if jq -e '[.config["network:rules"].ingress[]?.ports[]?] | index(4190)' "${CONFIG_DIR:-/home/tappaas/config}/${VMNAME}.json" >/dev/null 2>&1; then
+    on_vm "timeout 8 bash -c 'exec 3<>/dev/tcp/127.0.0.1/4190; timeout 4 head -n 12 <&3'" 2>/dev/null | grep -q 'STARTTLS' \
+        && pass "N1 ManageSieve answers and offers STARTTLS (filters and vacation replies for the site's webmail)" \
+        || fail "N1 ManageSieve does not answer on port 4190 although a module has an opening for it"
+    if [[ -n "${PUBLIC_IP:-}" ]]; then
+        timeout 5 bash -c "</dev/tcp/${PUBLIC_IP}/4190" 2>/dev/null \
+            && fail "N1 ManageSieve is reachable on the public address" \
+            || pass "N1 ManageSieve is not reachable on the public address"
+    fi
+else
+    on_vm "timeout 4 bash -c '</dev/tcp/127.0.0.1/4190'" 2>/dev/null \
+        && fail "N1 ManageSieve is running although no module has an opening for it" \
+        || pass "N1 ManageSieve is off: no module has an opening for it"
 fi
 
 # F5 to F9: the public path (a real mail domain with a known public address).

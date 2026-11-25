@@ -70,7 +70,7 @@ For an operator or reviewer deciding whether to run the `mailserver` module. The
 
 - **In.** The sender connects to port 25 on the public address. OPNsense forwards it to the VM. Rspamd checks SPF, DKIM and DMARC, scores spam and scans attachments. Mail for an address that does not exist is refused during the SMTP conversation, so there is no backscatter. Dovecot delivers into the mailbox.
 - **Out.** A user submits on 465 or 587 after login. The sender address must match the login. Rspamd signs with the DKIM key and counts the message against the user's hourly limit. Postfix delivers on port 25 over IPv4. With a satellite, outbound port 25 is policy-routed through it and source-NATed to its public address, so SPF and reverse DNS match.
-- **Clients.** Plain IMAP (143), POP3 and ManageSieve are off. TLS 1.2 or newer is required on 465, 587 and 993, and no login works without TLS.
+- **Clients.** Plain IMAP (143) and POP3 are off. ManageSieve (4190) runs only for a module of the site that has an opening for it, such as the webmail. TLS 1.2 or newer is required on 465, 587 and 993, and no login works without TLS.
 - **Queue.** Delivery is retried for two days. A delay warning goes out after four hours.
 - **Attachments.** Types with no business in mail (for example `.exe`, `.js`, `.scr`) are refused outright.
 
@@ -120,7 +120,7 @@ For an operator or reviewer deciding whether to run the `mailserver` module. The
 | 993 | IMAP over TLS | Site WAN or satellite |
 | 443 on `mta-sts.<mailDomain>` | The policy file only | The site's proxy |
 
-Nothing else. Ports 110, 143, 995 and 4190 are closed. SSH (22) is open on the zone interface, is reached from the mothership with a key, and forwards no connections. The VM does not forward packets, and neither the satellite tunnel nor the WAN is in Postfix `mynetworks`.
+Nothing else. Ports 110, 143 and 995 are closed; 4190 is open only to a module named in `clientModules`, never to the internet. SSH (22) is open on the zone interface, is reached from the mothership with a key, and forwards no connections. The VM does not forward packets, and neither the satellite tunnel nor the WAN is in Postfix `mynetworks`.
 
 ### What the VM may reach
 
@@ -233,6 +233,7 @@ Set in `/home/tappaas/config/mailserver.json`, then `module-manager update mails
 | `mtaStsMode` | `enforce` (default), `testing` or `none` |
 | `dkimSelector` | Selector of the DKIM key; changing it rotates the key |
 | `clientZones` | Zones inside the site whose mail programs reach the server directly; the site's active client zones by default |
+| `clientModules` | Modules that reach the server directly, filters included; the site's `nextcloud` by default |
 | `relaySiteNotices` | The site's nodes send their notices through the mail server; off by default |
 | `acmeDnsProvider` | lego provider for the DNS-01 challenge |
 | `acmeChallengeAlias` | Delegates the challenge to a name in another zone |
@@ -255,7 +256,7 @@ Set in `/home/tappaas/config/mailserver.json`, then `module-manager update mails
 | Pre-update snapshots: the site keeps the newest five per guest (`snapshotRetention`), with no maximum age and no per-module value | #969 | Planned: a per-module value and a maximum age; the module then keeps one |
 | Off-site backup is not automated by the module | | It depends on how the site's TAPPaaS backup service is set up: a remote peer that pulls the site's backups (`backup-manager peer add remote <name>`) or a satellite with the `backup` role. The module changes nothing |
 | Mail login is one factor | | Webmail behind Authentik (phase N1) gives two factors to those who use only webmail. Planned as an option for mail programs: a device certificate the server requires at login, issued from a self-service page behind Authentik |
-| No webmail, filter editor or vacation replies | | Phase N1 with Nextcloud Mail; ManageSieve then opens. The sign-in method is not chosen yet |
+| Webmail is not set up by the module | | The path for Nextcloud Mail is there (`clientModules`: IMAP, sending, filters and vacation replies). Adding the account in Nextcloud is by hand; the sign-in method for automatic setup is not chosen yet |
 | The setup without a satellite is built but not verified end to end | | Needs a test on a site with its own mail-capable address |
 | No certificate transparency watch | | To be designed |
 | No optional outbound relay | | To be designed |

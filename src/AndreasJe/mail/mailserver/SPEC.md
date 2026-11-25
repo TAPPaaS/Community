@@ -35,7 +35,7 @@ This is the test profile. Section 12 lists what stands between it and regulated 
 | In scope for the build-out | Later or out |
 |---|---|
 | Send and receive for one pilot domain | Several domains per environment |
-| IMAP and submission for ordinary mail clients | POP3, ManageSieve (opens in N1) |
+| IMAP and submission for ordinary mail clients | POP3; ManageSieve towards the internet (it runs only for a module of the site, `clientModules`) |
 | Authentik login with app passwords | OAuth2 sign-in in mail clients |
 | SPF, DKIM, DMARC, reverse DNS, CAA, MTA-STS, TLS-RPT | DANE (B5, only if the DNS provider signs the zone) |
 | Direct and Satellite scenarios (section 4.2) | |
@@ -120,7 +120,7 @@ One listener set. There are no proxy twins.
 
 Rules that must hold:
 
-1. Ports 110, 143, 995 and 4190 are closed everywhere. POP3 is off; ManageSieve stays off until N1.
+1. Ports 110, 143 and 995 are closed everywhere; POP3 is off. ManageSieve (4190) runs only while a module of the site has an opening for it (`clientModules`), and never faces the internet.
 2. SSH is reachable from mgmt only, never from the internet.
 3. The VM does not forward. Podman turns forwarding on, so the forward chain drops everything.
 4. The edge (satellite tunnel, OPNsense WAN) is never in Postfix `mynetworks` or in a Dovecot trusted network.
@@ -243,6 +243,7 @@ Defaults are the strict choice; each loosening is a field, and `docs/performance
 | `acmeDnsProvider` | `desec` | lego DNS provider for the DNS-01 challenge |
 | `dnsHost` | as `acmeDnsProvider` | DNS host that `lib/dns-records.sh publish` writes to |
 | `clientZones` | the site's active client zones | Zones inside the site whose mail programs reach ports 465, 587 and 993 directly |
+| `clientModules` | the site's `nextcloud` | Modules that reach ports 465, 587, 993 and 4190 directly, each from its own address; ManageSieve runs only then |
 | `relaySiteNotices` | `false` | Every update sets each node's Postfix to relay the site's notices through the mail server |
 | `dkimSelector` | `mail` | Selector of the DKIM key. Changing it rotates the key; the old record stays until removed |
 | `mtaStsMode` | `enforce` | MTA-STS policy for inbound mail: `enforce`, `testing` (report only) or `none` |
@@ -530,7 +531,8 @@ Port 25 leaves the home blocked, so the mothership cannot probe inbound SMTP fro
 |---|---|--- |
 | F1 | Services | Postfix, Dovecot, Rspamd, outpost active |
 | F2 | Listeners | Exactly 25, 465, 587, 993 and 22 on the zone NIC; 3389 on loopback |
-| F3 | Closed ports | 110, 143, 995, 4190 closed |
+| F3 | Closed ports | 110, 143, 995 closed |
+| N1 | ManageSieve | Off while no module has an opening for it; otherwise it answers with STARTTLS and is not reachable on the public address |
 | F4 | Certificate | Name correct, more than 14 days left |
 | F5 | Public ports | The public address answers on exactly 25, 465, 587, 993 |
 | F6 | Client address | Mail VM logs show the real client IP (no SNAT) |

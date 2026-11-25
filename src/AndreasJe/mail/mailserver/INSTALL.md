@@ -128,6 +128,27 @@ name in another zone kept for this purpose (e.g.
 that name by CNAME: `acmeDnsProvider` and its credential are that other zone's,
 and the mail VM holds nothing that can change the mail domain's records.
 
+## Webmail: Nextcloud
+
+Where the site has a `nextcloud` module, the update opens a pinhole from that
+VM alone to the mail server: IMAP (993), sending (465, 587) and ManageSieve
+(4190) for filters and vacation replies. ManageSieve runs only then and never
+faces the internet. `clientModules` names other modules, or closes it with an
+empty list.
+
+The mail server's zone must accept pinholes from Nextcloud's zone. Where it
+does not, the update opens nothing and prints the command that allows it:
+
+```bash
+network-manager modify <mail-zone> --set pinhole-allowed-from=<current list>,<nextcloud-zone>
+module-manager update mailserver
+```
+
+In Nextcloud's Mail app, add the account with the address, an app password,
+`mail.<mailDomain>` for IMAP (993, SSL/TLS) and SMTP (465, SSL/TLS), and under
+the account's settings the Sieve server: `mail.<mailDomain>`, port 4190,
+STARTTLS, the same login.
+
 ## The site's own notices through the mail server
 
 The Proxmox nodes mail the site's alerts and failure notices themselves. Where

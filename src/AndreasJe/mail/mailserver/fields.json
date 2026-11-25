@@ -50,6 +50,14 @@
         "home"
       ]
     },
+    "clientModules": {
+      "description": "Modules of the site that reach the server directly on ports 465, 587, 993 and 4190 (ManageSieve: filters and vacation replies), by the mail name: the firewall opens these for that module's address alone. Unset: the site's nextcloud, where one is installed. Each module's zone must be in the pinhole-allowed-from of the mail server's zone; where it is not, the update says which command allows it and opens nothing. ManageSieve runs only while a module has such an opening, and never faces the internet. An empty list closes it.",
+      "type": "array",
+      "default": null,
+      "example": [
+        "nextcloud"
+      ]
+    },
     "relaySiteNotices": {
       "description": "Send the site's own alerts and failure notices through this mail server: every update sets each Proxmox node's Postfix to relay through it, with the login of the service account site-notify, over TLS. For a site whose provider blocks outbound port 25, where those notices otherwise never leave the node. Off by default, because it changes the nodes' own mail setup.",
       "type": "boolean",
