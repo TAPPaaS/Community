@@ -42,7 +42,6 @@ to hand to mail users.
 
 | Item | Issue |
 |---|---|
-| Mail name reachable from inside a wildcard site | #964, fixed upstream, not released yet |
 | Encryption at rest | #965 |
 | Certificates without a DNS credential on the VM | #966 |
 | Intrusion detection and bans for the satellite tunnel | #967 |

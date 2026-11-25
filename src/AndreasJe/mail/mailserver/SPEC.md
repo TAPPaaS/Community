@@ -340,7 +340,7 @@ Alerts go to the site owner through main's notifier, which mails from a Proxmox 
 ### 10.3 Known limitations
 
 - **Home down, or the satellite tunnel down.** Mail cannot be read. Senders retry for days. There is no backup MX.
-- **Site domain as mail domain.** Works from outside. Inside the site, the name `mail.<site domain>` leads to the mail VM once the site runs the release with TAPPaaS issue #964: `network:nat` makes the inside DNS entry from `natDomain`, which `pre-update.sh` sets, and `clientZones` names the zones whose mail programs may reach the client ports (test F22). At that name the site resolver answers address records only, so the module compares its DNS records against public DNS. Before that release the name leads to the proxy from inside. Do not edit the Unbound zone by hand: two site-wide DNS outages came from attempts.
+- **Site domain as mail domain.** Works from outside and, with the release that closed TAPPaaS issue #964, from inside: `network:nat` makes an inside DNS entry for `mail.<site domain>` from `natDomain`, which `pre-update.sh` sets, and `clientZones` names the zones whose mail programs may reach the client ports (test F22). For a name that has its own inside entry the site resolver answers address records only. That covers the mail name and, on a site with a website on the bare domain, the domain itself: its MX and SPF records are then empty inside. The VM's own resolver and the module's record check ask public DNS, so neither is affected. Do not edit the Unbound zone by hand: two site-wide DNS outages came from attempts.
 - **Console.** The module gets the standard page. A tailored section needs a manager verb in foundation, so it is a later proposal.
 
 ## 11. Security: risk register

@@ -27,6 +27,12 @@ MAIL_HOST="${VMNAME}.$(get_config_value 'zone0' 'dmz').internal"
 DOMAIN="$(get_config_value 'mailDomain' '')"
 [[ -n "${DOMAIN}" ]] || die "no mailDomain: the mail server cannot send for the site yet"
 ACCOUNT="site-notify"; ADDR="${ACCOUNT}@${DOMAIN}"; IDENT="service-account-${ACCOUNT}-password"
+# Where the mail name leads to the VM from inside (natDomain), the nodes relay to that
+# name and verify its certificate; otherwise to the internal name, encrypted but unverified.
+RELAY="${MAIL_HOST}"; TLS="encrypt"
+if [[ "$(jq -r '.config["network:nat"].natDomain // empty' "${CONFIG_DIR:-/home/tappaas/config}/${VMNAME}.json" 2>/dev/null)" == "mail.${DOMAIN}" ]]; then
+    RELAY="mail.${DOMAIN}"; TLS="secure"
+fi
 
 ak_ldap_names "${VMNAME}"; _ak_init || die "cannot reach Authentik"
 group="$(_ak_find '/core/groups/?page_size=500' name "${AK_LDAP_GROUP}")"
@@ -51,23 +57,22 @@ pw="$(_ak GET "/core/tokens/${IDENT}/view_key/" | jq -r .key)"
 
 rc=0
 for node in "$@"; do
-    # The password travels on stdin, not in the command line. TLS is required but the
-    # name is not verified: the relay is addressed by its internal name.
+    # The password travels on stdin, not in the command line.
     if ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "root@${node}.mgmt.internal" bash -s <<NODE
 set -e
 umask 077
-printf '[%s]:587 %s:%s\n' '${MAIL_HOST}' '${ADDR}' '${pw}' > /etc/postfix/sasl_passwd
+printf '[%s]:587 %s:%s\n' '${RELAY}' '${ADDR}' '${pw}' > /etc/postfix/sasl_passwd
 postmap /etc/postfix/sasl_passwd
 umask 022
 printf '/.+/ %s\n' '${ADDR}' > /etc/postfix/sender_canonical
 [ -e /etc/postfix/main.cf.before-site-relay ] || cp -p /etc/postfix/main.cf /etc/postfix/main.cf.before-site-relay
-postconf -e 'relayhost = [${MAIL_HOST}]:587' 'smtp_sasl_auth_enable = yes' \
+postconf -e 'relayhost = [${RELAY}]:587' 'smtp_sasl_auth_enable = yes' \
     'smtp_sasl_password_maps = hash:/etc/postfix/sasl_passwd' 'smtp_sasl_security_options = noanonymous' \
-    'smtp_tls_security_level = encrypt' 'sender_canonical_maps = regexp:/etc/postfix/sender_canonical' \
+    'smtp_tls_security_level = ${TLS}' 'smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt' 'sender_canonical_maps = regexp:/etc/postfix/sender_canonical' \
     'sender_canonical_classes = envelope_sender, header_sender'
 systemctl reload postfix
 NODE
-    then info "  ${GN}✓${CL} ${node} relays through ${MAIL_HOST} as ${ADDR}"
+    then info "  ${GN}✓${CL} ${node} relays through ${RELAY} as ${ADDR} (TLS ${TLS})"
     else error "  ✗ ${node}: could not set up the relay"; rc=1; fi
 done
 exit ${rc}

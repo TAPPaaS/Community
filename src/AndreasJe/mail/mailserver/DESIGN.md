@@ -21,7 +21,7 @@ For an operator or reviewer deciding whether to run the `mailserver` module. The
 | Rspamd | Spam scoring, SPF, DKIM and DMARC checks, DKIM signing, the per-user sending limit |
 | ClamAV | Malware scan, called by Rspamd. On by default (`virusScanning`) |
 | Authentik LDAP outpost | A container that answers LDAP on `127.0.0.1:3389` and asks Authentik. It runs with its own uid, no capabilities, a read-only root and no new privileges |
-| Local validating resolver (kresd) | Resolves public names itself and validates DNSSEC, which outbound DANE needs. Hands `*.internal` and the name of Authentik to the site's resolver |
+| Local validating resolver (kresd) | Resolves public names itself and validates DNSSEC, which outbound DANE needs. It also sees the domain's own MX and SPF records, which the site's resolver does not answer for a name that is published inside the site (a website on the bare domain, say). Hands `*.internal` and the name of Authentik to the site's resolver |
 | Small web server (nginx) | Serves one file, the MTA-STS policy, on port 8080 for the site's proxy only. Present when the domain is real and `mtaStsMode` is not `none` |
 | ACME client | Orders and renews the certificate for `mail.<mailDomain>` by DNS-01 and keeps the certificate's key across renewals |
 
@@ -246,7 +246,7 @@ Set in `/home/tappaas/config/mailserver.json`, then `module-manager update mails
 
 | Limit | Issue | What changes in the module when it lands |
 |---|---|---|
-| The mail name is unreachable from inside a site whose wildcard DNS covers the domain | #964 | Fixed upstream, not released yet. The foundation gives each published name its own inside DNS entry: with `natDomain` (set by `pre-update.sh`) the mail name leads to the mail VM, and the field `clientZones` names the zones whose mail programs may reach ports 465, 587 and 993. A zone must be in the dmz's `pinhole-allowed-from`. Test F22 checks it |
+| The mail name is unreachable from inside a site whose wildcard DNS covers the domain | #964, released | The foundation gives each published name its own inside DNS entry: with `natDomain` (set by `pre-update.sh`) the mail name leads to the mail VM, and the field `clientZones` names the zones whose mail programs may reach ports 465, 587 and 993. A zone must be in the dmz's `pinhole-allowed-from`. Test F22 checks it |
 | No encryption at rest | #965 | Waits on the foundation (ADR-051). To be designed in the module |
 | The certificate DNS credential sits on the VM (reduced by `acmeChallengeAlias`) | #966 | A foundation certificate service would remove the credential from the VM, and the module would stop copying `acme-dns-credentials.env` |
 | Failed mail logins do not feed the firewall's bans, and the intrusion detection does not inspect the satellite tunnel | #967 | Confirmed by the foundation: CrowdSec bans do apply to traffic through the tunnel, since the real client address is kept. Planned: a module supplies its own log sources for CrowdSec, and failed logins are then banned at the firewall |

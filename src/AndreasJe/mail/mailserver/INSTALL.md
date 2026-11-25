@@ -134,7 +134,8 @@ make the nodes relay through it:
 
 It creates the service account `site-notify` in the mail group and sets each
 node's Postfix to send through the mail server with that login, over TLS, as
-`site-notify@<mailDomain>`. Test it:
+`site-notify@<mailDomain>`. Where the mail name works from inside the site
+(`natDomain`), the nodes relay to that name and verify its certificate. Test it:
 
 ```bash
 echo test | /home/tappaas/TAPPaaS/src/foundation/tappaas-cicd/scripts/site-notify.sh --subject "Test notice" --what "test notice"
