@@ -1,0 +1,21 @@
+{
+  "scope": "module",
+  "description": "Fields of the reolink module itself.",
+  "fields": {
+    "devices": {
+      "description": "The devices of the fleet, one entry per device. `name` is the device's hostname in the module's zone, so `<name>.<zone0>.internal`; the service tests probe these names. `description` is free text. Empty in the module source: each site lists its own devices.",
+      "type": "array",
+      "requiredBy": [],
+      "usedBy": [
+        "general"
+      ],
+      "default": [],
+      "example": [
+        {
+          "name": "cam-front",
+          "description": "Front door camera"
+        }
+      ]
+    }
+  }
+}
