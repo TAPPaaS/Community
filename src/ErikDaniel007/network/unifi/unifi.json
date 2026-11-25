@@ -5,7 +5,7 @@
   "releaseDate": "2026-05-20",
   "maintainer": "@ErikDaniel007",
   "status": "Deprecated",
-  "tier": "app",
+  "stack": "infrastructure",
   "vmname": "unifi",
   "vmid": 810,
   "vmtag": "TAPPaaS,Community,Network,Mgmt",

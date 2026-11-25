@@ -4,7 +4,7 @@
   "releaseDate": "2026-05-23",
   "maintainer": "@ErikDaniel007",
   "status": "Testing",
-  "tier": "app",
+  "stack": "home",
   "vmname": "alfen",
   "vmtag": "TAPPaaS,Community,Energy,Hardware",
   "zone0": "iotCloud",
