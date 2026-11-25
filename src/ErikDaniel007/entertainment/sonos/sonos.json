@@ -4,7 +4,7 @@
   "releaseDate": "2026-06-27",
   "maintainer": "@ErikDaniel007",
   "status": "Testing",
-  "tier": "app",
+  "stack": "home",
   "vmname": "sonos",
   "vmtag": "TAPPaaS,Community,Entertainment,Hardware",
   "zone0": "iotCloud",

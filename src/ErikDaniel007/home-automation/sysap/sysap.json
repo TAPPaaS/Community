@@ -4,7 +4,7 @@
   "releaseDate": "2026-05-23",
   "maintainer": "@ErikDaniel007",
   "status": "Development",
-  "tier": "app",
+  "stack": "home",
   "vmname": "sysap",
   "vmtag": "TAPPaaS,Community,HomeAutomation,Hardware",
   "zone0": "iotCloud",
