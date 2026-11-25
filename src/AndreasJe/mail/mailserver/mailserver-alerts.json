@@ -29,6 +29,20 @@
       "summary": "Dovecot or Postfix cannot reach the Authentik LDAP outpost: nobody can log in, and incoming mail is deferred until it is back."
     },
     {
+      "name": "webmail-refused",
+      "title": "MailWebmailLoginRefused",
+      "headline": "The webmail's own login was refused",
+      "kind": "event",
+      "security": "critical",
+      "window": 600,
+      "unit": "dovecot\\.service",
+      "match": "\\(auth_failed\\).*auth=<webmail-",
+      "capture": {
+        "src_ip": "rip=(?P<src_ip>[0-9a-fA-F:.]{7,}),"
+      },
+      "summary": "A login as the webmail's master user failed: a wrong password, or an address other than the Nextcloud VM's. From Nextcloud's address the two sides are out of step (update the module, or rotate-credentials.sh webmail-login). From any other address someone is trying that login: treat it as an incident."
+    },
+    {
       "name": "outbound-refused",
       "title": "MailOutboundRefused",
       "headline": "Receivers refuse our mail",

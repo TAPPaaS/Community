@@ -18,6 +18,7 @@
 # Secrets (generated on the VM, never leave it):
 #   /etc/secrets/mail-test1.pw, mail-test2.pw   local test accounts (authBackend "local" only)
 #   /var/lib/mail-tls/{cert,key}.pem            self-signed certificate (placeholder domain)
+#   /var/lib/mail-webmail/master                hashes of the webmail's own logins (update.sh)
 # ============================================================================
 
 { config, lib, pkgs, ... }:
@@ -59,6 +60,10 @@ let
   mtaSts = !isPlaceholder && mtaStsMode != "none";
   openings = cfg.ingress or (((cfg.config or { })."network:rules" or { }).ingress or [ ]);
   sieve = builtins.isList openings && lib.any (r: lib.elem 4190 (r.ports or [ ])) openings;
+  # The webmail's own login (SPEC 6.5): master users that open any mailbox, each accepted
+  # from one module's address only. update.sh writes the file: names, hashes, addresses.
+  webmail = sieve && (cfg.webmailLogin or true) != false;
+  webmailMasters = "/var/lib/mail-webmail/master";
   mtaStsPolicy = pkgs.writeTextDir ".well-known/mta-sts.txt" ''
     version: STSv1
     mode: ${mtaStsMode}
@@ -227,16 +232,36 @@ in
 
   # Every login name becomes <local part>@<mailDomain>: "jane" and "jane@<mailDomain>"
   # are the same account, and no other domain can be logged in as.
-  services.dovecot2.settings = lib.mkIf isLdap ({
-    auth_username_format = "%{user | username | lower}@${mailDomain}";
-  } // lib.optionalAttrs (loginCache > 0) {
-    # Optional (docs/performance.md): a login that succeeded is not asked of Authentik
-    # again for this long. A revoked app password keeps working until it runs out.
-    # Failed logins are never cached.
-    auth_cache_size = "10M";
-    auth_cache_ttl = "${toString loginCache}s";
-    auth_cache_negative_ttl = "0";
-  });
+  services.dovecot2.settings = lib.mkMerge [
+    (lib.mkIf isLdap ({
+      auth_username_format = "%{user | username | lower}@${mailDomain}";
+    } // lib.optionalAttrs (loginCache > 0) {
+      # Optional (docs/performance.md): a login that succeeded is not asked of Authentik
+      # again for this long. A revoked app password keeps working until it runs out.
+      # Failed logins are never cached.
+      auth_cache_size = "10M";
+      auth_cache_ttl = "${toString loginCache}s";
+      auth_cache_negative_ttl = "0";
+    }))
+    (lib.mkIf webmail {
+      # "<mailbox>*<master user>" with the master user's password opens that mailbox.
+      auth_master_user_separator = "*";
+      "passdb webmail" = {
+        driver = "passwd-file";
+        passwd_file_path = webmailMasters;
+        auth_username_format = "%{user | username | lower}";
+        master = true;
+        # The mailbox must exist: the login goes on to the normal lookup.
+        result_success = "continue";
+      };
+      # auth=<...> names who logged in: the master user where it is not the owner.
+      login_log_format_elements = "user=<%{user}> method=%{mechanism} rip=%{remote_ip} lip=%{local_ip} mpid=%{mail_pid} %{secured} session=<%{session}> auth=<%{auth_user}>";
+    })
+  ];
+  systemd.tmpfiles.rules = lib.optionals webmail [
+    "d /var/lib/mail-webmail 0750 root dovecot2 -"
+    "f ${webmailMasters} 0640 root dovecot2 -"
+  ];
 
   # Real domain: DNS-01 only (CAA allows nothing else). The credential is limited to the
   # mail domain's zone; until it exists NixOS serves its placeholder certificate.

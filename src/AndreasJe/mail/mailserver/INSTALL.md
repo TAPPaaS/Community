@@ -144,10 +144,34 @@ network-manager modify <mail-zone> --set pinhole-allowed-from=<current list>,<ne
 module-manager update mailserver
 ```
 
-In Nextcloud's Mail app, add the account with the address, an app password,
-`mail.<mailDomain>` for IMAP (993, SSL/TLS) and SMTP (465, SSL/TLS), and under
-the account's settings the Sieve server: `mail.<mailDomain>`, port 4190,
-STARTTLS, the same login.
+The same update sets up Nextcloud's Mail app. A user finds the mail account
+ready on opening Mail, with filters and the autoresponder working and no
+password to enter, when both hold:
+
+- the user is a member of the mail group;
+- the user's e-mail address in Authentik is at the mail domain.
+
+Nextcloud's user ids must be the Authentik user names, which is how the
+Nextcloud module sets up a new site. Where they are not, the update says so
+and leaves the accounts to the users.
+
+For this, Nextcloud gets a login of its own on the mail server that opens any
+mailbox of the mail group. The mail server accepts it from the Nextcloud VM's
+address only and keeps a hash of its password; Nextcloud keeps the password;
+the mothership keeps nothing. Whoever controls the Nextcloud VM can therefore
+read and send as every mailbox ([COMPLIANCE.md](COMPLIANCE.md)). To run
+without that login:
+
+```bash
+jq '.webmailLogin = false' /home/tappaas/config/mailserver.json > /tmp/m.json \
+  && mv /tmp/m.json /home/tappaas/config/mailserver.json
+module-manager update mailserver
+```
+
+Each user then adds the account in the Mail app by hand: the address, an app
+password, `mail.<mailDomain>` for IMAP (993, SSL/TLS) and SMTP (465, SSL/TLS),
+and under the account's settings the Sieve server: `mail.<mailDomain>`, port
+4190, STARTTLS, the same login.
 
 ## The site's own notices through the mail server
 

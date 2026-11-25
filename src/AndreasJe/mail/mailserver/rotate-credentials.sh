@@ -4,11 +4,13 @@
 #   ./rotate-credentials.sh lookup-password [vmname]   the LDAP lookup account's password
 #   ./rotate-credentials.sh outpost-token   [vmname]   the LDAP outpost's token
 #   ./rotate-credentials.sh certificate-key [vmname]   a new certificate with a new key
+#   ./rotate-credentials.sh webmail-login   [vmname]   the webmail's own login on the mail server
 #
 # The first two set a new secret in Authentik and let update.sh install it: logins
 # pause while the outpost restarts. The third orders the certificate anew; the
 # server keeps the old one until the new one is in place, and update.sh publishes
-# the new DANE record.
+# the new DANE record. The fourth removes the login from the mail server: update.sh
+# makes a new one and hands it to Nextcloud, whose accounts follow at once.
 
 set -euo pipefail
 
@@ -43,7 +45,10 @@ case "${WHAT}" in
         on_vm "sudo find '/var/lib/acme/.lego/${fqdn}' -name '${fqdn}.key' -delete && sudo systemctl start 'acme-order-renew-${fqdn}.service'" \
             || die "the certificate order failed — journalctl -u 'acme-order-renew-${fqdn}' on ${MAIL_HOST}"
         ;;
-    *) die "usage: $0 lookup-password|outpost-token|certificate-key [vmname]" ;;
+    webmail-login)
+        on_vm "sudo sh -c ': > /var/lib/mail-webmail/master'" || die "cannot reach ${MAIL_HOST}, or it has no webmail login"
+        ;;
+    *) die "usage: $0 lookup-password|outpost-token|certificate-key|webmail-login [vmname]" ;;
 esac
 
 "${HERE}/update.sh" "${VMNAME}"

@@ -9,8 +9,9 @@ Method: an audit of the running VM (listeners, accounts, secrets, firewall, the 
 container, Postfix, Dovecot and Rspamd settings, keys, backups), a read of the module's
 code, the module's 62 automated checks, and outside testers (`trust-scores.md`).
 
-The findings' status was last brought up to date on 23 November 2026 (module 0.4.0); the
-current control mapping is in `COMPLIANCE.md`.
+The findings' status was last brought up to date on 25 November 2026 (module 0.5.0), when
+finding 23 and risk R28 were added with the webmail's login; the current control mapping is
+in `COMPLIANCE.md`.
 
 This is a technical review by the module's authors. It is not an audit and not legal
 advice: certification and NIS2 duties apply to the organisation that runs the mail
@@ -28,6 +29,9 @@ regulated mail yet, for four reasons that lie outside the mail software:
 2. The mail VM can read the site's whole user directory (finding 1).
 3. There is no copy of the backups off the site (finding 3).
 4. Mail clients log in with one factor (finding 13).
+
+One default trades strictness for function: where the operator lets the site's Nextcloud
+reach the mail server, Nextcloud gets a login that opens every mailbox (finding 23).
 
 The fifth reason at review time is reduced: the runbooks and the user notice are written
 and part of them drilled; the restore and incident drills remain (finding 18).
@@ -48,16 +52,17 @@ and part of them drilled; the restore and incident drills remain (finding 18).
 | 10 | Medium | SPF and DMARC were published in their weakest form (`~all`, `p=none`) | **Fixed.** `-all` and `p=quarantine` by default; `dmarcPolicy` loosens or tightens |
 | 11 | Low | Virus scanning was off by default | **Fixed.** On by default |
 | 12 | Low | The lookup account was a member of the mail group and so had a mailbox of its own | **Fixed.** Removed; the setup script never adds it |
-| 13 | Medium | **One factor for mail clients.** An app password is all a client needs. No ordinary mail client can do Authentik's second factor | Accepted, with mitigations: random, per device, revocable alone, revoked by the site after 180 days, useless outside mail, capped sending. Webmail behind Authentik (phase N1) gives two factors to those who use only that |
+| 13 | Medium | **One factor for mail clients.** An app password is all a client needs. No ordinary mail client can do Authentik's second factor | Accepted, with mitigations: random, per device, revocable alone, revoked by the site after 180 days, useless outside mail, capped sending. Webmail behind Authentik gives two factors to those who use only that; it is built (N1) |
 | 14 | Medium | **Logins depend on Authentik's capacity.** 1.4 logins per second on the pilot; an Authentik outage stops all logins and defers incoming mail | Open by design. More memory for the identity VM; the optional login cache trades revocation speed for it |
 | 15 | Low | Idle data: DKIM keys of earlier domains stay on the VM, and several pre-update snapshots of the VM, each with every mailbox, sit on the node | Open. Snapshot age is a storage-limitation question; proposal 5 asks what the rule is |
 | 16 | Medium | **Alerts did not reach anyone.** The site's alert mail leaves from a node, and this site's provider blocks it: 110 notices were found queued on one node | **Closed on the pilot** on 23 November: `site-relay.sh` makes the nodes relay through the mail server, and a test notice was accepted by the outside mailbox's provider. Alerts about the mail server itself still cannot arrive while it is down |
 | 17 | Medium | **The mail domain's DNS records.** DMARC, CAA, TLS-RPT, SRV, DNSSEC and DANE must all be published for R1 and R2 | **Closed.** The pilot runs on a registered domain with all of them published |
 | 18 | Medium | The documents and drills of an operated service are missing: incident and breach runbook, restore drill, mailbox deletion procedure, user notice, rule on administrator access to mailboxes | **Reduced.** `runbooks.md` and `user-notice.md` are written, with tools for mailbox deletion, credential rotation and the audit log. Drilled once on the pilot: mailbox deletion, rotation of the DKIM key, certificate key, outpost token and lookup password. Not drilled: restore, incident, satellite replacement. The rule on administrator access is the owner's to set |
-| 19 | Low | Administrators can read every mailbox | Inherent without end-to-end encryption. A written rule is Owner |
+| 19 | Low | Administrators can read every mailbox | Inherent without end-to-end encryption. A written rule is Owner. With the webmail's login the same holds for Nextcloud's administrators (finding 23) |
 | 20 | Low | Lookups tell third parties who mails us: Spamhaus and other blocklists see sender addresses and domains, Let's Encrypt and the registry see the server | Accepted; listed under suppliers |
 | 21 | Low | SSH on the VM listens on the zone interface and allows TCP forwarding; the management account has passwordless sudo | TAPPaaS baseline. Key-only, no root login. Proposal 6 |
 | 22 | Info | Whether the firewall's IDS inspects traffic arriving through the satellite tunnel is not verified; its rules say "WAN" | Question to the foundation, proposal 3 |
+| 23 | Medium | **The site's webmail holds a login that opens every mailbox.** Nextcloud signs its users in through Authentik and has no password of theirs, so its Mail app creates their mail accounts only with a master login. Whoever controls the Nextcloud VM can read and send as every member of the mail group | Accepted, with mitigations: the mail server accepts the login from the Nextcloud VM's address only, so a copy of Nextcloud's database is not enough; the mail server keeps a hash and the mothership no copy; it reaches no mailbox outside the mail group and cannot send as another address; every use is logged with the master user's name; a refused attempt raises an alert; one command rotates it; `webmailLogin: false` removes it. Tested on every run (N2). Added 25 November 2026 with the feature |
 
 Severity: High means a single event exposes or loses all mail or the directory. Medium
 needs a second failure or affects availability. Low is hygiene.
@@ -79,6 +84,7 @@ and numbers are in `performance.md`.
 | TLS 1.2 or newer; no login without TLS | On | Not a field |
 | Public ports only through a satellite on a home line | When `natVia=satellite` is set | Site decision |
 | Publishing refused from a blocklisted domain or address | On | `--force` |
+| No login opens more than one mailbox | Holds, except for a Nextcloud of the site that the operator let reach the mail server: it gets a master login, accepted from its address only | Not loosened but tightened: `webmailLogin: false` |
 
 ## The risk register, as built
 
@@ -111,6 +117,7 @@ and numbers are in `performance.md`.
 | R25 | A secret is committed | Partly: a secret scan runs on every commit; the static test S6 is not scripted |
 | R26 | A flood through the public address | Partly: Postfix limits; the firewall's limits on the tunnel are not verified |
 | R27 | Backscatter | Met and tested: unknown recipients are refused during SMTP |
+| R28 | Nextcloud is compromised | Accepted, finding 23: the webmail's login is bound to Nextcloud's address, hashed on the mail server, logged, alerted on refusal, rotated by one command. Tested on every run (N2) |
 
 ## Controls
 
@@ -122,7 +129,7 @@ State as built. "Owner" is the organisation running the service.
 |---|---|---|
 | 5.9, 5.10 Inventory, acceptable use | Partly | Module and fields in git, instance in the site's inventory. User notice missing |
 | 5.14 Information transfer | Partly | TLS 1.2+, A+ rating, DKIM, strict SPF. DMARC, MTA-STS, DANE wait on the DNS host |
-| 5.15 to 5.18 Access and identity | Met; review is Owner | Authentik group per instance, app passwords revoked after 180 days, immediate offboarding (D5) |
+| 5.15 to 5.18 Access and identity | Met; review is Owner | Authentik group per instance, app passwords revoked after 180 days, immediate offboarding (D5). One privileged mail login, the webmail's (finding 23) |
 | 5.19 to 5.23 Suppliers, cloud | Owner | Suppliers: VPS provider, DNS host and registrar, Let's Encrypt, container registry, Spamhaus, upstream projects. Agreements are Owner |
 | 5.24 to 5.28 Incidents | Partly | Eight alert rules, logs kept centrally. Runbook missing; alert delivery unproven (finding 16) |
 | 5.29, 5.30 Continuity | Partly | HA restart, daily backup, senders queue for days. Single site and single address; no restore drill yet |
@@ -130,7 +137,7 @@ State as built. "Owner" is the organisation running the service.
 | 5.37 Operating procedures | Partly | `INSTALL.md`, `performance.md`, this review. Runbooks missing |
 | 7.1 to 7.14 Physical | **Gap** | A private home. Compensated only by findings 2 and 3 once closed |
 | 8.2, 8.3 Privileged access | Met | Key-only SSH, no root login, no admin interface on the VM, secrets readable by root only |
-| 8.5 Secure authentication | **Gap** | One factor for mail clients (finding 13) |
+| 8.5 Secure authentication | **Gap** | One factor for mail clients (finding 13). Webmail is behind Authentik's sign-in |
 | 8.7 Malware | Met | ClamAV and Rspamd on by default; attachment types blocked; tested with EICAR |
 | 8.8 Vulnerabilities | Met | Nightly updates with snapshot, test and rollback; TLS scan clean |
 | 8.9, 8.32 Configuration, change | Met | Declarative, in git; every change tested before and after |
@@ -170,7 +177,7 @@ State as built. "Owner" is the organisation running the service.
 | (g) Cyber hygiene and training | **Gap** | User notice missing; training is Owner |
 | (h) Cryptography and encryption | Partly | In transit: strong. At rest: none (finding 2) |
 | (i) HR security, access control, asset management | Met; process is Owner | Authentik lifecycle, immediate offboarding, instance inventory |
-| (j) Multi-factor authentication, secured communications | **Gap** | One factor for mail clients (finding 13) |
+| (j) Multi-factor authentication, secured communications | **Gap** | One factor for mail clients (finding 13). Webmail is behind Authentik's sign-in |
 
 ### GDPR
 
@@ -181,6 +188,7 @@ State as built. "Owner" is the organisation running the service.
 | Processors (Art. 28) | VPS provider and DNS host: agreements are Owner. The satellite sees addresses, and content of mail that arrives without TLS |
 | Breach notification (Art. 33) | 72 hours; runbook missing |
 | Data minimisation (Art. 5) | Finding 1: the mail VM can read more of the directory than it needs. Logs hold addresses and client addresses for the logging module's retention |
+| Access to mailboxes | Administrators of the mail server (finding 19) and, with the webmail's login, whoever controls the Nextcloud VM (finding 23). The written rule is Owner |
 
 ## Open items by owner
 
@@ -208,7 +216,8 @@ State as built. "Owner" is the organisation running the service.
 - Off-site backup (finding 3).
 - Policies, risk acceptance, supplier agreements, record of processing, training.
 - Second factor and registrar lock on the domain and provider accounts.
-- A written rule on administrator access to mailboxes.
+- A written rule on administrator access to mailboxes, Nextcloud's administrators included.
+- Acceptance of the webmail's login, or `webmailLogin: false` (finding 23).
 
 ## Evidence
 

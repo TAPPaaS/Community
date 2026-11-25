@@ -6,7 +6,8 @@ For an operator or reviewer deciding whether to run the `mailserver` module. The
 
 - Mail for a domain of your own, on one NixOS VM in the `dmz` zone: Postfix, Dovecot 2.4, Rspamd and ClamAV, through simple-nixos-mailserver.
 - All mail stays on that VM. The optional satellite in front of it stores no mail and holds no TLS or DKIM key.
-- Users log in with Authentik app passwords. The module adds no user store, admin interface or webmail.
+- Users log in with Authentik app passwords. The module adds no user store and no admin interface.
+- Webmail is the site's Nextcloud. The module sets it up, so a user's mail account is there on opening Mail, with filters and vacation replies.
 - The public ports arrive on the site's own address, or through a `mail-relay` satellite when the home line cannot carry mail.
 - It replaces the July draft, a proof of concept that ran at home but could not deliver to the internet.
 
@@ -83,6 +84,7 @@ For an operator or reviewer deciding whether to run the `mailserver` module. The
 - The outpost reaches Authentik at its public name through the site's proxy, with the certificate verified.
 - `lib/authentik-ldap.sh` creates the group, bind flow, LDAP provider, application, outpost and the lookup service account (`<instance>-bind`), named after the instance. Each environment's mail server has its own set.
 - `postmaster@` and `abuse@` forward to `postmasterTarget`.
+- The site's Nextcloud has a login of its own, because it signs its users in through Authentik and holds no password of theirs: a master user `webmail-<module>` that opens any mailbox of the mail group, for IMAP, sending and filters. The mail server accepts it from the Nextcloud VM's address only and keeps a hash of its password. `update.sh` makes the password, hands it to both sides and keeps no copy; every update checks that they still match. `webmailLogin: false` turns it off, and users then add their account in Nextcloud by hand, with an app password.
 
 ### DNS, certificate and transport security
 
@@ -141,6 +143,7 @@ Nothing else. Ports 110, 143 and 995 are closed; 4190 is open only to a module n
 | DNS publishing token | Mothership `~/secrets/mailserver-dns.env` only | Never on the VM |
 | Authentik API credential | Mothership only | Used by the scripts |
 | `site-notify` app password | Held by the Proxmox nodes in `/etc/postfix/sasl_passwd` | |
+| The webmail's login | The password: Nextcloud's database. A hash of it: mail VM, `/var/lib/mail-webmail/master`, readable by root and Dovecot. Nowhere on the mothership | Opens every mailbox of the mail group, from the Nextcloud VM's address only |
 
 All files under `/etc/secrets/` are readable by root only (test F18).
 
@@ -164,6 +167,7 @@ The outpost's token and the lookup account can read the whole Authentik director
 | Only four mail ports open; legacy ports closed | VM firewall, OPNsense forwards | F2, F3, F5, F8 |
 | No packet forwarding | `net.ipv4.ip_forward = 0` | F18 |
 | Secrets readable by root only | File modes under `/etc/secrets/` | F18 |
+| The webmail's login works from one address and reaches members' mailboxes only | A master user bound to the Nextcloud VM's address, its password stored as a hash; sending stays bound to the mailbox's own address | N2 |
 | Outpost confined, pinned by digest | Own uid, no capabilities, read-only root; digest resolved by `pre-update.sh` | F18 |
 | Outpost matches Authentik's version | `pre-update.sh` sets it | F12 |
 | App passwords only | Bind flow's password stage | D1, D2, D3 |
@@ -189,7 +193,7 @@ The outpost's token and the lookup account can read the whole Authentik director
 | Mail volume and queue healthy | Alert and check | F10, F11 |
 | Internal names resolve | kresd and the site resolver | F19 |
 
-Eight alert rules (`mailserver-alerts.json`) watch login failures, an unreachable login backend, refused outbound mail, a stuck queue, the sending limit, viruses found, relay probing and certificate renewal. Alert mail reaches the operator through the mail server itself once `site-relay.sh` has been run, so alerts about the mail server do not arrive while it is down.
+Nine alert rules (`mailserver-alerts.json`) watch login failures, an unreachable login backend, a refused login as the webmail, refused outbound mail, a stuck queue, the sending limit, viruses found, relay probing and certificate renewal. Alert mail reaches the operator through the mail server itself once `site-relay.sh` has been run, so alerts about the mail server do not arrive while it is down.
 
 ## How it plugs into TAPPaaS
 
@@ -210,7 +214,7 @@ Eight alert rules (`mailserver-alerts.json`) watch login failures, an unreachabl
 | Script | What it does |
 |---|---|
 | `pre-update.sh` | Sets the outpost image to Authentik's version, pinned by digest; sets or closes the MTA-STS proxy route |
-| `install.sh`, `update.sh` | Authentik objects, secrets on the VM, the certificate order, republishing the records the server determines, a blocklist heads-up |
+| `install.sh`, `update.sh` | Authentik objects, secrets on the VM, the certificate order, republishing the records the server determines, the webmail's login on the mail server and in Nextcloud, a blocklist heads-up |
 | `test.sh` | Run by the update sweep before and after each update |
 
 Operating scripts: `revoke-sessions.sh`, `delete-mailbox.sh`, `rotate-credentials.sh`, `audit-log.sh`, `site-relay.sh`, `lib/preflight.sh`, `lib/dns-records.sh`. Procedures are in [docs/runbooks.md](docs/runbooks.md); the notice for mail users is [docs/user-notice.md](docs/user-notice.md).
@@ -234,6 +238,7 @@ Set in `/home/tappaas/config/mailserver.json`, then `module-manager update mails
 | `dkimSelector` | Selector of the DKIM key; changing it rotates the key |
 | `clientZones` | Zones inside the site whose mail programs reach the server directly; the site's active client zones by default |
 | `clientModules` | Modules that reach the server directly, filters included; the site's `nextcloud` by default |
+| `webmailLogin` | The site's Nextcloud gets a login of its own that opens any mailbox, so it creates its users' mail accounts itself; on by default |
 | `relaySiteNotices` | The site's nodes send their notices through the mail server; off by default |
 | `acmeDnsProvider` | lego provider for the DNS-01 challenge |
 | `acmeChallengeAlias` | Delegates the challenge to a name in another zone |
@@ -242,7 +247,7 @@ Set in `/home/tappaas/config/mailserver.json`, then `module-manager update mails
 
 ### Tests
 
-`test.sh` runs the F tier (services, ports, certificate, DNS, public path, hardening) and the D tier (login and mail flow with test accounts). `tests/s3-eval.sh` evaluates `mailserver.nix` with sample fields. `module-manager validate --blueprint .` checks the module files. `tests/load.py` repeats the load figures in [docs/performance.md](docs/performance.md).
+`test.sh` runs the F tier (services, ports, certificate, DNS, public path, hardening), the D tier (login and mail flow with test accounts) and the N checks (the webmail's path and its login). `tests/s3-eval.sh` evaluates `mailserver.nix` with sample fields. `module-manager validate --blueprint .` checks the module files. `tests/load.py` repeats the load figures in [docs/performance.md](docs/performance.md).
 
 ## Limits today and what is coming
 
@@ -255,8 +260,9 @@ Set in `/home/tappaas/config/mailserver.json`, then `module-manager update mails
 | The outpost on the VM can read the whole directory | #968 | A foundation directory endpoint limited to the mail group would replace the outpost's token and lookup account |
 | Pre-update snapshots: the site keeps the newest five per guest (`snapshotRetention`), with no maximum age and no per-module value | #969 | Planned: a per-module value and a maximum age; the module then keeps one |
 | Off-site backup is not automated by the module | | It depends on how the site's TAPPaaS backup service is set up: a remote peer that pulls the site's backups (`backup-manager peer add remote <name>`) or a satellite with the `backup` role. The module changes nothing |
-| Mail login is one factor | | Webmail behind Authentik (phase N1) gives two factors to those who use only webmail. Planned as an option for mail programs: a device certificate the server requires at login, issued from a self-service page behind Authentik |
-| Webmail is not set up by the module | | The path for Nextcloud Mail is there (`clientModules`: IMAP, sending, filters and vacation replies). Adding the account in Nextcloud is by hand; the sign-in method for automatic setup is not chosen yet |
+| Mail login is one factor | | Webmail in Nextcloud is behind Authentik's sign-in, which gives two factors to those who use only webmail. Planned as an option for mail programs: a device certificate the server requires at login, issued from a self-service page behind Authentik |
+| The webmail holds a login that opens every mailbox | | Accepted from the Nextcloud VM's address only, logged, and alerted when refused (`webmailLogin`). A sign-in with each user's own Authentik token needs no such login: the Mail app has it from its 6.0 line, and the module moves to it when the site's Nextcloud and Dovecot both carry it |
+| The update sets up Nextcloud's Mail app over SSH | #715 | A `mailbox` service between the two modules would replace that, once the foundation has service contracts for it |
 | The setup without a satellite is built but not verified end to end | | Needs a test on a site with its own mail-capable address |
 | No certificate transparency watch | | To be designed |
 | No optional outbound relay | | To be designed |

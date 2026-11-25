@@ -2,7 +2,8 @@
 
 Mail for a domain of your own: Postfix, Dovecot 2.4, Rspamd and ClamAV through
 [simple-nixos-mailserver](https://gitlab.com/simple-nixos-mailserver/nixos-mailserver).
-Users log in with Authentik app passwords. The public ports arrive on the site's
+Users log in with Authentik app passwords; the site's Nextcloud is the webmail,
+with filters and vacation replies. The public ports arrive on the site's
 own address, or through a `mail-relay` satellite where the home line cannot
 carry mail, so the site needs no open port 25 at home. It replaces the July
 draft, a proof of concept that ran at home but could not deliver to the
@@ -26,8 +27,8 @@ internet.
 
 In development; a pilot runs on a registered domain through a `mail-relay`
 satellite. Built and tested: the mail stack, logins through Authentik, the
-public path, DNS records with DNSSEC, DANE and MTA-STS, alert rules, and the
-module's own test suite. What outside testers say is in
+public path, DNS records with DNSSEC, DANE and MTA-STS, webmail through the
+site's Nextcloud, alert rules, and the module's own test suite. What outside testers say is in
 [docs/trust-scores.md](docs/trust-scores.md).
 
 Not ready for regulated mail yet: the open findings are in
@@ -48,7 +49,7 @@ to hand to mail users.
 | A directory endpoint that does not expose the whole directory | #968 |
 | Retention rule for pre-update snapshots | #969 |
 | Off-site backup | Site setup: TAPPaaS's backup service, not this module |
-| Webmail, filters and vacation replies with Nextcloud (N1) | |
+| A webmail sign-in with each user's own Authentik token, in place of the webmail's login | When Nextcloud's Mail app and Dovecot both carry it |
 | Setup without a satellite verified end to end | |
 | Device certificates for mail programs, issued from a self-service page behind Authentik | Planned, as an option |
 | Certificate transparency watch, optional outbound relay | To be designed |

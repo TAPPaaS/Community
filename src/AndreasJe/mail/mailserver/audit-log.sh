@@ -3,6 +3,7 @@
 #
 # Prints Authentik's events for the user (logins, failed logins, app passwords made
 # and revoked) and the mail server's own login lines, which carry the client address.
+# auth=<webmail-...> on a line marks a login by the site's webmail, not by the user.
 #
 # Usage: ./audit-log.sh <username> [days, default 7] [vmname]
 
@@ -30,4 +31,4 @@ _ak GET "/events/events/?username=${USER_NAME}&ordering=-created&page_size=500" 
 
 info "${BOLD}Mail logins of ${ADDR} on ${MAIL_HOST}, with client address${CL}"
 ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "tappaas@${MAIL_HOST}" \
-    "sudo journalctl -u dovecot -u postfix --since '-${DAYS} days' --no-pager | grep -E 'user=<${ADDR}>|sasl_username=${ADDR}' | grep -E 'Login: |sasl_username=|auth failed|Disconnected: ' | cut -c1-200" || true
+    "sudo journalctl -u dovecot -u postfix --since '-${DAYS} days' --no-pager | grep -E 'user=<${ADDR}>|sasl_username=${ADDR}' | grep -E 'Login: |Logged in: |sasl_username=|auth failed|Disconnected: ' | cut -c1-260" || true

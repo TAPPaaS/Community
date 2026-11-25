@@ -74,7 +74,13 @@ Start with the smallest step that stops the harm.
    ```
    Verify: nothing answers on the mail ports. `module-manager resume mailserver` brings it back. Do not delete the VM: its disk is evidence.
 10. **The outpost token or lookup password may be known.** Rotate them (runbook 6, sections C and D). After a full compromise of the VM, rotate everything in runbook 6.
-11. **The satellite may be compromised.** Rebuild it (runbook 5). **Authentik or the mothership may be compromised:** a site-wide incident; treat every credential in runbook 6 as known.
+11. **Nextcloud may be compromised, or the alert `MailWebmailLoginRefused` fired from an address that is not Nextcloud's.** Its login opens every mailbox of the mail group. Take it away first, then look:
+    ```bash
+    jq '.webmailLogin = false' /home/tappaas/config/mailserver.json > /tmp/m.json && mv /tmp/m.json /home/tappaas/config/mailserver.json
+    module-manager update mailserver
+    ```
+    Verify: the update's tests pass with "N2 no master login on the mail server". Which mailboxes the login opened, and when: `ssh tappaas@mailserver.dmz.internal 'sudo journalctl -u dovecot --since "-7 days" --no-pager | grep "auth=<webmail-"'`. Every mailbox on that list counts as read. Bring the login back with `webmailLogin` removed from the config and another update, once Nextcloud is clean; that issues a new one.
+12. **The satellite may be compromised.** Rebuild it (runbook 5). **Authentik or the mothership may be compromised:** a site-wide incident; treat every credential in runbook 6 as known.
 
 ### Who must be told
 12. Within 24 hours, if it may be a significant incident: NIS2 early warning. Say whether you suspect malicious action and whether it may have cross-border effect.
@@ -261,7 +267,7 @@ module-manager modify mailserver --set natVia=wan
 Verify: `module-manager test mailserver` passes the forwarding checks. Then do steps 5 to 8, giving `publish` the address: `MAILSERVER_PUBLIC_IP=<public-address> lib/dns-records.sh publish mailserver`.
 
 ## 6. Rotate keys and credentials
-- **Drilled:** once (2026-11-23) for sections A to D (each says so); not drilled for E and F. Republishing the DANE record was also done once on 2026-11-22.
+- **Drilled:** once (2026-11-23) for sections A to D (each says so) and once (2026-11-25) for H; not drilled for E and F. Republishing the DANE record was also done once on 2026-11-22.
 - **When to use this:** a scheduled rotation, a suspected leak, an administrator leaving, or after a compromise (runbook 1).
 - **What this does not cover:** Authentik's admin credentials, the mothership's keys, the backup storage key (`RESTORE.md`), registrar and DNS-host account passwords.
 
@@ -275,8 +281,9 @@ Verify: `module-manager test mailserver` passes the forwarding checks. Then do s
 | DNS publishing token | Mothership `~/secrets/mailserver-dns.env` only | E |
 | `site-notify` account (service account in the mail group) | App password held by the Proxmox nodes in `/etc/postfix/sasl_passwd` | G |
 | A user's app password | Authentik; the user's client | F |
+| The webmail's login | Password in Nextcloud's database; a hash on the mail VM in `/var/lib/mail-webmail/master` | H |
 
-Files on the VM are readable by root only.
+Files on the VM are readable by root only; the webmail's hashes by root and Dovecot.
 
 ### A. DKIM key
 - **Drilled:** once (2026-11-23)
@@ -358,6 +365,13 @@ The Proxmox nodes relay the site's alert mail through the mail server as this ac
 ./site-relay.sh --new-password <node>...
 ```
 Verify: one line per node, "relays through ... as site-notify@<mailDomain>". Then send a test notice (INSTALL.md) and see "sent to ... through <node>".
+
+### H. The webmail's login
+Nextcloud's own login on the mail server (`webmailLogin`). The command removes it from the mail server; the update that follows makes a new password, hands it to both sides and sets it on the mail accounts Nextcloud has created. Webmail is interrupted for the seconds in between.
+```bash
+./rotate-credentials.sh webmail-login
+```
+Verify: the update prints "webmail: nextcloud has its own login, accepted from <address> only", and `./test.sh` passes its N2 checks. An update does the same by itself when the two sides no longer match, for example after either VM was restored from a backup, or when the Nextcloud VM's address has changed.
 
 ## 7. The address or domain lands on a blocklist
 - **Drilled:** no. Removing an address from the Spamhaus policy blocklist (PBL) through Spamhaus' own form was done once (2026-11-22).

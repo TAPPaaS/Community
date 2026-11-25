@@ -138,6 +138,11 @@ if [[ -z "$(jq -r '.backup.retention // empty' "${CONFIG_DIR:-/home/tappaas/conf
         || warn "  could not set the backup retention: backup-manager modify ${VMNAME} --retention 5w"
 fi
 
+# The webmail's own login, where a Nextcloud of the site has the opening for it.
+# shellcheck source=lib/webmail-login.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/webmail-login.sh"
+wm_converge "${MAIL_DOMAIN}"
+
 # The site's own notices through this server, on every node, when asked for.
 if [[ "$(get_config_value 'relaySiteNotices' 'false')" == true && -n "${MAIL_DOMAIN}" ]]; then
     # shellcheck disable=SC2046

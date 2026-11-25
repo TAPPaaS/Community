@@ -26,7 +26,9 @@ You log in with an app password, never with your normal account password. Your n
 
 If you lose a device, tell `<contact>` at once. We revoke that device's app password and end its sessions. Your other devices keep working after they reconnect.
 
-Mail login is one factor: whoever has your app password can read and send your mail. Keep it secret, and do not put it in a note or a message. Webmail with a second factor is `<available at url | not available yet>`.
+Mail login is one factor: whoever has your app password can read and send your mail. Keep it secret, and do not put it in a note or a message.
+
+Webmail is `<at url | not available>`. Sign in there as you do for our other services and open Mail: your mail account is ready, with no app password. Filters and the automatic reply for absences are in the account's settings.
 
 ## Where your mail is stored
 
@@ -38,7 +40,7 @@ Mail login is one factor: whoever has your app password can read and send your m
 
 ## Who can access your mail
 
-The site administrators `<names or role>` can technically read every mailbox. They do not read your mail without `<a reason such as a legal duty, a security incident or your request>`, and they record each access in `<where>`.
+The site administrators `<names or role>` can technically read every mailbox. Where we offer webmail, this includes the administrators of that service, because it opens your mailbox for you when you have signed in. They do not read your mail without `<a reason such as a legal duty, a security incident or your request>`, and they record each access in `<where>`.
 
 Messages you send and receive also pass through other mail servers, and other people keep their own copies.
 

@@ -1,6 +1,6 @@
 # TAPPaaS mail module: specification
 
-Version 0.6, 2026-11-23. Status: draft. Not yet reviewed by the module author or the foundation maintainer.
+Version 0.7, 2026-11-25. Status: draft. Not yet reviewed by the module author or the foundation maintainer.
 
 Checked against TAPPaaS main at `62ebaa99` (2026-11-17) and upstream sources read on 2026-11-18 (section 21). A pilot built from it runs on a registered domain: what outside testers say is in `docs/trust-scores.md`, the security and compliance review in `docs/security-review.md`.
 
@@ -16,7 +16,7 @@ The module:
 - takes identity from Authentik and adds no user store, admin UI or webmail of its own;
 - is a community module with no foundation changes.
 
-Build-out phases B0 to B6 (section 16) give a working, hardened mail system for a pilot domain without Nextcloud. Webmail, the filter editor and vacation replies arrive later in phase N1.
+Build-out phases B0 to B6 (section 16) give a working, hardened mail system for a pilot domain without Nextcloud. Webmail, the filter editor and vacation replies come with the site's Nextcloud in phase N1.
 
 This is the test profile. Section 12 lists what stands between it and regulated use.
 
@@ -41,7 +41,7 @@ This is the test profile. Section 12 lists what stands between it and regulated 
 | Direct and Satellite scenarios (section 4.2) | |
 | Standard console page, alert rules, managed backups | A custom console section |
 | Offboarding hook, mailbox deletion procedure | Retention, legal hold, journaling |
-| | Webmail, filter editor, vacation replies (N1) |
+| Webmail, filter editor and vacation replies through the site's Nextcloud (N1) | A webmail of the module's own |
 | | Backup MX, a second edge, mailbox HA |
 | | `mailserver:smtp` for other modules |
 
@@ -146,7 +146,7 @@ Options and settings that changed against the July draft, with nixos-mailserver 
 | `ldap.dovecot.passAttrs`, `userAttrs` | `ldap.attributes.{uuid,username,mail}`; Authentik needs `uuid = "uid"` |
 | `disable_plaintext_auth` | `auth_allow_cleartext = no`, the default |
 | `plugin { quota … }` | `mail_plugins { quota = yes }`, `quota_storage_size` |
-| Static passdb with `args =` | Removed. Returns in N1 in 2.4 syntax if still needed |
+| Static passdb with `args =` | Removed. The webmail's login is a passwd-file passdb in 2.4 syntax (section 6.5) |
 | Self-signed or ACME chosen by `builtins.pathExists` | Always the ACME host. NixOS issues a placeholder certificate until the first real one arrives |
 | Daily tar of `/etc/secrets` to `/var/backup` | Removed. The VM backup covers it, and extra plaintext copies help nobody |
 
@@ -195,6 +195,25 @@ Moving these verbs into `authentik-controller` is a later foundation proposal (D
 - The outpost token and the lookup account on the VM can read the whole Authentik directory: every account and group of the site, with addresses, membership and the superuser flag, not only the members of the mail group. A compromised mail VM exposes that. Passwords are not readable.
 - Authentik caps every token at 30 minutes by default (`default_token_duration`). The intended policy for app passwords is 180 days; see D10.
 
+### 6.5 The webmail's own login
+
+Nextcloud signs its users in through Authentik and never sees a password, so its Mail app creates a user's mail account by itself only with a login that opens any mailbox. Where a Nextcloud of the site has the webmail opening (`clientModules`), the module gives it one. `webmailLogin: false` turns it off; users then add their mail account in Nextcloud by hand, with an app password, and set the Sieve server themselves.
+
+| Topic | Specification |
+|---|---|
+| Form | A Dovecot master user `webmail-<module>`. The Mail app logs in as `<mailbox>*webmail-<module>` for IMAP, sending and ManageSieve |
+| Reach | Any mailbox of the instance's mail group and no other: the mailbox is looked up as for any login. Sending stays bound to the mailbox's own address and to its sending limit |
+| Where it is accepted | From that module's address only, over TLS, through its pinhole. Not from the internet path, a client zone or the mothership |
+| Password | 48 random characters, made by `update.sh` and handed to both sides in one run. The mail server keeps a bcrypt hash, in a file readable by root and Dovecot. Nextcloud keeps the password in its database. The mothership keeps nothing |
+| Keeping in step | Every update compares the address, the Mail app's settings and Nextcloud's password against the hash, and issues a new login when one of them differs |
+| Accounts in Nextcloud | The Mail app's account settings for `<mailDomain>`: a user whose e-mail address in Nextcloud is at that domain gets the account `<user id>@<mailDomain>` on opening Mail, with the Sieve server set. The user must be a member of the mail group, and Nextcloud's user ids must be the Authentik user names, which is the Nextcloud module's setting for a new site |
+| Trace | Every login line carries `auth=<...>`: the master user where the webmail logged in, the mailbox's own name otherwise. A refused login as the master user raises `MailWebmailLoginRefused` |
+| Rotation and removal | `rotate-credentials.sh webmail-login` issues a new one and sets it on the accounts in Nextcloud. `webmailLogin: false` removes it from both sides |
+
+What it costs: whoever controls the Nextcloud VM can read and send as every mailbox of the mail group, including those of people who never use webmail (R28). A copy of Nextcloud's database alone does not give that: the login is refused from every other address.
+
+A sign-in with each user's own Authentik token would need no shared login. The Mail app has it from its 6.0 line; the module moves to it when the site's Nextcloud and Dovecot both carry it.
+
 ## 7. User-facing features
 
 | Need | Provided by | When |
@@ -204,7 +223,7 @@ Moving these verbs into `authentik-controller` is a later foundation proposal (D
 | Server-side spam folder | Dovecot Sieve, fixed rule | B1 |
 | Webmail, filter editor, vacation replies | Nextcloud Mail | N1 |
 
-N1 has one design point settled by today's facts: Nextcloud's zone cannot open a connection into the dmz, so it reaches the mail server through the public mail address like any client. A master password limited to Nextcloud's internal address is therefore not possible. N1 chooses between Nextcloud Mail's OIDC sign-in (in its 6.0 line, documented against Authentik and Dovecot 2.4) and per-user app passwords.
+Nextcloud reaches the mail server by the mail name through a pinhole from its own VM (`clientModules`): IMAP, sending and ManageSieve. Its Mail app creates each user's account with the webmail's own login (section 6.5), so webmail, filters and vacation replies need no setup by the user.
 
 ## 8. Module contract
 
@@ -217,7 +236,7 @@ N1 has one design point settled by today's facts: Nextcloud's zone cannot open a
 | `zone0` | `dmz` |
 | `dependsOn` | `cluster:vm`, `cluster:ha`, `templates:nixos`, `backup:vm`, `network:rules` (it opens the pinhole to the log receiver), `network:nat` (natRules for TCP 25, 465, 587, 993). The natRules are added only at B3 (exposure), not before: adding them earlier exposes the server from the site's WAN |
 | `integratesWith` | `logging:logs` |
-| `provides` | none until N1 |
+| `provides` | none |
 | `egress`, `ingress`, `ip` | none |
 | `natRules` | none until B3, then TCP 25, 465, 587, 993 to the VM |
 | `config."cluster:vm"` | `cputype: x86-64-v3`; memory 2048 without ClamAV, 4096 with; disk per section 10 |
@@ -244,6 +263,7 @@ Defaults are the strict choice; each loosening is a field, and `docs/performance
 | `dnsHost` | as `acmeDnsProvider` | DNS host that `lib/dns-records.sh publish` writes to |
 | `clientZones` | the site's active client zones | Zones inside the site whose mail programs reach ports 465, 587 and 993 directly |
 | `clientModules` | the site's `nextcloud` | Modules that reach ports 465, 587, 993 and 4190 directly, each from its own address; ManageSieve runs only then |
+| `webmailLogin` | `true` | Where a Nextcloud of the site has the webmail opening, it gets a login of its own that opens any mailbox, accepted from its address only (section 6.5). `false`: users add their account in Nextcloud by hand |
 | `relaySiteNotices` | `false` | Every update sets each node's Postfix to relay the site's notices through the mail server |
 | `dkimSelector` | `mail` | Selector of the DKIM key. Changing it rotates the key; the old record stays until removed |
 | `mtaStsMode` | `enforce` | MTA-STS policy for inbound mail: `enforce`, `testing` (report only) or `none` |
@@ -263,6 +283,7 @@ Defaults are the strict choice; each loosening is a field, and `docs/performance
 | `test.sh` | Fast and deep tiers, section 15 |
 | `revoke-sessions.sh` | Ends a user's IMAP sessions; called by `identity-manager` |
 | `lib/authentik-ldap.sh`, `lib/dns-records.sh` | Section 6.2 and section 9 |
+| `lib/webmail-login.sh`, `lib/webmail-nextcloud.sh` | Section 6.5: the mothership's part, and the part it runs on the Nextcloud VM |
 | `tests/` | Static checks and the external suite |
 | `README.md`, `INSTALL.md`, `DESIGN.md`, `UPGRADE.md` | As main's module convention. `DESIGN.md` is this document once accepted |
 | `docs/` | Runbooks, user notice, evidence pack |
@@ -274,6 +295,7 @@ Defaults are the strict choice; each loosening is a field, and `docs/performance
 | `mailserver-ldap.env` | Outpost host and token | `update.sh` |
 | `mailserver-ldap-bind.pw` | Service account app password | `update.sh` |
 | `acme-dns-credentials.env` | DNS token limited to the mail domain's zone | `update.sh` |
+| `/var/lib/mail-webmail/master` | Hashes of the webmail logins, each with the one address it is accepted from. No password | `update.sh` |
 
 The site's own DNS credential is never copied to this VM.
 
@@ -333,6 +355,7 @@ A new address has no reputation. Mail to Microsoft mailboxes may be junked or re
 | Refusals | Rejections by one receiving domain above a threshold |
 | Satellite tunnel down | Owned by the satellite module's pulse |
 | Outpost down | Outpost unhealthy or version mismatch |
+| Webmail login refused | A failed login as the webmail's master user, from any address |
 | Certificate | Fewer than 14 days left |
 | Disk | Mail volume above 80 % |
 | Blocklist | The public mail address listed (checked by `test.sh`, fast tier) |
@@ -378,6 +401,7 @@ Written as the case against the design. "Phase" is where the control lands.
 | R25 | A real domain or secret is committed again | Settings from JSON; static test S6 | Low | B1 |
 | R26 | Flood through the public address saturates the line | OPNsense limits and Postfix limits | A determined flood wins | B3 |
 | R27 | Bounces to forged senders (backscatter) | Unknown recipients refused during SMTP; Authentik outage defers | Low | B2 |
+| R28 | Nextcloud is compromised: the webmail's login opens every mailbox of the mail group | Accepted from the Nextcloud VM's address only; a hash on the mail server and no copy on the mothership; every use logged with the master user's name, every refusal alerted; rotation by one command; `webmailLogin: false` | Control of the Nextcloud VM is control of the group's mail | N1 |
 
 ## 12. Compliance
 
@@ -389,7 +413,7 @@ Orientation for the module author, not an audit and not legal advice. Certificat
 |---|---|---|
 | 5.9, 5.10 Inventory, acceptable use | Module JSON and console inventory; user notice (section 13) | Built, B5 |
 | 5.14 Information transfer | TLS floors, MTA-STS, DKIM, DMARC | B4 to B6 |
-| 5.15 to 5.18 Access, identity, authentication, rights | Authentik group, app passwords with expiry, offboarding hook, access review each quarter | B2; review is Owner |
+| 5.15 to 5.18 Access, identity, authentication, rights | Authentik group, app passwords with expiry, offboarding hook, access review each quarter. One privileged login, the webmail's (section 6.5): bound to one address, rotated by command, every use logged | B2, N1; review is Owner |
 | 5.19 to 5.23 Suppliers and cloud services | Supplier list: satellite VPS (Satellite scenario), DNS and registrar, Let's Encrypt, upstream projects. Processing agreement with the VPS and DNS providers. Exit by satellite replacement | Owner, B0 and B5 |
 | 5.24 to 5.28 Incidents | Alert rules, runbooks, logs as evidence | B5; process is Owner |
 | 5.29, 5.30 Continuity | Queueing at senders, restore drill, stated recovery time | B5. **Gap:** single site, single public address |
@@ -397,7 +421,7 @@ Orientation for the module author, not an audit and not legal advice. Certificat
 | 5.37 Operating procedures | `INSTALL.md`, runbooks | B5 |
 | 7.1 to 7.14 Physical | Private home | **Gap.** Compensated only by R14 and R16 once closed |
 | 8.2, 8.3 Privileged access | Key-only SSH from the mothership, no admin interface, installer group | Built |
-| 8.5 Secure authentication | App passwords, direct bind | **Gap:** no multi-factor for mail clients |
+| 8.5 Secure authentication | App passwords, direct bind. Webmail behind Authentik's sign-in, with the second factor the site sets there | **Gap:** no multi-factor for mail clients |
 | 8.7 Malware | Rspamd, attachment blocking, optional ClamAV | B1 |
 | 8.8 Vulnerabilities | Nightly sweep, re-pin per release; the satellite's own sweep | B1, B5 |
 | 8.9, 8.32 Configuration and change | Declarative files in git, snapshot and rollback on update | Built |
@@ -443,7 +467,7 @@ NIS2 binds an organisation, by sector and size, or as a provider of public elect
 | (g) Cyber hygiene and training | User notice; training is Owner |
 | (h) Cryptography | Section 9 and 10.1; at rest per R14 |
 | (i) HR security, access control, asset management | Authentik lifecycle, offboarding hook, inventory |
-| (j) Multi-factor authentication, secured communications | **Gap** for mail clients; webmail behind Authentik in N1 closes it for those who use only webmail |
+| (j) Multi-factor authentication, secured communications | **Gap** for mail clients; webmail behind Authentik (N1) closes it for those who use only webmail |
 
 ### 12.4 GDPR
 
@@ -455,7 +479,7 @@ NIS2 binds an organisation, by sector and size, or as a provider of public elect
 | Breach notification (Art. 33) | 72 hours; runbook in B5 |
 | Storage limitation, erasure (Art. 5, 17) | D9 sets mailbox and backup retention. Backups cannot delete one mailbox; the period must be short enough to accept that |
 | Transfers | None when both providers are in the EU |
-| Access to mailboxes by administrators | A written rule on who may open a mailbox and when; Owner |
+| Access to mailboxes by administrators | A written rule on who may open a mailbox and when; Owner. With the webmail's login (section 6.5) the rule covers Nextcloud's administrators as well |
 
 ### 12.5 What regulated use still needs
 
@@ -470,7 +494,8 @@ In the user notice and the enrolment message:
 - Mail clients use an app password from Authentik, one per device, never the normal password.
 - Do not auto-forward to outside mailboxes. Do not send newsletters.
 - If the home site is offline, incoming mail is delayed, normally not lost.
-- Administrators can technically read stored mail. Backups are kept for the period in D9.
+- Webmail is in Nextcloud: sign in and open Mail. The account is there without a password, because Nextcloud opens the mailbox for the user who signed in.
+- Administrators of the mail server and of Nextcloud can technically read stored mail. Backups are kept for the period in D9.
 - During the pilot, stored mail is not encrypted on disk. Do not use the pilot for sensitive mail.
 
 ## 14. Integration plan
@@ -492,7 +517,7 @@ How the module meets each part of TAPPaaS, and in which phase.
 | DNS | `lib/dns-records.sh` with the mail-zone token | B4 |
 | Web | MTA-STS policy file published through Caddy | B5 |
 | Console | Standard module page | B1 |
-| Nextcloud | Mail app account setup, Sieve, `provides: mailbox` if a service is needed | N1 |
+| Nextcloud | A pinhole from its VM (`clientModules`). `update.sh` sets the Mail app's account settings and the webmail's login over SSH (section 6.5). A `mailbox` service between the two modules would replace that, once the foundation has service contracts for it | N1 |
 | Other modules' outbound mail | `mailserver:smtp`, separate design | Later |
 
 Order of work inside `update.sh`: read fields; ensure secrets; ensure Authentik objects (when `authBackend` is `ldap`); declare natRules (from B3); publish DNS records (when `mailDomain` is real); print what is still manual. Every step is idempotent and skips cleanly when its inputs are missing, so the same script serves B1 to B6.
@@ -533,6 +558,7 @@ Port 25 leaves the home blocked, so the mothership cannot probe inbound SMTP fro
 | F2 | Listeners | Exactly 25, 465, 587, 993 and 22 on the zone NIC; 3389 on loopback |
 | F3 | Closed ports | 110, 143, 995 closed |
 | N1 | ManageSieve | Off while no module has an opening for it; otherwise it answers with STARTTLS and is not reachable on the public address |
+| N2 | The webmail's login | Bound to the Nextcloud VM's address and in step with the password Nextcloud holds. From Nextcloud it opens a member's mailbox and none for a user outside the mail group. The mail server keeps hashes only, readable by root and Dovecot. No master user where no module is to have one |
 | F4 | Certificate | Name correct, more than 14 days left |
 | F5 | Public ports | The public address answers on exactly 25, 465, 587, 993 |
 | F6 | Client address | Mail VM logs show the real client IP (no SNAT) |
@@ -640,7 +666,7 @@ All of B0 to B6 run without Nextcloud.
 | **B4** Publish | Reverse DNS, A, MX, SPF `-all`, DKIM, DMARC `quarantine`, CAA, SRV, TLS-RPT. First mail in and out | G3 before, E1 to E6 and E9 after |
 | **B5** Hardening and operations | MTA-STS `enforce`, DANE in a signed zone, alert rules and their mail path, runbooks, tools for deletion and rotation. Still to do: drills R3 to R8, evidence C1 to C7 | G4 |
 | **B6** Pilot | Two to five informed users for two to four weeks at low volume. DMARC to `reject` once the reports are clean | Clean DMARC and TLS reports; E7, E8 |
-| **N1** Nextcloud | Webmail, filter editor, vacation replies; ManageSieve opens; sign-in method chosen | Nextcloud tests |
+| **N1** Nextcloud | Webmail, filter editor, vacation replies; ManageSieve opens for the site's Nextcloud; the Mail app creates the accounts with the webmail's own login | N1, N2 |
 | **N2** Real domain | Move from the pilot domain | G5 |
 | Later | Console section, `mailserver:smtp`, second public address, promotion to foundation. Direct-scenario test with TAPPaaS hosted on netcup | Maintainer |
 
@@ -690,6 +716,7 @@ The stack is settled: `collaboration`. A foundation-stack module must come from 
 11. That one module can be pruned on a shorter schedule than the site's PBS job, which keeps 14 daily and 8 weekly by default. The module field takes a single duration.
 12. That the satellite keeps the client address and routes replies back through the tunnel.
 13. That outbound 25 from the mail VM leaves through the satellite.
+14. That a user who signs in to Nextcloud through Authentik gets the mail account with the webmail's login at the first visit to Mail. Verified 2026-11-25 for a Nextcloud user with a password of its own (account, mailbox, filters, a sent mail); for a sign-in through Authentik it is read from the code of the Mail app and of `user_oidc`, which hand the Mail app an empty password for such a session, the case its master password is made for.
 
 ## 20. Findings behind the design
 

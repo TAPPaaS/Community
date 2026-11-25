@@ -25,7 +25,7 @@ For an operator who must answer to ISO/IEC 27001, ISO/IEC 27017, NIS2 or GDPR an
 
 ## The principle
 
-The module is secure by default. A new install gets the strict choice for every setting below. Every loosening is a named field in `fields.json`, and `docs/performance.md` says what it costs. Some protections are not fields at all and cannot be switched off (next section but one).
+The module is secure by default. A new install gets the strict choice for every setting below, with one stated exception: where the operator has let the site's Nextcloud reach the mail server, Nextcloud also gets the webmail's login, which opens every mailbox (`webmailLogin`). Every loosening is a named field in `fields.json`, and `docs/performance.md` says what it costs. Some protections are not fields at all and cannot be switched off (next section but one).
 
 ## Settings
 
@@ -46,6 +46,7 @@ Set a field in `/home/tappaas/config/mailserver.json` and run `module-manager up
 | `dnsHost` | as `acmeDnsProvider` | Where the records are published: by the first update for a domain with no MX yet, and by `lib/dns-records.sh publish`. Existing mail records are never removed without `--replace`. Its token stays on the mothership | `cloudflare` | With any other DNS host, set by hand what `lib/dns-records.sh print` shows |
 | `clientZones` | the site's active client zones | Devices in the client zones that the mail server's zone takes openings from reach the client ports (465, 587, 993) directly; login is still required. Service, IoT and guest zones do not | A list of zones, or an empty list | A list limits or widens it to the named zones. An empty list closes it: mail programs inside the site cannot reach the mail name |
 | `clientModules` | the site's `nextcloud`, where installed and where the mail server's zone takes pinholes from its zone | That one VM reaches 465, 587, 993 and 4190 (filters, vacation replies) directly; login is still required. Without the zone's permission nothing is opened | A list of modules, or an empty list | Each named module's VM gets the same opening. An empty list closes it, and ManageSieve stops |
+| `webmailLogin` | on, where a `nextcloud` module has the opening that `clientModules` gives | Nextcloud's Mail app creates each user's mail account itself, with a master login. The mail server accepts that login from the Nextcloud VM's address only and keeps a hash of its password; every use is logged with the master user's name, and a refused attempt raises an alert | `false`, the stricter value | With the default: whoever controls the Nextcloud VM can read and send as every mailbox of the mail group. With `false`: no login opens more than one mailbox, and each user adds the account in Nextcloud by hand with an app password |
 | `relaySiteNotices` | off | The module does not touch the Proxmox nodes | `true` | Every update sets each node's Postfix to relay through the mail server with the service account `site-notify`; its app password is then on every node, readable by root only |
 | `dkimSelector` | `mail` | The selector of the DKIM key | A new name | Changing it rotates the key; the old record stays in DNS until you remove it |
 | `outpostImage` | Set by `pre-update.sh` | The outpost runs Authentik's version, pinned by digest | A tag | A tag can be moved by its publisher. Not advised |
@@ -62,6 +63,7 @@ Set a field in `/home/tappaas/config/mailserver.json` and run `module-manager up
 | TLS | 1.2 and 1.3 only; no login without TLS | Test D13 |
 | Passwords in mail clients | App passwords only; the account password is never accepted | Tests D1, D2 |
 | Who has a mailbox | Members of the instance's Authentik group only | Test D4 |
+| The webmail's login | Accepted from the Nextcloud VM's address only. The mail server keeps a hash. It reaches members' mailboxes only and cannot send as another address | `mailserver.nix`; test N2 |
 | Sender must match the login | Sending as another address is refused | Test D8 |
 | Open relay and anonymous submission | Refused | Tests D6, D7 |
 | Unknown recipients | Refused during SMTP, so no backscatter | Test D9 |
@@ -93,15 +95,15 @@ State as built on 23 November 2026. "Evidence" names a test id from `test.sh`, a
 |---|---|---|
 | 5.9, 5.10 Inventory, acceptable use | Built; Operator | Module and fields in git. The user notice is written (`docs/user-notice.md`); the operator fills in its placeholders and hands it out |
 | 5.14 Information transfer | Built | TLS 1.2+, DKIM, SPF `-all`, DMARC, MTA-STS, DANE in a signed zone, TLS-RPT. Tests F9, F20, F21, D13 |
-| 5.15 to 5.18 Access and identity | Built; Operator | Authentik group per instance, app passwords revoked after 180 days, immediate offboarding (`docs/runbooks.md`, runbook 2). The access review is the operator's |
+| 5.15 to 5.18 Access and identity | Built; Operator | Authentik group per instance, app passwords revoked after 180 days, immediate offboarding (`docs/runbooks.md`, runbook 2). One privileged mail login where Nextcloud is the webmail (`webmailLogin`): bound to one address, rotated with `rotate-credentials.sh webmail-login`. The access review is the operator's |
 | 5.19 to 5.23 Suppliers, cloud | Operator | Suppliers: VPS provider, DNS host and registrar, Let's Encrypt, container registry, Spamhaus and other blocklists, upstream projects. Agreements are the operator's |
-| 5.24 to 5.28 Incidents | Built; Operator | Eight alert rules; logs kept centrally; incident and breach runbook with the NIS2 and GDPR deadlines; `audit-log.sh`. The incident runbook is not drilled. Contacts and decisions are the operator's |
+| 5.24 to 5.28 Incidents | Built; Operator | Nine alert rules; logs kept centrally; incident and breach runbook with the NIS2 and GDPR deadlines; `audit-log.sh`. The incident runbook is not drilled. Contacts and decisions are the operator's |
 | 5.29, 5.30 Continuity | Open | HA restart, daily backup, senders retry for days. Single site and single public address. The restore runbook is not drilled |
 | 5.31 to 5.34 Law, records, personal data | Built; Operator | Backups kept five weeks; `delete-mailbox.sh`. The record of processing and the retention for leavers are the operator's |
 | 5.37 Operating procedures | Built | `INSTALL.md`, `docs/runbooks.md`, `docs/performance.md` |
 | 7.1 to 7.14 Physical | Operator | A private home compensates only once encryption at rest (#965) and an off-site backup exist |
 | 8.2, 8.3 Privileged access | Built; Foundation | Key-only SSH, no root login, no TCP forwarding (test F18), no admin interface on the VM, secrets root-only. Limiting SSH sources to mgmt belongs to the platform's baseline and is not built |
-| 8.5 Secure authentication | Open | One factor for mail clients. Mitigations: random, per device, revocable alone, revoked after 180 days, useless outside mail, capped sending. Webmail behind Authentik (N1) gives two factors to those who use only that |
+| 8.5 Secure authentication | Open | One factor for mail clients. Mitigations: random, per device, revocable alone, revoked after 180 days, useless outside mail, capped sending. Webmail in Nextcloud is behind Authentik's sign-in: two factors for those who use only that, where the site requires a second factor there |
 | 8.7 Malware | Built | ClamAV and Rspamd on by default; attachment types blocked. Test D11 (GTUBE, `.exe`, EICAR) |
 | 8.8 Vulnerabilities | Built | Nightly updates with snapshot, test and rollback; sources pinned by commit, hash and digest |
 | 8.9, 8.32 Configuration, change | Built | Declarative files in git; `test.sh` runs before and after every update; `tests/s3-eval.sh` |
@@ -109,7 +111,7 @@ State as built on 23 November 2026. "Evidence" names a test id from `test.sh`, a
 | 8.12 Data leakage prevention | Open | None, by design |
 | 8.13 Backup | Built; Operator | Daily PBS backup, five weeks, checked by test F13. An off-site copy is not automated by the module: it follows from how the site's TAPPaaS backup service is set up (Operator). Restore not drilled |
 | 8.14 Redundancy | Open | HA for the VM; one public address and one MX |
-| 8.15 to 8.17 Logging, monitoring, time | Built | Journal shipped to Loki, eight alert rules, time sync. Alert mail via the nodes' relay (`relaySiteNotices`); it cannot announce the mail server's own outage |
+| 8.15 to 8.17 Logging, monitoring, time | Built | Journal shipped to Loki, nine alert rules, time sync. Alert mail via the nodes' relay (`relaySiteNotices`); it cannot announce the mail server's own outage |
 | 8.20 to 8.22 Network security | Built; Foundation | dmz zone, four forwarded ports (tests F5, F8), VM firewall, no forwarding. CrowdSec bans apply to traffic through the satellite tunnel; the intrusion detection inspects the WAN only, and failed mail logins do not feed the bans yet (#967) |
 | 8.23 Web filtering | Not applicable | |
 | 8.24 Cryptography | Built; Foundation | In transit: TLS policy, DKIM 2048, WireGuard to the satellite, DNSSEC and DANE. Rotation tools exist (`rotate-credentials.sh`, `dkimSelector`). At rest: none (#965) |
@@ -135,7 +137,7 @@ NIS2 binds an organisation by sector and size. For an in-scope organisation, a m
 | Measure | Status | What the module provides, and what remains |
 |---|---|---|
 | (a) Risk analysis and security policies | Operator | The risk register in SPEC section 11 and the review are inputs. The policy is the operator's |
-| (b) Incident handling | Built; Operator | Eight alert rules; incident runbook with the 24-hour early warning, 72-hour notification and one-month final report. The runbook is not drilled; contacts and the decision to notify are the operator's |
+| (b) Incident handling | Built; Operator | Nine alert rules; incident runbook with the 24-hour early warning, 72-hour notification and one-month final report. The runbook is not drilled; contacts and the decision to notify are the operator's |
 | (c) Continuity, backup, crisis | Open; Operator | Daily backup, HA restart. An off-site copy depends on the site's backup setup; restore not drilled; single site |
 | (d) Supply chain | Built; Operator | Components pinned; the satellite is replaceable by runbook. Contracts are the operator's |
 | (e) Acquisition, development, vulnerability handling | Built | Nightly patching with tests and rollback; pinned upstream sources |
@@ -143,7 +145,7 @@ NIS2 binds an organisation by sector and size. For an in-scope organisation, a m
 | (g) Cyber hygiene and training | Operator | The user notice is written; training is the operator's |
 | (h) Cryptography and encryption | Built; Foundation | Strong in transit; DANE and MTA-STS. At rest: none (#965) |
 | (i) HR security, access control, asset management | Built; Operator | Authentik lifecycle, immediate offboarding, instance inventory. The process is the operator's |
-| (j) Multi-factor authentication, secured communications | Open | One factor for mail clients; secured communications are built |
+| (j) Multi-factor authentication, secured communications | Open | One factor for mail clients; webmail is behind Authentik's sign-in; secured communications are built |
 
 ### GDPR
 
@@ -155,7 +157,7 @@ NIS2 binds an organisation by sector and size. For an in-scope organisation, a m
 | Record of processing (Art. 30) | Operator | One entry for mail |
 | Breach notification (Art. 33, 34) | Built; Operator | Runbook 1 with the deadlines: 72 hours to the supervisory authority, and the people affected when the risk is high. Not drilled |
 | Data minimisation (Art. 5) | Open | The mail VM can read more of the directory than it needs (#968). Logs hold addresses and client addresses for the logging module's retention |
-| Access by administrators | Operator | Administrators can technically read every mailbox. The operator writes the rule on who may open one and when |
+| Access by administrators | Operator | Administrators of the mail server can technically read every mailbox, and so can whoever controls the Nextcloud VM where it holds the webmail's login. The operator writes the rule on who may open one and when |
 | Transfers | Operator | None when the providers are in the same jurisdiction; the operator checks |
 | Information to users | Built; Operator | `docs/user-notice.md` |
 
@@ -165,7 +167,8 @@ NIS2 binds an organisation by sector and size. For an in-scope organisation, a m
 |---|---|
 | Policies and risk acceptance | Accept or fix the residual risks in `docs/security-review.md` |
 | Hand out the user notice | Fill in its placeholders; add the contacts |
-| Rule on administrator access to mailboxes | Who may open a mailbox, when, and how it is recorded. Use `audit-log.sh` for logins |
+| Rule on administrator access to mailboxes | Who may open a mailbox, when, and how it is recorded. Nextcloud's administrators are within the rule where `webmailLogin` is on. Use `audit-log.sh` for logins: `auth=<webmail-...>` marks one made by the webmail |
+| The webmail's login | Accept the risk that control of the Nextcloud VM reaches every mailbox, or set `webmailLogin` to `false` |
 | Retention for leavers | The module sets none. Decide how long a leaver's mailbox is kept, then run `delete-mailbox.sh` |
 | Record of processing | One entry for mail |
 | Supplier agreements | VPS provider, DNS host, registrar |
@@ -173,7 +176,7 @@ NIS2 binds an organisation by sector and size. For an in-scope organisation, a m
 | Off-site backup | Set up in TAPPaaS's backup service, not in this module: a remote peer that pulls the site's backups (`backup-manager peer add remote <name>`) or a satellite with the `backup` role. Test a restore from it |
 | Incident contacts | The national CSIRT or competent authority and the data-protection supervisory authority, with their channels, written into the incident runbook |
 | Drills | Restore, incident, satellite replacement (not yet drilled) |
-| Access review | Review the members of the mail group and the holders of root on a schedule |
+| Access review | Review the members of the mail group, the holders of root and Nextcloud's administrators on a schedule |
 | Training | Staff and mail users |
 | Repeat the review | Re-run `test.sh`, the outside testers and the review on a schedule |
 
@@ -188,7 +191,8 @@ NIS2 binds an organisation by sector and size. For an in-scope organisation, a m
 | Pre-update snapshots hold every mailbox: the newest five per guest, with no maximum age | #969 | A per-module value and a maximum age (planned) |
 | The mail name is unreachable from inside a site whose wildcard covers the domain | #964 | Released: the name gets its own inside DNS entry that leads to the mail VM (`natDomain`), and the site's client zones may reach it (`clientZones`). A site on an older release cannot use the name from inside; everything works from outside |
 | Off-site backup | | Not automated by the module. The operator sets it up in TAPPaaS's backup service: a remote peer that pulls the site's backups (`backup-manager peer add remote <name>`) or a satellite with the `backup` role. The mail VM's backups then go with the site's others |
-| One-factor mail login | | Webmail behind Authentik (phase N1) for those who use only webmail. For mail programs, planned as an option: a device certificate required at login, issued from a self-service page behind Authentik |
+| One-factor mail login | | Webmail behind Authentik, built, for those who use only webmail. For mail programs, planned as an option: a device certificate required at login, issued from a self-service page behind Authentik |
+| The webmail holds a login that opens every mailbox | | A sign-in with each user's own Authentik token, which the Mail app has from its 6.0 line. Until the site's Nextcloud and Dovecot carry it: accepted with the protections above, or `webmailLogin: false` |
 | Single site and single public address | | A second site and a second MX; to be designed |
 | No certificate transparency watch | | To be designed |
 | Restore, incident and satellite replacement not drilled | | The operator runs the drills |

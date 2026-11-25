@@ -297,6 +297,46 @@ if [[ "${AUTH_BACKEND}" == ldap && -n "${P1}" ]]; then
     _ak POST "/core/groups/${GROUP_PK}/add_user/" -d "{\"pk\":${U1_PK}}" >/dev/null
 fi
 
+# ── N2: the webmail's own login ──────────────────────────────────────────────
+# A master user per Nextcloud with the opening, bound to that VM's address, in step
+# with what Nextcloud holds; and none on the mail server where no module is to have one.
+# shellcheck source=lib/webmail-login.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/webmail-login.sh"
+WM_ON=no
+if [[ "$(get_config_value 'webmailLogin' 'true')" != false && "${DOMAIN}" != invalid.example ]]; then
+    for m in $(wm_modules); do
+        h="$(wm_host "${m}")" || continue
+        st="$(wm_remote "${h}" state "${DOMAIN}" 2>/dev/null)" || { skip "N2 cannot reach ${h}"; WM_ON=unknown; continue; }
+        [[ "$(jq -r '.mail' <<<"${st}")" == true && "$(jq -r '.uniqueUid' <<<"${st}")" == 0 ]] || continue
+        [[ "${WM_ON}" == unknown ]] || WM_ON=yes
+        n="webmail-${m}"; a="$(getent ahostsv4 "${h}" 2>/dev/null | awk '{print $1; exit}')"
+        wm_in_step "${h}" "${n}" "${a}" "${st}" "${DOMAIN}" \
+            && pass "N2 the webmail login of ${m} is bound to ${a}, and Nextcloud holds the password its hash belongs to" \
+            || fail "N2 the webmail login of ${m} is out of step between the mail server and Nextcloud (update the module)"
+        if [[ -n "${T2}" ]]; then
+            [[ "$(wm_remote "${h}" login "${DOMAIN}" "${n}" "${T2}" 2>/dev/null)" == ok ]] \
+                && pass "N2 from ${m}, the webmail login opens a member's mailbox" \
+                || fail "N2 from ${m}, the webmail login does not open a member's mailbox"
+        fi
+        if [[ -n "${T3:-}" ]]; then
+            [[ "$(wm_remote "${h}" login "${DOMAIN}" "${n}" "${T3}" 2>/dev/null)" != ok ]] \
+                && pass "N2 it opens no mailbox for a user outside mail-users" \
+                || fail "N2 the webmail login opened a mailbox for a user outside mail-users"
+        fi
+    done
+fi
+if [[ "${WM_ON}" == yes ]]; then
+    perm="$(on_vm "sudo stat -c '%a %U:%G' ${WM_FILE} 2>/dev/null" || true)"
+    bad="$(on_vm "sudo grep -cvE '^webmail-[a-z0-9-]+:[{]BLF-CRYPT[}][^:]{60}::::::allow_nets=[0-9.]+\$' ${WM_FILE} 2>/dev/null" || true)"
+    [[ "${perm}" == "640 root:dovecot2" && "${bad}" == 0 ]] \
+        && pass "N2 the mail server keeps hashes only, each bound to one address, readable by root and Dovecot alone" \
+        || fail "N2 ${WM_FILE} is not as expected (mode ${perm:-missing}, ${bad:-?} unexpected lines)"
+elif [[ "${WM_ON}" == no ]]; then
+    [[ "$(on_vm "sudo grep -c . ${WM_FILE} 2>/dev/null" || true)" =~ ^0?$ ]] \
+        && pass "N2 no master login on the mail server: no Nextcloud of the site is to have one" \
+        || fail "N2 the mail server holds a master login that no module is to have (update the module)"
+fi
+
 # ── D6 to D12 ────────────────────────────────────────────────────────────────
 if [[ -z "${P1}" ]]; then
     skip "D6-D12 need test accounts"
