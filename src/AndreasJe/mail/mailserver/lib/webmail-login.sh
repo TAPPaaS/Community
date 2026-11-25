@@ -100,12 +100,12 @@ wm_member_addresses() { # <domain> <hosts>
 # master user is left on the mail server. webmailLogin false removes both sides.
 wm_converge() {
     local domain="$1" want m host addr name state keep='^$' hosts=""
-    want="$(get_config_value 'webmailLogin' 'true')"
+    want="$(get_config_value 'webmailLogin' 'false')"
     [[ -n "${domain}" ]] || return 0
     for m in $(wm_modules); do
         host="$(wm_host "${m}")" || continue
         name="webmail-${m}"
-        if [[ "${want}" == false ]]; then
+        if [[ "${want}" != true ]]; then
             # Off: the mail server's side goes below whatever Nextcloud answers.
             state="$(wm_remote "${host}" state "${domain}" 2>/dev/null)" \
                 || { warn "  webmail: cannot reach ${host} to remove its mail settings; the login itself is removed from the mail server"; continue; }

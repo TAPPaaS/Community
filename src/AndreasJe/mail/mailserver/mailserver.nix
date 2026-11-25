@@ -62,7 +62,7 @@ let
   sieve = builtins.isList openings && lib.any (r: lib.elem 4190 (r.ports or [ ])) openings;
   # The webmail's own login (SPEC.md): master users that open any mailbox, each accepted
   # from one module's address only. update.sh writes the file: names, hashes, addresses.
-  webmail = sieve && (cfg.webmailLogin or true) != false;
+  webmail = sieve && (cfg.webmailLogin or false) == true;
   webmailMasters = "/var/lib/mail-webmail/master";
   mtaStsPolicy = pkgs.writeTextDir ".well-known/mta-sts.txt" ''
     version: STSv1

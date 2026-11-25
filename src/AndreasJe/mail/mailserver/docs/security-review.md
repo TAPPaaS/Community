@@ -25,12 +25,12 @@ service; its policies, risk acceptance, contracts and training are its own work
 ## Verdict
 
 The server is hardened. Defaults are the strict ones; every setting that loosens them is
-an explicit field with its cost written down in [performance.md](performance.md). Three
-defaults trade strictness for function: mail programs in the site's client zones reach the
-server directly (`clientZones`), a Nextcloud of the site reaches it through a pinhole (a
-firewall rule that lets one VM reach one service across zones; `clientModules`), and that
-Nextcloud gets a login that opens every mailbox of the mail group (`webmailLogin`,
-finding 23).
+an explicit field with its cost written down in [performance.md](performance.md). Two
+defaults trade strictness for function inside the site: mail programs in the site's client
+zones reach the server directly (`clientZones`), and a Nextcloud of the site reaches it
+through a pinhole (a firewall rule that lets one VM reach one service across zones;
+`clientModules`). The login that lets that Nextcloud open every mailbox of the mail group
+is off unless the operator turns it on (`webmailLogin`, finding 23).
 
 As a technical base the module supports an ISO 27001 or NIS2 programme. It is not ready to
 carry regulated mail, for four reasons that lie outside the mail software:
@@ -70,7 +70,7 @@ mitigations), Fixed, Closed. Issue numbers are TAPPaaS issues.
 | 20 | Low | Lookups tell third parties who mails the domain: blocklists see sender addresses and domains, Let's Encrypt and the registry see the server | Accepted; the suppliers are named in [COMPLIANCE.md](../COMPLIANCE.md) |
 | 21 | Low | SSH on the VM listens on the zone interface, and the management account has passwordless sudo | Reduced. Key-only, no root login, TCP forwarding off (test F18). Limiting SSH sources to the management zone belongs to the platform baseline |
 | 22 | Info | The firewall's intrusion detection inspects the WAN only, so it does not see traffic that arrives through the satellite tunnel. CrowdSec bans decided elsewhere do apply there; failed mail logins feed no bans | Open, issue #967 |
-| 23 | Medium | **The site's webmail holds a login that opens every mailbox.** Nextcloud signs its users in through Authentik and holds no password of theirs, so its Mail app creates their mail accounts only with a master login. Whoever controls the Nextcloud VM can read and send as every member of the mail group. To set the login up the update acts on Nextcloud over SSH as the management account, with an administrator token that exists for the length of the call | Accepted, with mitigations: the mail server accepts the login from the Nextcloud VM's address only, so a copy of Nextcloud's database is not enough; it keeps a hash and the mothership (the management VM) keeps no copy; it reaches no mailbox outside the mail group and cannot send as another address; every use is logged with the master user's name; a refused attempt raises an alert; one command rotates it; `webmailLogin: false` removes it. Test N2 checks the binding to the address, the hash-only file, the mail-group limit and the sender binding |
+| 23 | Medium | **The site's webmail holds a login that opens every mailbox.** Nextcloud signs its users in through Authentik and holds no password of theirs, so its Mail app creates their mail accounts only with a master login. Whoever controls the Nextcloud VM can read and send as every member of the mail group. To set the login up the update acts on Nextcloud over SSH as the management account, with an administrator token that exists for the length of the call | Off by default; a site that sets `webmailLogin` to `true` accepts it, with mitigations: the mail server accepts the login from the Nextcloud VM's address only, so a copy of Nextcloud's database is not enough; it keeps a hash and the mothership (the management VM) keeps no copy; it reaches no mailbox outside the mail group and cannot send as another address; every use is logged with the master user's name; a refused attempt raises an alert; one command rotates it; `webmailLogin: false` removes it. Test N2 checks the binding to the address, the hash-only file, the mail-group limit and the sender binding |
 | 24 | Medium | **The update acts on other systems with administrator rights:** the Authentik API, Nextcloud (over SSH, with a temporary administrator token), the Proxmox nodes' Postfix when `relaySiteNotices` is on, and the installed module config | Accepted. [DESIGN.md](../DESIGN.md) lists each action. A service contract between modules would replace the Nextcloud part (issue #715) |
 | 25 | Low | **Deleting the module leaves objects behind:** the Authentik group, flows, provider, application, outpost and service accounts with their tokens; the DNS records; Nextcloud's Mail settings and the accounts made from them; the nodes' relay, which then sends alert mail to a server that is gone; the MTA-STS proxy route; the credential files under `~/secrets/` | Open. The checklist is in [INSTALL.md](../INSTALL.md); a `delete.sh` is listed in [ROADMAP.md](../ROADMAP.md) |
 | 26 | Low | **All alert rules were marked as security events.** On a site without security monitoring none of them existed, and operational faults were recorded as threats | Fixed. Four rules are operational and five are security events (finding 9) |

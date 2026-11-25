@@ -120,7 +120,7 @@ Start with the smallest step that stops the harm.
     Users who added their mail account in Nextcloud by hand gave Nextcloud their own app password. Find them (ask, or look in Nextcloud's Mail settings) and revoke those passwords (runbook 2, "A device is lost").
     The way back, once Nextcloud is clean:
     ```bash
-    ./set-field.sh webmailLogin --unset
+    ./set-field.sh webmailLogin true
     ./set-field.sh clientModules --unset
     module-manager update mailserver
     ```
@@ -140,7 +140,7 @@ Forms and contact points differ by country. Fill in the contact table above befo
 **After:** rotate credentials (runbook 6); if the VM was compromised, restore beside it from a backup taken before the compromise (runbook 4); run `module-manager test mailserver`; write the lessons learned and update `security-review.md` if a finding changed.
 
 ## 2. A user leaves, or a device is lost
-- **Drilled:** no. The test D5 (login stops after the user leaves the mail group) runs with every `module-manager test mailserver`; `revoke-sessions.sh` is not covered by any test.
+- **Drilled:** no. The test D5 (login stops after the user leaves the mail group) runs with every `module-manager test mailserver`, and so does D14 (`revoke-sessions.sh` ends an open session).
 - **When to use this:** a person's access ends, or one phone or laptop is lost.
 - **What this does not cover:** deleting the mailbox data (runbook 3); a suspected full compromise (runbook 1).
 

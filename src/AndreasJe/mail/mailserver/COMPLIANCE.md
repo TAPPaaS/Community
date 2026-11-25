@@ -25,7 +25,7 @@ For an operator who must answer to ISO/IEC 27001, ISO/IEC 27017, NIS2 or GDPR an
 
 ## The principle
 
-The module is secure by default. A new install gets the strict choice for every setting below, with three stated exceptions that open something inside the site: `clientZones` (the mail ports for the client zones the mail server's zone already takes openings from), `clientModules` (the pinhole for the site's Nextcloud, with ManageSieve) and `webmailLogin` (where Nextcloud has that opening, it gets a login that opens every mailbox). Each can be closed. Every loosening is a named field in `fields.json`, and `docs/performance.md` says what it costs. Some protections are not fields at all and cannot be switched off (see "Protections that are not settings").
+The module is secure by default. A new install gets the strict choice for every setting below, with two stated exceptions that open something inside the site: `clientZones` (the mail ports for the client zones the mail server's zone already takes openings from) and `clientModules` (the pinhole for the site's Nextcloud, with ManageSieve). Each can be closed. Every loosening is a named field in `fields.json`, and `docs/performance.md` says what it costs. Some protections are not fields at all and cannot be switched off (see "Protections that are not settings").
 
 ## Settings
 
@@ -46,7 +46,7 @@ Set a field with `./set-field.sh <field> <value>` and run `module-manager update
 | `dnsHost` | none | Where the records are published: by the first update for a domain with no MX yet, and by `lib/dns-records.sh publish`. Existing mail records are never removed without `--replace`. Its token stays on the mothership | `cloudflare`, the only host `publish` supports | With any other DNS host, set by hand what `lib/dns-records.sh print` shows |
 | `clientZones` | the site's active client zones | Devices in the client zones that the mail server's zone takes openings from reach the client ports (465, 587, 993) directly; login is still required. Service, IoT and guest zones do not | A list of zones, or an empty list | A list limits or widens it to the named zones. An empty list closes it: mail programs inside the site cannot reach the mail name |
 | `clientModules` | the site's `nextcloud`, where installed and where the mail server's zone takes pinholes from its zone | That one VM reaches 465, 587, 993 and 4190 (filters, vacation replies) directly; login is still required. Without the zone's permission nothing is opened | A list of modules, or an empty list | Each named module's VM gets the same opening. An empty list closes it, and ManageSieve stops |
-| `webmailLogin` | on, where a `nextcloud` module has the opening that `clientModules` gives | Nextcloud's Mail app creates each user's mail account itself, with a master login. The mail server accepts that login from the Nextcloud VM's address only and keeps a hash of its password; every use is logged with the master user's name, and a refused attempt raises an alert. A member of the mail group with no e-mail address in Authentik is given the mailbox's own address there | `false`, the stricter value | With the default: whoever controls the Nextcloud VM can read and send as every mailbox of the mail group. With `false`: no login opens more than one mailbox, and each user adds the account in Nextcloud by hand with an app password |
+| `webmailLogin` | off | No login opens more than one mailbox. Each user adds the mail account in Nextcloud by hand, with an app password | `true` | Nextcloud's Mail app creates each user's mail account itself, with a master login: whoever controls the Nextcloud VM can read and send as every mailbox of the mail group. The mail server accepts that login from the Nextcloud VM's address only and keeps a hash of its password; every use is logged with the master user's name, and a refused attempt raises an alert. A member of the mail group with no e-mail address in Authentik is given the mailbox's own address there |
 | `relaySiteNotices` | off | The module does not touch the Proxmox nodes | `true` | Every update sets each node's Postfix to relay through the mail server with the service account `site-notify`; its app password is then on every node, readable by root only |
 | `dkimSelector` | `mail` | The selector of the DKIM key | A new name | Changing it rotates the key; the old record stays in DNS until you remove it |
 | `outpostImage` | Set by `pre-update.sh` | The outpost runs Authentik's version, pinned by digest | A tag | A tag can be moved by its publisher. Not advised |
@@ -71,7 +71,7 @@ State as built. "Evidence" names a test id from `test.sh`, a script, or a docume
 |---|---|---|
 | 5.9, 5.10 Inventory, acceptable use | Built; Operator | Module and fields in git. The user notice is written (`docs/user-notice.md`); the operator fills in its placeholders and hands it out |
 | 5.14 Information transfer | Built | TLS 1.2+, DKIM, SPF `-all`, DMARC, MTA-STS, DANE in a signed zone, TLS-RPT. Tests F9 (fails on A, MX, SPF, DKIM, TLSA, the MTA-STS id, the challenge name and reverse DNS; reports missing DMARC, TLS-RPT, SRV and CAA), F20, F21, D13 |
-| 5.15 to 5.18 Access and identity | Built; Operator | Authentik group per instance, app passwords revoked after 180 days, immediate offboarding (`docs/runbooks.md`, runbook 2; `revoke-sessions.sh` has no test). One privileged mail login where Nextcloud is the webmail (`webmailLogin`): bound to one address, rotated with `rotate-credentials.sh webmail-login`. The access review is the operator's |
+| 5.15 to 5.18 Access and identity | Built; Operator | Authentik group per instance, app passwords revoked after 180 days, immediate offboarding (`docs/runbooks.md`, runbook 2; `revoke-sessions.sh`, test D14). One privileged mail login where the site turned the webmail's login on (`webmailLogin`): bound to one address, rotated with `rotate-credentials.sh webmail-login`. The access review is the operator's |
 | 5.19 to 5.23 Suppliers, cloud | Operator | Suppliers: VPS provider, DNS host and registrar, Let's Encrypt, container registry, Spamhaus and other blocklists, upstream projects. Agreements are the operator's |
 | 5.24 to 5.28 Incidents | Built; Operator | Nine alert rules; logs kept centrally; incident and breach runbook with the NIS2 and GDPR deadlines; `audit-log.sh`. The incident runbook is not drilled. Contacts and decisions are the operator's |
 | 5.29, 5.30 Continuity | Open | HA restart, daily backup, senders retry for days. Single site and single public address. The restore runbook is not drilled |
@@ -144,7 +144,7 @@ NIS2 binds an organisation by sector and size. For an in-scope organisation, a m
 | Policies and risk acceptance | Accept or fix the residual risks in `docs/security-review.md` |
 | Hand out the user notice | Fill in its placeholders; add the contacts |
 | Rule on administrator access to mailboxes | Who may open a mailbox, when, and how it is recorded. Nextcloud's administrators are within the rule where `webmailLogin` is on. Use `audit-log.sh` for logins: `auth=<webmail-...>` marks one made by the webmail |
-| The webmail's login | Accept the risk that control of the Nextcloud VM reaches every mailbox, or set `webmailLogin` to `false` |
+| The webmail's login | Off unless you set `webmailLogin` to `true`. Turning it on means accepting that control of the Nextcloud VM reaches every mailbox |
 | Retention for leavers | The module sets none. Decide how long a leaver's mailbox is kept, then run `delete-mailbox.sh` |
 | Record of processing | One entry for mail |
 | Supplier agreements | VPS provider, DNS host, registrar |
@@ -166,7 +166,7 @@ NIS2 binds an organisation by sector and size. For an in-scope organisation, a m
 
 ## Considerations specific to the module
 
-- **The update acts on other systems with administrator rights**: Authentik, the site's Nextcloud (including a temporary administrator token), the nodes' mail relay and the module's installed config. The operator accepts this when leaving `webmailLogin` on; details are in [DESIGN.md](DESIGN.md), "What the update changes outside the mail VM".
+- **The update acts on other systems with administrator rights**: Authentik, the site's Nextcloud (including a temporary administrator token), the nodes' mail relay and the module's installed config. The Nextcloud part happens only where the site turned `webmailLogin` on; details are in [DESIGN.md](DESIGN.md), "What the update changes outside the mail VM".
 - **Deleting the module leaves objects behind** (INSTALL.md, "Before you delete the module").
 - **Outside calls** of tests and tools are listed in DESIGN.md, "What leaves the site".
 
@@ -205,4 +205,4 @@ Drills run on the authors' test site, by date:
 | Republishing the DANE record after a key change | 2026-11-22 |
 | Removing an address from a blocklist | 2026-11-22 |
 
-`revoke-sessions.sh` has no test of its own. Not drilled: restore, incident and breach, satellite replacement, the other runbooks.
+Not drilled: restore, incident and breach, satellite replacement, the other runbooks.

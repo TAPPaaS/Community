@@ -132,6 +132,38 @@ if [[ "$(get_config_value 'sendLimitPerHour' '200')" != 0 ]]; then
     [[ "$(val ratelimit)" -gt 0 ]] && pass "F18 the per-user sending limit is on" || fail "F18 no sending limit in Rspamd"
 fi
 
+# F18, continued: SSH takes keys only and no root login.
+ssh_set="$(on_vm 'sudo sshd -T 2>/dev/null | grep -ciE "^(passwordauthentication no|permitrootlogin no|kbdinteractiveauthentication no)$"' 2>/dev/null || true)"
+[[ "${ssh_set}" == 3 ]] && pass "F18 SSH on the VM takes keys only and no root login" || fail "F18 SSH on the VM allows a password or a root login (${ssh_set:-0} of 3 settings)"
+
+# F23: mail is IPv4 only, so that SPF and reverse DNS hold for every delivery.
+[[ "$(on_vm 'sudo postconf -h inet_protocols' 2>/dev/null)" == ipv4 ]] && pass "F23 Postfix speaks IPv4 only" || fail "F23 Postfix is not limited to IPv4"
+if [[ "${DOMAIN}" != invalid.example ]]; then
+    aaaa="$(curl -fsS --max-time 10 -H 'accept: application/dns-json' "https://1.1.1.1/dns-query?name=mail.${DOMAIN}&type=AAAA" 2>/dev/null | jq '[.Answer[]? | select(.type == 28)] | length' 2>/dev/null || true)"
+    if [[ "${aaaa}" == 0 ]]; then pass "F23 no IPv6 address is published for mail.${DOMAIN}"
+    elif [[ -z "${aaaa}" ]]; then skip "F23 cannot ask public DNS for an IPv6 address of mail.${DOMAIN}"
+    else fail "F23 mail.${DOMAIN} has an IPv6 address in public DNS: senders that use it fail SPF"; fi
+fi
+
+# F24: the limits the documents state.
+lim="$(on_vm 'sudo postconf -h message_size_limit maximal_queue_lifetime bounce_queue_lifetime delay_warning_time | tr "\n" " "' 2>/dev/null)"
+[[ "${lim}" == "20971520 2d 2d 4h " ]] && pass "F24 message size 20 MB, queue lifetime two days, delay warning after four hours" || fail "F24 limits differ from the documents: ${lim:-unreadable}"
+
+# F25: a renewal keeps the certificate's key, so the published DANE record stays true.
+if [[ "${DOMAIN}" != invalid.example ]]; then
+    rk="$(on_vm 'u=$(systemctl list-units --all --no-legend "acme-order-renew-mail.*" | awk "{print \$1}" | head -1); n=0; for s in $(systemctl cat "$u" 2>/dev/null | grep -oE "/nix/store/[^ \"]+" | sort -u); do sudo grep -q -- "--reuse-key" "$s" 2>/dev/null && n=1; done; echo $n' 2>/dev/null || true)"
+    [[ "${rk}" == 1 ]] && pass "F25 certificate renewals keep the key" || fail "F25 the certificate renewal does not keep the key: the DANE record would go stale"
+fi
+
+# F26: publishing refuses a server that runs with test accounts. Run against a copy
+# of the config, with no DNS credential in reach.
+if [[ "${DOMAIN}" != invalid.example ]]; then
+    mkdir -p "${WORK}/cfg" && cp -p "${CONFIG_DIR:-/home/tappaas/config}"/*.json "${WORK}/cfg/" 2>/dev/null
+    jq '.authBackend = "local" | .dnsHost = "cloudflare"' "${CONFIG_DIR:-/home/tappaas/config}/${VMNAME}.json" > "${WORK}/cfg/${VMNAME}.json"
+    gate="$(CONFIG_DIR="${WORK}/cfg" TAPPAAS_CONFIG="${WORK}/cfg" MAILSERVER_DNS_ENV=/dev/null "$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh" publish "${VMNAME}" 2>&1 || true)"
+    grep -q 'not publishing: authBackend is local' <<<"${gate}" && pass "F26 publishing refuses a server with test accounts" || fail "F26 publishing did not refuse a server with test accounts"
+fi
+
 # F19: the VM's resolver sees the site's internal names and the domain's own public records.
 if [[ "${DOMAIN}" != invalid.example ]]; then
     on_vm "getent hosts ${MAIL_HOST} >/dev/null" && pass "F19 the VM resolves the site's internal names" || fail "F19 the VM cannot resolve ${MAIL_HOST}"
@@ -170,7 +202,13 @@ if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
     for p in 465 587 993; do open_port "${PUBLIC_IP}" "${p}" && pass "F5 ${p} answers on the public address" || fail "F5 ${p} does not answer on ${PUBLIC_IP}"; done
     if open_port "${PUBLIC_IP}" 25; then pass "F5 25 answers on the public address"
     elif open_port gmail-smtp-in.l.google.com 25; then fail "F5 25 does not answer on ${PUBLIC_IP}"
-    else skip "F5 port 25: outbound port 25 is blocked from here, so it cannot be tested from this machine"; fi
+    else
+        # Outbound port 25 is blocked from this site, so the port cannot be probed from
+        # here. The server's own log shows whether the internet reaches it.
+        seen25="$(on_vm "sudo journalctl -u postfix --since '-24 hours' --no-pager 2>/dev/null | grep -E 'postfix/smtpd\[[0-9]+\]: connect from ' | grep -vcE '\[(10\.|127\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)'" 2>/dev/null || true)"
+        if [[ "${seen25:-0}" -gt 0 ]]; then pass "F5 25 is reached from the internet (${seen25} connections in the last day; it cannot be probed from this site)"
+        else skip "F5 port 25: outbound port 25 is blocked from here, and the log shows no connection from outside in the last day"; fi
+    fi
     for p in 110 143 995 4190 80 443; do open_port "${PUBLIC_IP}" "${p}" && fail "F8 ${p} is reachable on ${PUBLIC_IP}" || pass "F8 ${p} closed on the public address"; done
 
     me="$(curl -fsS --max-time 8 https://api.ipify.org 2>/dev/null || true)"
@@ -190,7 +228,9 @@ if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
         [[ "${line}" == *" TLSA"* ]] && _tlsa=1
         case "${line}" in
             *"✓"*) : ;;
-            *"✗ _dmarc"*|*"✗ _smtp._tls"*|*"✗ _imaps"*|*"✗ _submission"*|*"✗ mail CAA"*) info "    ! F9 not published: $(sed -E 's/.*✗ ([^:]+):.*/\1/' <<<"${line}")" ;;
+            *"✗ _dmarc"*|*"✗ _smtp._tls"*|*"✗ _imaps"*|*"✗ _submission"*|*"✗ mail CAA"*)
+                if [[ "${line}" == *"public DNS has ''"* ]]; then info "    ! F9 not published: $(sed -E 's/.*✗ ([^:]+):.*/\1/' <<<"${line}")"
+                else fail "F9 published but different: $(sed -E 's/.*✗ //' <<<"${line}")"; fi ;;
             *"✗"*) fail "F9 $(sed -E 's/.*✗ //' <<<"${line}")" ;;
         esac
     done < <("$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh" check "${VMNAME}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
@@ -285,6 +325,22 @@ if [[ "${AUTH_BACKEND}" == ldap && -n "${P1}" ]]; then
     [[ "$(imap_login "${T3}" "${P3}")" != *"rc=0"* ]] && pass "D4 user outside mail-users refused on 993" || fail "D4 user outside mail-users logged in"
     out="$(swaks --port 25 --from "outside@example.com" --to "${T3}" --quit-after RCPT)"
     grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D4 mail to a user outside mail-users refused" || fail "D4 mail to a user outside mail-users accepted"
+    # D14: revoke-sessions.sh ends a session that is open.
+    # The login can be slow here: the failed attempts above delay this address.
+    ( printf 'a LOGIN "%s" "%s"\r\n' "${T1}" "${P1}"; sleep 50 ) | timeout 55 "${OPENSSL}" s_client -quiet -connect "${IP}:993" >/dev/null 2>&1 &
+    _sess=$!
+    held=0
+    for _i in $(seq 1 15); do
+        held="$(on_vm "sudo doveadm who 2>/dev/null | grep -c '${T1}'" 2>/dev/null || true)"
+        [[ "${held:-0}" -ge 1 ]] && break
+        sleep 2
+    done
+    "$(dirname "${BASH_SOURCE[0]}")/revoke-sessions.sh" "${T1}" "${VMNAME}" >/dev/null 2>&1 || true
+    left="$(on_vm "sudo doveadm who 2>/dev/null | grep -c '${T1}'" 2>/dev/null || true)"
+    kill "${_sess}" 2>/dev/null || true; wait "${_sess}" 2>/dev/null || true
+    if [[ "${held:-0}" -lt 1 ]]; then skip "D14 could not hold a session open to end"
+    elif [[ "${left:-1}" == 0 ]]; then pass "D14 revoke-sessions.sh ends a user's open session"
+    else fail "D14 a session of ${T1} is still open after revoke-sessions.sh"; fi
     _ak POST "/core/groups/${GROUP_PK}/remove_user/" -d "{\"pk\":${U1_PK}}" >/dev/null
     if [[ "${LOGIN_CACHE}" =~ ^[0-9]+$ && "${LOGIN_CACHE}" -gt 0 ]]; then
         # With loginCacheSeconds a removed user keeps access until the cache runs out: by design.
@@ -303,7 +359,7 @@ fi
 # shellcheck source=lib/webmail-login.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/webmail-login.sh"
 WM_ON=no
-if [[ "$(get_config_value 'webmailLogin' 'true')" != false && "${DOMAIN}" != invalid.example ]]; then
+if [[ "$(get_config_value 'webmailLogin' 'false')" == true && "${DOMAIN}" != invalid.example ]]; then
     for m in $(wm_modules); do
         h="$(wm_host "${m}")" || continue
         st="$(wm_remote "${h}" state "${DOMAIN}" 2>/dev/null)" || { skip "N2 cannot reach ${h}"; WM_ON=unknown; continue; }

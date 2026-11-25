@@ -206,7 +206,7 @@ Settings that follow from nixos-mailserver 26.05 and Dovecot 2.4:
 
 ### 6.5 The webmail's own login
 
-Nextcloud signs its users in through Authentik and never sees a password, so its Mail app creates a user's mail account by itself only with a login that opens any mailbox. Where a Nextcloud of the site has the webmail opening (`clientModules`), the module gives it one. `webmailLogin: false` turns it off. Users then add their mail account in Nextcloud by hand, with an app password, and set the Sieve server themselves.
+Nextcloud signs its users in through Authentik and never sees a password, so its Mail app creates a user's mail account by itself only with a login that opens any mailbox. The module gives a Nextcloud of the site such a login only where the operator asks for it: `webmailLogin: true`, and the Nextcloud has the webmail opening (`clientModules`). Without it, users add their mail account in Nextcloud by hand, with an app password, and set the Sieve server themselves.
 
 | Topic | Specification |
 |---|---|
@@ -271,7 +271,7 @@ Fields are in `fields.json`, module tier. Defaults are the strict choice. Each l
 | `acmeDnsProvider` | `desec` | The lego DNS provider of the DNS host that takes the certificate challenge. Set your own. Its credential goes in `/etc/secrets/acme-dns-credentials.env` on the VM, limited to the zone that takes the challenge |
 | `clientZones` | the site's active client zones that the mail server's zone takes openings from | Zones whose mail programs reach ports 465, 587 and 993 directly, by the mail name. A list limits it to those zones, each of which must be in the mail zone's `pinhole-allowed-from`. `[]` closes it |
 | `clientModules` | the site's `nextcloud`, where installed | Modules that reach ports 465, 587, 993 and 4190 directly, each from its own address. ManageSieve runs only while a module has such an opening. Each module's zone must be in the mail zone's `pinhole-allowed-from`; where it is not, the update names the command that allows it and opens nothing. `[]` closes it |
-| `webmailLogin` | `true` | Where a Nextcloud of the site has the webmail opening, it gets a login of its own that opens any mailbox, accepted from its address only (section 6.5). `false`: users add their account in Nextcloud by hand |
+| `webmailLogin` | `false` | `true`: where a Nextcloud of the site has the webmail opening, it gets a login of its own that opens any mailbox, accepted from its address only (section 6.5), and creates its users' mail accounts itself. `false`: users add their account in Nextcloud by hand |
 | `relaySiteNotices` | `false` | Every update sets each Proxmox node's Postfix to relay the site's own alerts through the mail server (section 12). Off by default because it changes the nodes' mail setup |
 | `dkimSelector` | `mail` | Selector of the DKIM key. Changing it rotates the key. The update publishes the new record, and the old one stays in DNS until you remove it |
 | `mtaStsMode` | `enforce` | MTA-STS policy for mail sent to the domain: `enforce`, `testing` (senders report failures only) or `none` (no policy published) |
@@ -508,21 +508,25 @@ A run changes the site and calls outside:
 | F2 | Listeners | 25, 465, 587 and 993 listen |
 | F3 | Closed ports | 110, 143 and 995 do not listen and do not answer |
 | F4 | Certificate | On 993 for `mail.<mailDomain>`: issued by Let's Encrypt (for a real domain) and more than 14 days left |
-| F5 | Public ports | With a real domain and a known public address: 465, 587, 993 and 25 answer on the public address (port 25 is skipped where the test machine's provider blocks outbound 25) |
+| F5 | Public ports | With a real domain and a known public address: 465, 587, 993 and 25 answer on the public address. Where outbound port 25 is blocked from the site, port 25 cannot be probed from there: the check then passes on a connection from outside in the mail server's log of the last day, and is skipped when there is none |
 | F6 | Client address | The mail VM logs the real address this machine connects from (no source NAT) |
 | F7 | Visible address | Outbound mail leaves with the public address (the address a large provider's MX reports) |
 | F8 | Forwarding | 110, 143, 995, 4190, 80 and 443 are closed on the public address |
-| F9 | DNS | Address, MX, SPF, DKIM and reverse DNS match public DNS. An unpublished DMARC, TLS-RPT, SRV or CAA record is reported, not failed |
+| F9 | DNS | Address, MX, SPF, DKIM and reverse DNS match public DNS. A DMARC, TLS-RPT, SRV or CAA record that is published but different fails; one that is missing is reported |
 | F10 | Queue | No deferred message older than four hours |
 | F11 | Disk | The mail volume is below 80 % |
 | F12 | Outpost | `ldap` only: the outpost's version equals Authentik's |
 | F13 | Backup | The last backup is younger than 26 hours |
 | F14 | Blocklists | The domain and the public address are on no blocklist. A listing is reported, never failed |
-| F18 | Hardening | No packet forwarding; SSH forwards no connections; every file in `/etc/secrets` is readable by root only; no bring-up passwords left (`ldap`); the outpost container runs unprivileged, read-only, without capabilities and pinned by digest (`ldap`); per-client limits are on (`smtpLimits`); the per-user sending limit is on (`sendLimitPerHour` not 0) |
+| F18 | Hardening | No packet forwarding; SSH forwards no connections, takes keys only and allows no root login; every file in `/etc/secrets` is readable by root only; no bring-up passwords left (`ldap`); the outpost container runs unprivileged, read-only, without capabilities and pinned by digest (`ldap`); per-client limits are on (`smtpLimits`); the per-user sending limit is on (`sendLimitPerHour` not 0) |
 | F19 | Resolver | The VM resolves the site's internal names and sees the mail domain's own SPF record |
 | F20 | DANE | In a signed zone: the server finds the domain's DANE record through its own resolver, which shows the resolver validates DNSSEC |
 | F21 | MTA-STS | The policy is served under the domain's name with a certificate that verifies, in the configured mode, naming `mail.<mailDomain>`. Its DNS record is part of F9 |
 | F22 | Inside name | With `natDomain` set, `mail.<mailDomain>` leads to the mail VM from inside the site |
+| F23 | IPv4 only | Postfix speaks IPv4 only, and no IPv6 address is published for `mail.<mailDomain>` |
+| F24 | Limits | Message size 20 MB, queue lifetime two days, delay warning after four hours |
+| F25 | Certificate key | A renewal keeps the certificate's key, so the published DANE record stays true |
+| F26 | Publishing gate | `lib/dns-records.sh publish` refuses a server that runs with test accounts (run against a copy of the config, with no DNS credential in reach) |
 
 **Webmail and ManageSieve**
 
@@ -548,6 +552,7 @@ A run changes the site and calls outside:
 | D11 | GTUBE; a blocked attachment type; EICAR when ClamAV is on | Rejected |
 | D12 | Quota | A storage quota is set on the mailbox |
 | D13 | TLS floor | TLS 1.0 and 1.1 refused, TLS 1.2 accepted, on 465 and 993 |
+| D14 | End sessions | `revoke-sessions.sh` ends a user's open IMAP session |
 
 ### 16.3 Static evaluation and load
 

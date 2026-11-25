@@ -187,31 +187,52 @@ VM alone to the mail server: IMAP (993), sending (465, 587) and ManageSieve
 (4190) for filters and vacation replies. ManageSieve runs only then and never
 faces the internet. `clientModules` names other modules, or closes it with `[]`.
 
-What must hold:
+The mail server's zone must accept pinholes from Nextcloud's zone. Where it
+does not, the update opens nothing and prints the command shown above.
 
-- The mail server's zone accepts pinholes from Nextcloud's zone. Where it does
-  not, the update opens nothing and prints the command shown above.
-- The Mail app is installed in Nextcloud. Without it the update does nothing there.
-- Nextcloud's user ids are the Authentik user names, which is how the Nextcloud
-  module sets up a new site. Where they are not, the update says so and leaves
-  the accounts to the users.
+With the opening alone, each user adds the mail account in Nextcloud's Mail app
+by hand: the address, an app password, `mail.<mailDomain>` for IMAP (993,
+SSL/TLS) and SMTP (465, SSL/TLS), and under the account's settings the Sieve
+server: `mail.<mailDomain>`, port 4190, STARTTLS, the same login.
+
+### Accounts without a password: the webmail's login
+
+To have every member's mail account ready in Nextcloud, with filters and the
+autoresponder working and no password to enter, turn the webmail's login on:
+
+```bash
+./set-field.sh webmailLogin true
+module-manager update mailserver
+```
+
+It needs the Mail app installed in Nextcloud, and Nextcloud's user ids must be
+the Authentik user names, which is how the Nextcloud module sets up a new site.
+Where they are not, the update says so and leaves the accounts to the users.
+
+It is off by default, because of what it is. Nextcloud signs its users in
+through Authentik and holds no password of theirs, so it can open their
+mailboxes only with a login of its own that opens any mailbox of the mail
+group. The mail server accepts that login from the Nextcloud VM's address only
+and keeps a hash of its password; Nextcloud's database keeps the password (the
+Mail app stores it there in clear); the mothership keeps nothing. Whoever
+controls the Nextcloud VM can then read and send as every mailbox
+([COMPLIANCE.md](COMPLIANCE.md)).
 
 What the update does on Nextcloud. It connects from the mothership over SSH as
 `tappaas` and uses `sudo`, `nextcloud-occ` and a database read for the Mail
 app's settings and stored password. It creates a temporary administrator token
 named `tappaas-mailserver` for the call to the Mail app's own interface on
 127.0.0.1 and removes it at the end. It then sets the Mail app's provisioning
-for the mail domain, and gives each mail account the login described below.
-When it rotates the password it sets the new one on existing accounts with
+for the mail domain, and gives each mail account the login. When it rotates
+the password it sets the new one on existing accounts with
 `occ mail:account:update`, so the password is briefly in a command line on the
 Nextcloud VM.
 
-A member of the mail group finds the mail account ready on opening Mail, with
-filters and the autoresponder working and no password to enter. Nextcloud
-recognises a member by an e-mail address at the mail domain:
+Nextcloud recognises a member of the mail group by an e-mail address at the
+mail domain:
 
 - No e-mail address in Authentik: the update sets `<username>@<mailDomain>`,
-  and in a Nextcloud that knows the user.
+  there and in a Nextcloud that knows the user.
 - An address somewhere else: the member gets no account by itself. The update
   names these members; change the address in Authentik, or let them add the
   account by hand.
@@ -220,25 +241,11 @@ recognises a member by an e-mail address at the mail domain:
   `identity-manager user modify <name> --add-groups mail-users --email <name>@<mailDomain>`.
   Otherwise the next update fills it in.
 
-For this, Nextcloud gets a login of its own on the mail server that opens any
-mailbox of the mail group. The mail server accepts it from the Nextcloud VM's
-address only and keeps a hash of its password; Nextcloud's database keeps the
-password (the Mail app stores it there in clear); the mothership keeps
-nothing. Whoever controls the Nextcloud VM can therefore read and send as
-every mailbox ([COMPLIANCE.md](COMPLIANCE.md)). To run without that login:
-
-```bash
-./set-field.sh webmailLogin false
-module-manager update mailserver
-```
-
-Turning the login off, or on again, deletes and recreates the accounts the
-Mail app made; the mail stays on the server. Each user then adds the account
-in the Mail app by hand: the address, an app password, `mail.<mailDomain>` for
-IMAP (993, SSL/TLS) and SMTP (465, SSL/TLS), and under the account's settings
-the Sieve server: `mail.<mailDomain>`, port 4190, STARTTLS, the same login.
-If Nextcloud cannot be reached when you turn the login off, the update removes
-it from the mail server and warns that Nextcloud's own mail settings stay.
+Turning the login off again (`./set-field.sh webmailLogin false`, then the
+update) removes it from both sides and deletes the accounts the Mail app made;
+the mail stays on the server. If Nextcloud cannot be reached then, the update
+removes the login from the mail server and warns that Nextcloud's own mail
+settings stay.
 
 ## The site's own notices through the mail server
 
@@ -308,14 +315,10 @@ step:
 
 - Openings from the site's client zones (465, 587, 993) and from its Nextcloud
   (465, 587, 993, 4190), where the mail server's zone takes pinholes from them.
-- The webmail's login on the mail server and in Nextcloud's Mail app, unless
-  `webmailLogin` is `false`, and e-mail addresses filled in for mail-group
-  members who have none.
 - The first publication of DNS records, if the domain has no MX yet and the
   Cloudflare token file exists.
 
-To stay as before, set `clientZones` and `clientModules` to `[]` and
-`webmailLogin` to `false` first.
+To stay as before, set `clientZones` and `clientModules` to `[]` first.
 
 ## Before you delete the module
 

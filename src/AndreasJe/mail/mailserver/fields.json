@@ -59,10 +59,10 @@
       ]
     },
     "webmailLogin": {
-      "description": "Nextcloud's Mail app creates each user's mail account itself, filters and vacation replies included, with a login of its own on the mail server that opens any mailbox. The mail server accepts that login from the Nextcloud VM's address only and keeps a hash of its password; Nextcloud keeps the password. Applies where a nextcloud module has the opening that clientModules gives. false: no such login, and users add their mail account in Nextcloud by hand with an app password.",
+      "description": "Off by default. true: where a nextcloud module has the opening that clientModules gives, Nextcloud's Mail app creates each user's mail account itself, filters and vacation replies included, with a login of its own on the mail server that opens any mailbox of the mail group. The mail server accepts that login from the Nextcloud VM's address only and keeps a hash of its password; Nextcloud keeps the password. Whoever controls the Nextcloud VM can then read and send as every mailbox. false: no such login, and users add their mail account in Nextcloud by hand with an app password.",
       "type": "boolean",
-      "default": true,
-      "example": false
+      "default": false,
+      "example": true
     },
     "relaySiteNotices": {
       "description": "Send the site's own alerts and failure notices through this mail server: every update sets each Proxmox node's Postfix to relay through it, with the login of the service account site-notify, over TLS. For a site whose provider blocks outbound port 25, where those notices otherwise never leave the node. Off by default, because it changes the nodes' own mail setup.",

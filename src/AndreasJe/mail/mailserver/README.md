@@ -35,8 +35,9 @@ and the module's own test suite. What outside testers say is in
 
 Not ready for regulated mail yet: no encryption at rest, one-factor mail
 login, the mail VM can read the whole Authentik directory, and an off-site
-backup only where the site's backup service has one. The webmail's login also
-opens every mailbox (it can be switched off). All findings are in
+backup only where the site's backup service has one. A site that turns the
+webmail's login on (off by default) also accepts that Nextcloud can open every
+mailbox. All findings are in
 [docs/security-review.md](docs/security-review.md).
 
 Operating procedures are in [docs/runbooks.md](docs/runbooks.md). Restore,
@@ -55,9 +56,10 @@ identity-manager user modify jane --add-groups mail-users --email jane@<mailDoma
 authentik-controller app-password-issue jane --label mail-phone
 ```
 
-The app password is for a mail program. Webmail in the site's Nextcloud needs
-none: a member whose e-mail address is at the mail domain finds the account
-there on opening Mail ([INSTALL.md](INSTALL.md), Webmail).
+The app password is for a mail program, and for adding the account in the
+site's Nextcloud by hand. Where the site has turned the webmail's login on, a
+member finds the account in Nextcloud on opening Mail, with no password
+([INSTALL.md](INSTALL.md), Webmail).
 
 The address comes from this instance's `mailDomain`, not from the user's
 Authentik e-mail. A mail server for another environment

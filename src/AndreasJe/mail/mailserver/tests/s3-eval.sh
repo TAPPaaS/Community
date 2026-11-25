@@ -47,6 +47,6 @@ eval_case ldap-postmaster '{"vmname":"mailserver","mailDomain":"example.org","au
 eval_case ldap-login-cache '{"vmname":"mailserver","mailDomain":"example.org","authBackend":"ldap","loginCacheSeconds":120}' || rc=1
 eval_case mta-sts-testing '{"vmname":"mailserver","mailDomain":"example.org","mtaStsMode":"testing"}' || rc=1
 eval_case mta-sts-none '{"vmname":"mailserver","mailDomain":"example.org","mtaStsMode":"none"}' || rc=1
-eval_case webmail-login '{"vmname":"mailserver","mailDomain":"example.org","ingress":[{"from":"nextcloud","ports":[465,587,993,4190]}]}' || rc=1
-eval_case webmail-login-off '{"vmname":"mailserver","mailDomain":"example.org","webmailLogin":false,"ingress":[{"from":"nextcloud","ports":[465,587,993,4190]}]}' || rc=1
+eval_case webmail-opening '{"vmname":"mailserver","mailDomain":"example.org","ingress":[{"from":"nextcloud","ports":[465,587,993,4190]}]}' || rc=1
+eval_case webmail-login '{"vmname":"mailserver","mailDomain":"example.org","webmailLogin":true,"ingress":[{"from":"nextcloud","ports":[465,587,993,4190]}]}' || rc=1
 exit ${rc}

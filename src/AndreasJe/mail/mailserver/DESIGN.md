@@ -83,7 +83,7 @@ For an operator or reviewer deciding whether to run the `mailserver` module. The
 - The outpost reaches Authentik at its public name, `identity.<site domain>`, through the site's proxy, with the certificate verified.
 - `lib/authentik-ldap.sh` creates the objects listed under "What the update changes outside the mail VM", named after the instance. Each instance has its own set.
 - `postmaster@` and `abuse@` forward to `postmasterTarget`.
-- The site's Nextcloud has a login of its own, because it signs its users in through Authentik and holds no password of theirs: a master user `webmail-<module>` that opens any mailbox of the mail group, for IMAP, sending and filters. The mail server accepts it from the Nextcloud VM's address only and keeps a hash of its password. `update.sh` makes the password, hands it to both sides and keeps no copy; every update checks that they still match. `webmailLogin: false` turns it off, and users then add their account in Nextcloud by hand, with an app password.
+- The site's Nextcloud can have a login of its own (`webmailLogin: true`; off by default). It signs its users in through Authentik and holds no password of theirs, so it opens their mailboxes only with a master user `webmail-<module>` that opens any mailbox of the mail group, for IMAP, sending and filters. The mail server accepts it from the Nextcloud VM's address only and keeps a hash of its password. `update.sh` makes the password, hands it to both sides and keeps no copy; every update checks that they still match. Without it, users add their account in Nextcloud by hand, with an app password.
 - Nextcloud makes the account for a user whose e-mail address is at the mail domain. A member of the mail group with no address in Authentik gets `<username>@<mailDomain>` from `update.sh`; a member with an address elsewhere is named by the update and left alone.
 
 ### DNS, certificate and transport security
@@ -218,7 +218,7 @@ The outpost's token and the lookup account can read the whole Authentik director
 | Outpost matches Authentik's version | `pre-update.sh` sets it | F12 |
 | App passwords only | Bind flow's password stage | D1, D2, D3 |
 | Only group members have mailboxes | LDAP filter on the group | D4 |
-| Removal stops access | Direct bind; `revoke-sessions.sh` ends open sessions (no test) | D5 |
+| Removal stops access | Direct bind; `revoke-sessions.sh` ends open sessions | D5, D14 |
 | No open relay; submission needs login | Postfix restrictions | D6, D7 |
 | Sender must match the login | Postfix | D8 |
 | No backscatter | Unknown recipients refused in SMTP | D9 |
@@ -230,7 +230,7 @@ The outpost's token and the lookup account can read the whole Authentik director
 | Per-user sending limit | Rspamd rate limit (`sendLimitPerHour`); alert MailSendLimitHit | F18 |
 | Real client address kept | No source NAT on the edge | F6 |
 | Outbound leaves from the public address | Policy routing, IPv4 only | F7 |
-| A, MX, SPF, DKIM, the MTA-STS id, the challenge name and reverse DNS match; DMARC, TLS-RPT, SRV and CAA are reported when missing | `lib/dns-records.sh check` | F9 (fails on the first group only) |
+| A, MX, SPF, DKIM, the MTA-STS id, the challenge name and reverse DNS match; DMARC, TLS-RPT, SRV and CAA are reported when missing | `lib/dns-records.sh check` | F9 (fails on the first group, and on any of the second that is published but different) |
 | DANE record matches the key; DNSSEC validated | kresd; TLSA published | F20 |
 | MTA-STS policy served | nginx behind the site's proxy | F21 |
 | Certificate valid with more than 14 days left | ACME; alert MailCertificateRenewalFailed | F4 |
@@ -238,17 +238,17 @@ The outpost's token and the lookup account can read the whole Authentik director
 | Backups exist and are recent | Proxmox Backup Server, daily | F13 |
 | Mail volume and queue | Check (F10, F11); alert MailQueueDeferred | F10, F11 |
 | Only this server may send for the domain | SPF `-all` | F9 (SPF record) |
-| Certificates by DNS-01 only | CAA on `mail.<mailDomain>` | Not failed by any check: F9 reports a missing CAA record |
-| Certificate key kept across renewals, so the DANE record stays true | `--reuse-key` in `mailserver.nix` | None |
-| Mail is IPv4 only; no AAAA record | `mailserver.nix` | None |
-| SSH: key only, no root login, no TCP forwarding | `mailserver.nix` | F18 (forwarding only) |
+| Certificates by DNS-01 only | CAA on `mail.<mailDomain>` | F9: a CAA record that differs fails; a missing one is reported |
+| Certificate key kept across renewals, so the DANE record stays true | `--reuse-key` in `mailserver.nix` | F25 |
+| Mail is IPv4 only; no AAAA record | `mailserver.nix` | F23 |
+| SSH: key only, no root login, no TCP forwarding | `mailserver.nix` | F18 |
 | Nothing on the VM trusts an address: `mynetworks` is the mail package's default, loopback only | Package default | D6 |
 | Every login asks Authentik | Direct bind; no cache unless `loginCacheSeconds` | D5 |
 | Bring-up test passwords removed from the VM when `authBackend` is `ldap` | A cleanup unit in `mailserver.nix` | F18 |
-| Publishing refused from a blocklisted domain or address, and in `local` mode | `lib/dns-records.sh publish` (`--force` overrides the first) | None |
-| Message size 20 MB | The mail package's default | None |
-| New group members seen within five minutes | The outpost's cached directory view | None |
-| Queue: retried two days, delay warning after four hours | `mailserver.nix` | None |
+| Publishing refused from a blocklisted domain or address, and in `local` mode | `lib/dns-records.sh publish` (`--force` overrides the first) | F26 for `local` mode; the blocklist lookups are F14 |
+| Message size 20 MB | The mail package's default | F24 |
+| New group members seen within five minutes | The outpost's cached directory view | D1 (the run waits at most six minutes for its new test users) |
+| Queue: retried two days, delay warning after four hours | `mailserver.nix` | F24 |
 | Internal names resolve | kresd and the site resolver | F19, F22 |
 
 ## How it plugs into TAPPaaS
