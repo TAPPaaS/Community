@@ -272,7 +272,7 @@ templates/      static/ wordpress/ php-app/ node-app/ python-app/ lamp/ pern/ dj
 website/        website.json install/update/test/delete.sh declarations.schema.json crawlers.json
 examples/
 docs/           screenshots/ (the README's, made by tests/portal/pages/screenshots.py)
-tests/          unit.sh crawlers.sh portal/ (unit tests; pages/ holds the page tools) e2e.sh e2e-manager.sh e2e-presets.sh e2e-portal.sh e2e-admin.sh e2e-restore.sh e2e-analytics.sh e2e-crawlers.sh
+tests/          unit.sh crawlers.sh portal/ (unit tests; pages/ holds the page tools) e2e.sh e2e-manager.sh e2e-presets.sh e2e-portal.sh e2e-admin.sh e2e-restore.sh e2e-analytics.sh e2e-crawlers.sh e2e-security.sh
 ```
 
 ## Tests

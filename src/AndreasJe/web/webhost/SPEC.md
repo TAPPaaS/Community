@@ -4,7 +4,7 @@
 |---|---|
 | **Version** | 0.22 (module version 0.22.0) |
 | **Date** | 2026-11-24 |
-| **Status** | Production. Unit tests and the platform's module tests pass on a TAPPaaS cluster; the end-to-end suites cover the site lifecycle, presets, manager, portal, administration, restore, analytics and crawlers, and do not yet cover the Security page, SBOMs or the platform settings checklist |
+| **Status** | Production. Unit tests, the platform's module tests and the end-to-end suites pass on a TAPPaaS cluster; the suites cover the site lifecycle, presets, manager, portal, administration, restore, analytics, crawlers and security (scan, SBOM, platform checklist, site state) |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships |
 | **Builds on** | ADR-007b (Apps), ADR-007f (Manager → Controller → Service), ADR-020 (declared-field changes), ADR-023 (proxy access rules), ADR-035 (module managers), ADR-038 (declarations; under review), ADR-039 (alert rules), ADR-044 (deployment sizes) |
