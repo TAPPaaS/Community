@@ -601,7 +601,7 @@ The platform scans the Debian packages of the webhost container and of every sit
 |---|---|---|
 | Unit | `tests/unit.sh` | declarations, validation, templates, CSP, egress, mirror and inspection, the scheduled scan, backup planning, the portal's pages (`tests/portal/test_*.py`) |
 | Crawlers | `tests/crawlers.sh` | crawler log statistics without a cluster |
-| End to end | `tests/e2e*.sh` | on a cluster: site lifecycle, presets, manager, portal, administration, restore, analytics, crawlers |
+| End to end | `tests/e2e*.sh` | on a cluster: site lifecycle, presets, manager, portal, administration, restore, analytics, crawlers, security |
 | Page tools | `tests/portal/pages/` | every portal page rendered with sample data; CSP and width checks at 390, 1100 and 1440 px; the README screenshots |
 | Module test | `test.sh`, `website/test.sh` | the platform's module tests for the container and each site |
 

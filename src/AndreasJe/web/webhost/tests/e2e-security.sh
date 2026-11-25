@@ -5,7 +5,8 @@
 # It checks: the scan runs after a publish without waiting for its schedule; the SBOM lists a PHP
 # library copied into the code, a Composer package without a lockfile and a browser library loaded
 # from a CDN; a browser library finding only warns; a new release replaces the result; the
-# checklist reports a setting that is off and sees it back; a stopped guest shows as stopped.
+# checklist reports a setting that is off and sees it back; a stopped guest shows as stopped and
+# one started outside resume as live and still marked suspended.
 # Assertions rest on what is found locally (the SBOM, RetireJS's database), not on osv.dev.
 #
 # Usage: tests/e2e-security.sh [log-dir]
@@ -131,6 +132,22 @@ in_webhost <<'EOF'
 runuser -u webhost-portal -- test -r /srv/webhost/inspect/ps-sec.sbom.json
 EOF
 res "the portal can read the SBOM it offers for download" $?
+# The portal's download handler, as the portal's user, without the sign-in in front of it.
+dl="$(in_webhost <<'EOF'
+runuser -u webhost-portal -- python3 - <<'PY'
+import json, sys
+sys.path.insert(0, "/usr/local/lib/webhost-portal")
+import portal_security
+class H:
+    def site(self, who, name): return {"name": name}
+    def fail(self, code, *a, **k): print("fail", code)
+    def send(self, code, data, ctype, headers=None):
+        print(code, ctype, json.loads(data)["bomFormat"], (headers or {}).get("Content-Disposition", ""))
+portal_security.sbom(H(), {}, "ps-sec")
+PY
+EOF
+)"
+[[ "${dl}" == "200 application/vnd.cyclonedx+json CycloneDX "*'filename="ps-sec-'*'.cdx.json"' ]]; res "the download is the release's CycloneDX file, named after its revision" $? "${dl}"
 
 echo "a new release"
 rev1="$(vulns .rev)"
@@ -161,6 +178,15 @@ site_exec stop >/dev/null 2>&1
 wait_for 120 is_state stopped; res "a guest stopped outside the platform shows as stopped" $? "$(state)"
 site_exec start >/dev/null 2>&1
 wait_for 120 is_state live; res "and as live again once it runs" $? "$(state)"
+marked() { portal_json sites.json '.[] | select(.name == "ps-sec") | .recorded_suspended // false'; }
+is_marked() { sync; [[ "$(state) $(marked)" == "$1" ]]; }
+module-manager suspend "${S}" >"${LOGS}/suspend.log" 2>&1
+wait_for 120 is_marked "suspended false"; res "a suspended site shows as suspended" $? "$(state) $(marked)"
+site_exec start >/dev/null 2>&1
+wait_for 120 is_marked "live true"; res "started outside resume, it shows as live and still marked suspended" $? "$(state) $(marked)"
+site_exec stop >/dev/null 2>&1
+module-manager resume "${S}" >>"${LOGS}/suspend.log" 2>&1
+wait_for 120 is_marked "live false"; res "resume clears the mark" $? "$(state) $(marked)"
 
 echo "teardown"
 id="$(request "{\"kind\":\"delete\",\"user\":\"ann\",\"groups\":[\"webhost\"],\"site\":\"${S}\"}")"
