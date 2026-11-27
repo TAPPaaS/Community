@@ -17,6 +17,8 @@ LOGS="${1:-$(mktemp -d)}"
 mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
 M="${ROOT}/manager/webhost-manager/webhost-manager"
+# shellcheck source=_identities.sh
+. "${ROOT}/tests/_identities.sh"
 BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
 S=cr-a
 PASS=0
@@ -99,6 +101,7 @@ c="$(get 'Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0' 192.0.2.9)"; [[ "${c}" 
 r="$(gx "curl -s http://127.0.0.1/robots.txt")"
 grep -q 'User-agent: GPTBot' <<<"${r}" && grep -q 'User-agent: Google-Extended' <<<"${r}" && grep -q '^Disallow: /' <<<"${r}" && ! grep -qi 'User-agent: Googlebot$' <<<"${r}"
 res "robots.txt tells training crawlers to stay out, and search engines nothing" $?
+"${M}" portal checks >>"${LOGS}/checks.log" 2>&1
 n="$(webhost_sh "${S}" <<<'jq -r --arg s "$1" "[.sites[\$s].crawlers[]? | select(.id == \"gptbot\")] | length" /srv/webhost/portal/crawlers.json 2>/dev/null')"
 [[ "${n:-0}" -ge 1 ]]; res "the portal's statistics list the crawler" $? "${n}"
 

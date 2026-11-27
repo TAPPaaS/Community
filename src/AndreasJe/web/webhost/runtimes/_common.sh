@@ -206,12 +206,20 @@ test -L /srv/site/current
 EOF
 }
 
+# proxy_address — the platform proxy in front of every site: the firewall, at the dmz zone's .1.
+proxy_address() {
+    jq -r '.dmz.ip // empty' "${WEBHOST_CONFIG_DIR:-/home/tappaas/config}/zones.json" 2>/dev/null \
+        | sed -n 's#^\([0-9]*\.[0-9]*\.[0-9]*\)\.[0-9]*/.*#\1.1#p'
+}
+
 # render_caddyfile <runtime> <template.json> <csp> [docroot] [clean-urls] [analytics-host] [crawler-policy] — prints the
 # Caddyfile. Security floor (ground rule 7): HSTS, nosniff, referrer-policy,
 # CSP, no Server header, admin paths only from internal clients, masked
 # access log.
 render_caddyfile() {
-    local runtime="$1" tj="$2" csp="$3" docroot="${4:-.}" clean="${5:-false}" analytics="${6:-}" crawlers="${7:-}" admin_paths root handler
+    local runtime="$1" tj="$2" csp="$3" docroot="${4:-.}" clean="${5:-false}" analytics="${6:-}" crawlers="${7:-}" admin_paths root handler proxy
+    proxy="${WEBHOST_PROXY:-$(proxy_address)}"
+    [[ "${proxy}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { error "the platform proxy's address is unknown (zones.json dmz.ip)"; return 1; }
     admin_paths="$(jq -r '(.adminPaths // []) | join(" ")' "${tj}")"
     case "${runtime}" in
         static) root="/srv/site/current"; handler="file_server" ;;
@@ -228,7 +236,8 @@ render_caddyfile() {
 {
 	auto_https off
 	servers {
-		trusted_proxies static private_ranges
+		trusted_proxies static ${proxy}/32 127.0.0.1/32 ::1/128
+		trusted_proxies_strict
 		client_ip_headers X-Forwarded-For
 	}
 }

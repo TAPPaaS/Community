@@ -155,8 +155,27 @@ def osv_packages(root):
         for pkg in result.get("packages") or []:
             p = pkg.get("package") or {}
             pkgs.append({"source": source, "name": p.get("name", "?"), "version": p.get("version", "?"),
-                         "ecosystem": p.get("ecosystem"), "groups": pkg.get("groups") or []})
+                         "ecosystem": p.get("ecosystem"), "groups": pkg.get("groups") or [],
+                         "labels": {v.get("id"): str((v.get("database_specific") or {}).get("severity") or "").upper()
+                                    for v in pkg.get("vulnerabilities") or [] if v.get("id")}})
     return pkgs
+
+
+# An advisory without a CVSS score: its database's own label (GitHub's), else counted as high, never as low.
+LABEL_SCORE = {"CRITICAL": 9.0, "HIGH": 7.0, "MODERATE": 4.0, "MEDIUM": 4.0, "LOW": 0.1}
+UNKNOWN_SCORE = 7.0
+
+
+def group_score(group, labels):
+    """(score, how): the group's CVSS, else the highest label of its advisories, else UNKNOWN_SCORE."""
+    try:
+        score = float(group.get("max_severity") or "")
+        if score > 0:
+            return score, "cvss"
+    except ValueError:
+        pass
+    found = [LABEL_SCORE[labels[i]] for i in (group.get("ids") or []) if labels.get(i) in LABEL_SCORE]
+    return (max(found), "label") if found else (UNKNOWN_SCORE, "unknown")
 
 
 def package_findings(pkgs, rule, level_for, where):
@@ -164,13 +183,12 @@ def package_findings(pkgs, rule, level_for, where):
     out = []
     for p in pkgs:
         for group in p["groups"]:
-            try:
-                score = float(group.get("max_severity") or 0)
-            except ValueError:
-                score = 0.0
+            score, how = group_score(group, p.get("labels") or {})
             ids = group.get("ids") or []
-            out.append(finding(level_for(score), rule, where(p), f"{p['name']} {p['version']}: {', '.join(ids)} (CVSS {score or 'unknown'})")
-                       | {"ids": ids, "package": p["name"], "version": p["version"], "score": score, "severity": severity(score)})
+            note = {"cvss": f"CVSS {score}", "label": f"no CVSS; rated {severity(score)} by its advisory",
+                    "unknown": "no CVSS or rating; counted as high"}[how]
+            out.append(finding(level_for(score), rule, where(p), f"{p['name']} {p['version']}: {', '.join(ids)} ({note})")
+                       | {"ids": ids, "package": p["name"], "version": p["version"], "score": score, "scored": how, "severity": severity(score)})
     return out
 
 

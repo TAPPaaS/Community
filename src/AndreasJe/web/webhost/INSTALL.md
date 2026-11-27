@@ -59,6 +59,7 @@ Two user timers run on the mothership. Both need lingering, which the install en
 | Timer | When | What it runs |
 |---|---|---|
 | `webhost-portal-sync.timer` | every minute | `webhost-manager portal sync`: takes the portal's requests |
+| `webhost-portal-checks.timer` | every 10 minutes | `webhost-manager portal checks`: crawler statistics and the platform checklist |
 | `webhost-backups-prune.timer` | daily, 04:15 | `webhost-manager backups prune --apply`: deletes backups past their retention |
 
 The webhost container runs its own (system) timers: the mirror every 30 seconds, the vulnerability scan on its schedule (daily 05:30 by default), the analytics dump at 01:30 and the analytics clean-up at 03:40. `systemctl list-timers 'tappaas-webhost-*' 'webhost-*'` in the container shows them.
@@ -204,6 +205,9 @@ To accept a finding on purpose, add `inspection.accept` to the site's entry in t
 ```
 
 Accepted findings are shown as "accepted". Uploaded packages are also refused if they contain absolute paths, `..`, links out of the package, device files, or more than 2 GB or 50,000 files.
+
+**A portal request is rejected with "Unknown user.", or waits.**
+The mothership looks up each requester in Authentik. "Unknown user" means Authentik has no active user by that name. A request that stays waiting means Authentik could not be asked: check `~/.authentik-credentials.txt` and `journalctl --user -u webhost-portal-sync`.
 
 **A portal request fails with "<tool> not found on PATH".**
 The sync service needs `~/bin` on its `PATH`; `install.sh` sets it. Re-run the webhost install or update, then `systemctl --user daemon-reload` and `systemctl --user restart webhost-portal-sync.timer`.

@@ -20,7 +20,7 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
 
 - **Caddy from `trixie-backports`** (2.11), signed by the Debian archive key, so there is no third-party key to pin. Trixie's own 2.6 lacks the `client_ip` matcher the admin-path rule needs. Caddy's admin API stays on its loopback default: Debian's `caddy reload` uses it.
 - **CSP.** Runtime default, then the template (may only tighten), then the site's declaration `csp` (replaces whole directives: the operator's choice, validated per directive and source). HSTS carries no `includeSubDomains`: a site on an apex must not set policy for its sibling hosts.
-- **Trusted proxies** in Caddy are `private_ranges`. The DMZ is reachable only through the firewall, so `X-Forwarded-For` from a private source is trusted to identify the client for `adminPaths`.
+- **Trusted proxies** in a site's Caddy are the platform proxy (`proxy_address`: the dmz zone's `.1`, from `zones.json`) and loopback, with `trusted_proxies_strict`. `X-Forwarded-For` from anyone else is ignored, so `adminPaths` and crawler verification see the real sender. Loopback stays trusted for the sites' own tests, which fake an outside client from inside the container.
 - **Certificates.** Unset `public.tls` follows the environment's `dnsMode`. In a `wildcard` environment (core's certificate covers `<base>` and `*.<base>`), `site-create.sh` sets `http01` on names the wildcard cannot serve. `dns01` needs no inbound port; `http01` needs port 80 from the internet.
 - **Egress.** `network:rules` cannot narrow a zone's `access-to` for one host, so each site filters its own outbound traffic with nftables (`runtimes/_guest/site-egress.sh`). This stops a compromised web process, which does not run as root; root in the container could remove it. Templates name extra hosts in `egress`.
 
@@ -97,7 +97,7 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
   - `portal_site.py`, `portal_new.py`, `portal_request.py`, `portal_analytics.py`
   - `portal_admin.py`: Administration
   - `portal_geo.py`: map data
-- **Rights.** It writes only request files and uploads under `/srv/webhost/portal/`. It accepts connections from the firewall only and verifies `X-Authentik-Jwt` (HS256 with the gate provider's secret from `/etc/webhost/portal-gate.json`, audience, issuer, expiry); forms carry a CSRF token. Settings are in `/etc/webhost/portal.json`.
+- **Rights.** It runs as `webhost-portal`, which shares only the uploads folder with the mirror (group `webhost-upload`); the deploy tokens are readable by `webhost-mirror` alone. It writes only request files and uploads under `/srv/webhost/portal/`. It accepts connections from the firewall only and verifies `X-Authentik-Jwt` (HS256 with the gate provider's secret from `/etc/webhost/portal-gate.json`, audience, issuer, expiry); forms carry a CSRF token. Settings are in `/etc/webhost/portal.json`.
 - **Access.** The core service `identity:accessControl` with `gateGroups` `["webhost","installer"]` puts the Authentik gate in front; `webhost` members see their own sites (limit 10), `installer` members all.
 - **Look.** All styling is inline in `STYLE` (`portal_core.py`), in the same visual language as the TAPPaaS console, but the portal stands alone.
   - Layouts follow container width: top bar with a Menu below 1000 px, side menu from there; the sites list is cards below 760 px and a table above.
@@ -123,9 +123,12 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
 `webhost-manager portal sync` (`lib/portal.sh`) runs every minute from the user timer `webhost-portal-sync.timer` (lingering on).
 
 - Writes the portal's settings, refreshes the gate key hourly from Authentik's API (`~/.authentik-credentials.txt`) and writes `sites.json`.
+- Looks up each request's user in Authentik (`portal_user_groups`: `core/users/?username=`, exact and active only) and replaces the request's `groups` with Authentik's; an unknown user is rejected, and when Authentik cannot be asked the request waits. `WEBHOST_TEST_IDENTITIES` names a file to use instead, for the end-to-end suites.
 - Validates each request, adds the site with `owner`, asks for its inspection and calls the site create only on a pass. A blocked inspection rejects the request with the findings.
 - Request kinds (the `portal_sync` case list): `create`, `delete`, `token`, `analytics`, `crawlers`, `dbinit`, `restore`, `webhost-settings`, `backup-delete`; anything else is rejected. Delete needs the owner or an installer and archives the site.
-- Afterwards it lists the restore points (`portal_backups`), refreshes the crawler statistics, writes `sites.json` and `health.json`.
+- Afterwards it lists the restore points (`portal_backups`), writes `sites.json` and `health.json`.
+
+`webhost-manager portal checks` runs every 10 minutes from `webhost-portal-checks.timer`, with its own lock: the crawler statistics (`portal_crawler_stats`) and the platform checklist (`portal_baseline`), so slow reads never hold up requests.
 
 ## Inspection
 
@@ -205,7 +208,7 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
 
 ### Settings
 
-- A Settings POST writes a request of kind `webhost-settings` with the changed whitelisted fields (`siteLimit`, `maxUploadMb`, `snapshotRefresh`, `analytics`, `crawlers`, `prune`, `backupPrune`, `siteBackups`, `deletedSiteBackups`, `analyticsMonths`, `siteLogDays`, `environments`).
+- A Settings POST writes a request of kind `webhost-settings` with the changed whitelisted fields (`siteLimit`, `maxUploadMb`, `snapshotRefresh`, `analytics`, `crawlers`, `archiveUnlisted`, `backupPrune`, `siteBackups`, `deletedSiteBackups`, `analyticsMonths`, `siteLogDays`, `environments`).
 - `portal_webhost_settings` (`lib/portal.sh`) re-checks the requester's groups, validates ranges, rewrites `webhost-manager.json` through `hm_write` (the manager's schema check), pushes `portal.json` (`portal_push_conf`) and, when a `siteDefaults` value changed, renders again the sites that set none of their own (`portal_defaults_apply`).
 - `portal.siteLimit` and `portal.maxUploadMb` are in the manager schema; the portal reads the upload limit from `portal.json` on every request.
 - Retention (`retention` in the schema):

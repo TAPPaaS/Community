@@ -33,7 +33,7 @@ def text(markup):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", markup))
 
 
-CONF = {"base_domain": "x.dk", "templates": [], "site_limit": 12, "max_upload_mb": 250, "snapshot_refresh": 24, "prune": True,
+CONF = {"base_domain": "x.dk", "templates": [], "site_limit": 12, "max_upload_mb": 250, "snapshot_refresh": 24, "archive_unlisted": True,
         "defaults": {"analytics": True, "crawlers": "no-training"}, "groups": ["webhost", "installer"], "admin_groups": ["installer"],
         "vmid_range": {"min": 6300, "max": 6499}, "runtimes": ["static", "php"], "template_sources": [{"name": "acme", "commit": "0123456789abcdef0123456789abcdef01234567"}]}
 out = {}
@@ -72,16 +72,16 @@ for name, fn, args in (("settings", h.admin_settings, (ann,)), ("health", h.admi
 # settings form
 body = run(h.admin_settings, root)["body"]
 check("form-shows-current-values", all(x in body for x in ('name="site_limit" value="12"', 'name="max_upload_mb" value="250"', 'name="snapshot_refresh" value="24"')))
-check("form-shows-defaults", re.search(r'name="analytics" value="on" checked', body) and re.search(r'name="crawlers" value="no-training" checked', body) and re.search(r"name='prune' value='1' checked", body))
+check("form-shows-defaults", re.search(r'name="analytics" value="on" checked', body) and re.search(r'name="crawlers" value="no-training" checked', body) and re.search(r"name='archive_unlisted' value='1' checked", body))
 check("form-has-csrf-and-action", 'action="/admin/settings"' in body and 'name="csrf" value="c"' in body)
 check("form-says-nothing-interrupted", body.count("interrupted") >= 3 or text(body).count("nothing is interrupted") >= 2)
 check("readonly-info", all(x in body for x in ("Portal groups", "6300 to 6499", "acme", "0123456789ab")) and "0123456789abcdef0123456789abcdef01234567" not in body)
 
 # saving
-same = {"site_backups": "", "deleted_days": "30", "site_log_days": "7", "analytics_mode": "forever", "csrf": "c", "site_limit": "12", "max_upload_mb": "250", "snapshot_refresh": "24", "analytics": "on", "crawlers": "no-training", "prune": "1", "backup_prune": "1", "scan_every": "daily"}
-o = run(h.admin_settings_save, root, dict(same, site_limit="20", prune="", analytics="off", crawlers="no-ai", evil="x", max_upload_mb="250"))
+same = {"site_backups": "", "deleted_days": "30", "site_log_days": "7", "analytics_mode": "forever", "csrf": "c", "site_limit": "12", "max_upload_mb": "250", "snapshot_refresh": "24", "analytics": "on", "crawlers": "no-training", "archive_unlisted": "1", "backup_prune": "1", "scan_every": "daily"}
+o = run(h.admin_settings_save, root, dict(same, site_limit="20", archive_unlisted="", analytics="off", crawlers="no-ai", evil="x", max_upload_mb="250"))
 check("post-requests-only-changes", o["req"] == {"kind": "webhost-settings", "user": "root", "groups": ["installer"],
-                                               "settings": {"siteLimit": 20, "analytics": False, "crawlers": "no-ai", "prune": False}} and o["to"] == "/requests/rid-1")
+                                               "settings": {"siteLimit": 20, "analytics": False, "crawlers": "no-ai", "archiveUnlisted": False}} and o["to"] == "/requests/rid-1")
 o = run(h.admin_settings_save, root, dict(same, max_upload_mb="500", snapshot_refresh="48"))
 check("post-numbers", o["req"]["settings"] == {"maxUploadMb": 500, "snapshotRefresh": 48})
 for name, bad in (("site-limit-0", {"site_limit": "0"}), ("site-limit-101", {"site_limit": "101"}), ("upload-9", {"max_upload_mb": "9"}), ("upload-2001", {"max_upload_mb": "2001"}),

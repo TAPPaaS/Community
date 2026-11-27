@@ -374,10 +374,10 @@
         }
       }
     },
-    "prune": {
+    "archiveUnlisted": {
       "type": "boolean",
       "default": false,
-      "description": "Delete (archive) deployed sites that are no longer listed. Off: they are reported as orphaned."
+      "description": "Archive deployed sites that are no longer listed. Off: they are reported as orphaned."
     },
     "sites": {
       "type": "array",

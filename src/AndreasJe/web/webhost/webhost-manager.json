@@ -21,6 +21,6 @@
     "siteLogDays": 7
   },
   "siteDefaults": {},
-  "prune": false,
+  "archiveUnlisted": false,
   "sites": []
 }

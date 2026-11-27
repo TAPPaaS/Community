@@ -29,13 +29,22 @@ export WEBHOST_ROOT="${WEBHOST_ROOT:-${SCRIPT_DIR}}"
 . "${SCRIPT_DIR}/lib/crawlers.sh"
 
 NAME="${1:-webhost}"
+# The setting that archives unlisted sites was called "prune" before 0.24.
+if jq -e 'has("prune")' "${WEBHOST_MANAGER_DECL}" >/dev/null 2>&1; then
+    jq '.archiveUnlisted = (.archiveUnlisted // .prune) | del(.prune)' "${WEBHOST_MANAGER_DECL}" >"${WEBHOST_MANAGER_DECL}.new" \
+        && mv "${WEBHOST_MANAGER_DECL}.new" "${WEBHOST_MANAGER_DECL}"
+fi
 SNAPSHOT_REFRESH_HOURS="$(jq -r '.snapshotRefresh // 20' "${WEBHOST_MANAGER_DECL}" 2>/dev/null || echo 20)"
 webhost_locate || die "cannot locate the webhost container"
 NODE="${WEBHOST_NODE}"
 VMID="${WEBHOST_VMID}"
 
+# The scanner that reads every release runs pinned, like the packages and signing keys: a module change moves it.
+OSV_SCANNER_VERSION=2.7.1
+OSV_SCANNER_SHA256=fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+
 info "webhost: packages and services"
-webhost_sh <<'EOF'
+webhost_sh "${OSV_SCANNER_VERSION}" "${OSV_SCANNER_SHA256}" <<'EOF'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 cat > /etc/apt/sources.list.d/backports.sources <<'SRC'
@@ -53,23 +62,25 @@ apt-get install -y -qq -t trixie-backports caddy
 apt-get purge -y -qq openssh-server openssh-client openssh-sftp-server wget bind9-host bind9-dnsutils bind9-libs liblmdb0 >/dev/null 2>&1 || true
 systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
 id webhost-mirror >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin webhost-mirror
-id webhost-portal >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin -G webhost-mirror webhost-portal
+id webhost-portal >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin webhost-portal
+# Uploads are shared through their own group; the mirror's group, which can read the deploy tokens, is the mirror's alone.
+getent group webhost-upload >/dev/null || groupadd --system webhost-upload
+usermod -aG webhost-upload webhost-mirror && usermod -aG webhost-upload webhost-portal
+gpasswd -d webhost-portal webhost-mirror >/dev/null 2>&1 || true
 install -d -m 0755 /srv/webhost/www /srv/webhost/www/artefacts /srv/webhost/www/snapshots /srv/webhost/portal
 install -d -m 0755 -o webhost-mirror -g webhost-mirror /srv/webhost/www/git /srv/webhost/mirror /srv/webhost/inspect
 install -d -m 0775 -o webhost-portal -g webhost-portal /srv/webhost/portal/requests
 install -d -m 0700 -o webhost-portal -g webhost-portal /srv/webhost/portal/tokens
-install -d -m 2770 -o webhost-portal -g webhost-mirror /srv/webhost/portal/uploads
+install -d -m 2770 -o webhost-portal -g webhost-upload /srv/webhost/portal/uploads
+chgrp -R webhost-upload /srv/webhost/portal/uploads && find /srv/webhost/portal/uploads -type d -exec chmod 2770 {} +
 
-# osv-scanner for the dependency check: the latest release, checked against
-# the SHA-256 list its project publishes.
-v="$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/google/osv-scanner/releases/latest | sed -n 's#.*/tag/v##p')"
-if [[ -n "${v}" ]] && ! /usr/local/bin/osv-scanner --version 2>/dev/null | grep -q "${v}"; then
-    u="https://github.com/google/osv-scanner/releases/download/v${v}"
-    if curl -fsSL --max-time 120 -o /tmp/osv-scanner "${u}/osv-scanner_linux_amd64" \
-        && curl -fsSL --max-time 30 "${u}/osv-scanner_SHA256SUMS" | grep ' osv-scanner_linux_amd64$' | sed 's# .*#  /tmp/osv-scanner#' | sha256sum -c --status -; then
+# osv-scanner for the dependency check: the version and SHA-256 the module pins ($1, $2).
+if ! printf '%s  /usr/local/bin/osv-scanner\n' "$2" | sha256sum -c --status - 2>/dev/null; then
+    if curl -fsSL --max-time 120 -o /tmp/osv-scanner "https://github.com/google/osv-scanner/releases/download/v$1/osv-scanner_linux_amd64" \
+        && printf '%s  /tmp/osv-scanner\n' "$2" | sha256sum -c --status -; then
         install -m 0755 /tmp/osv-scanner /usr/local/bin/osv-scanner
     else
-        echo "osv-scanner ${v}: download or checksum failed; keeping the installed one" >&2
+        echo "osv-scanner $1: download failed or not the pinned file; keeping the installed one" >&2
     fi
     rm -f /tmp/osv-scanner
 fi
@@ -158,8 +169,29 @@ UNIT
 [[ "$(loginctl show-user "$(whoami)" -p Linger --value 2>/dev/null)" == yes ]] || loginctl enable-linger "$(whoami)" 2>/dev/null \
     || warn "could not enable lingering for $(whoami): the portal timer stops at logout — run 'sudo loginctl enable-linger $(whoami)'"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"  # a scheduled run has no session environment
+cat > "${UNIT_DIR}/webhost-portal-checks.service" <<UNIT
+[Unit]
+Description=TAPPaaS webhost: crawler statistics and the platform checklist for the portal
+
+[Service]
+Type=oneshot
+Environment=PATH=${TAPPAAS_BIN:-/home/tappaas/bin}:/run/wrappers/bin:/etc/profiles/per-user/tappaas/bin:/run/current-system/sw/bin
+ExecStart=$(command -v bash) ${SCRIPT_DIR}/manager/webhost-manager/webhost-manager portal checks
+UNIT
+cat > "${UNIT_DIR}/webhost-portal-checks.timer" <<UNIT
+[Unit]
+Description=Read crawler statistics and the platform checklist for the portal every 10 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target
+UNIT
 systemctl --user daemon-reload
 systemctl --user enable --now webhost-portal-sync.timer >/dev/null 2>&1 || warn "could not enable webhost-portal-sync.timer"
+systemctl --user enable --now webhost-portal-checks.timer >/dev/null 2>&1 || warn "could not enable webhost-portal-checks.timer"
 
 # Backups past their retention are deleted once a day (retention.prune off: the run only previews).
 info "webhost: backup clean-up timer"

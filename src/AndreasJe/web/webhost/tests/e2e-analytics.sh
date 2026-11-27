@@ -16,6 +16,8 @@ LOGS="${1:-$(mktemp -d)}"
 mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
 M="${ROOT}/manager/webhost-manager/webhost-manager"
+# shellcheck source=_identities.sh
+. "${ROOT}/tests/_identities.sh"
 BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
 S=an-a
 PASS=0

@@ -12,7 +12,7 @@ GROUP_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 PERIOD_DAYS = {"d": 1, "w": 7, "m": 30, "y": 365}
 FIELDS = (("siteLimit", "site_limit", "Sites per owner"), ("maxUploadMb", "max_upload_mb", "Largest upload"),
           ("snapshotRefresh", "snapshot_refresh", "Package snapshot refresh"))
-DEFAULTS = {"site_limit": 10, "max_upload_mb": 100, "snapshot_refresh": 20, "prune": False, "defaults": {"analytics": False, "crawlers": "allow"},
+DEFAULTS = {"site_limit": 10, "max_upload_mb": 100, "snapshot_refresh": 20, "archive_unlisted": False, "defaults": {"analytics": False, "crawlers": "allow"},
             "retention": {"siteBackups": "", "deletedSiteBackups": 30, "analyticsMonths": 0, "siteLogDays": 7, "prune": True},
             "security": {"scan_every": "daily"}}
 STALE_BACKUP = 48 * 3600  # as the sites list
@@ -37,7 +37,7 @@ def _allowed(h, who):
 
 def current(conf):
     d = dict(DEFAULTS)
-    d.update({k: conf[k] for k in ("site_limit", "max_upload_mb", "snapshot_refresh", "prune") if k in conf})
+    d.update({k: conf[k] for k in ("site_limit", "max_upload_mb", "snapshot_refresh", "archive_unlisted") if k in conf})
     d["defaults"] = {**DEFAULTS["defaults"], **(conf.get("defaults") or {})}
     d["retention"] = {**DEFAULTS["retention"], **(conf.get("retention") or {})}
     d["security"] = {**DEFAULTS["security"], **(conf.get("security") or {})}
@@ -112,9 +112,9 @@ def parse_form(fields, cur):
         errors["scan_every"] = "Choose how often live releases are scanned."
     elif scan != cur["security"]["scan_every"]:
         want["scanEvery"] = scan
-    prune = bool(fields.get("prune"))
-    if prune != bool(cur["prune"]):
-        want["prune"] = prune
+    archive = bool(fields.get("archive_unlisted"))
+    if archive != bool(cur["archive_unlisted"]):
+        want["archiveUnlisted"] = archive
     backup_prune = bool(fields.get("backup_prune"))
     if backup_prune != bool(ret["prune"]):
         want["backupPrune"] = backup_prune
@@ -173,7 +173,7 @@ def settings(h, who, error=None, values=None):
         return
     cur = current(h.server.conf)
     v = {"site_limit": cur["site_limit"], "max_upload_mb": cur["max_upload_mb"], "snapshot_refresh": cur["snapshot_refresh"], "scan_every": cur["security"]["scan_every"],
-         "analytics": "on" if cur["defaults"]["analytics"] else "off", "crawlers": cur["defaults"]["crawlers"], "prune": cur["prune"]}
+         "analytics": "on" if cur["defaults"]["analytics"] else "off", "crawlers": cur["defaults"]["crawlers"], "archive_unlisted": cur["archive_unlisted"]}
     v.update(values or {})
     at = error or {}
     if at.get("_"):
@@ -232,7 +232,7 @@ def settings(h, who, error=None, values=None):
                 "<fieldset id='scan_every' style='border:0;padding:0;margin:0'><legend><b>Scan live releases</b></legend><div class='opts'>"
                 + _radios("scan_every", portal_security.SCHEDULES, v["scan_every"]) + "</div></fieldset></section>")
     prune = ("<section class='card attn' aria-labelledby='pr'><h2 id='pr'>Sites that are no longer listed</h2>"
-             f"<label class='tick'><input type='checkbox' name='prune' value='1'{' checked' if v['prune'] else ''}><span><b>Remove sites that are no longer listed</b>"
+             f"<label class='tick'><input type='checkbox' name='archive_unlisted' value='1'{' checked' if v['archive_unlisted'] else ''}><span><b>Archive sites that are no longer listed</b>"
              "<span class='src' style='display:block'>A deployed site that is missing from the declaration is archived at the next reconcile. Backups are kept.</span></span></label>"
              "<div class='panel'><div class='acts'>" + pill("applying", "careful") + "<span class='small'>Leave this off unless you edit the declaration by hand and want the list to be the whole truth.</span></div></div></section>")
     body = (CSS + '<div class="adm" style="display:contents"><div><h1><b>Settings.</b> What the portal and the platform follow.</h1>'
@@ -249,9 +249,9 @@ def settings_save(h, who, fields):
         return
     want, errors = parse_form(fields, current(h.server.conf))
     if errors:
-        return h.admin_settings(who, errors, dict(fields, prune=bool(fields.get("prune")), backup_prune=bool(fields.get("backup_prune"))))
+        return h.admin_settings(who, errors, dict(fields, archive_unlisted=bool(fields.get("archive_unlisted")), backup_prune=bool(fields.get("backup_prune"))))
     if not want:
-        return h.admin_settings(who, {"_": "Nothing is different from what is set now."}, dict(fields, prune=bool(fields.get("prune")), backup_prune=bool(fields.get("backup_prune"))))
+        return h.admin_settings(who, {"_": "Nothing is different from what is set now."}, dict(fields, archive_unlisted=bool(fields.get("archive_unlisted")), backup_prune=bool(fields.get("backup_prune"))))
     rid = h.write_request({"kind": "webhost-settings", "user": who["user"], "groups": who["groups"], "settings": want})
     h.redirect(f"/requests/{rid}")
 

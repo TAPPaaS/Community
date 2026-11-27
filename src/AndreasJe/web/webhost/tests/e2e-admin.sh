@@ -16,6 +16,8 @@ LOGS="${1:-$(mktemp -d)}"
 mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
 M="${ROOT}/manager/webhost-manager/webhost-manager"
+# shellcheck source=_identities.sh
+. "${ROOT}/tests/_identities.sh"
 BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
 PASS=0
 FAIL=0
@@ -48,7 +50,7 @@ upload() {
     f="$(date -u +%Y%m%dT%H%M%SZ)-$(hex6).tgz"
     pct_push "${WEBHOST_NODE}" "${WEBHOST_VMID}" "${LOGS}/$2.tgz" "/srv/webhost/portal/uploads/$1/${f}" 0660
     webhost_sh "$1" <<'EOF'
-chown -R webhost-portal:webhost-mirror "/srv/webhost/portal/uploads/$1"; chmod 2770 "/srv/webhost/portal/uploads/$1"
+chown -R webhost-portal:webhost-upload "/srv/webhost/portal/uploads/$1"; chmod 2770 "/srv/webhost/portal/uploads/$1"
 EOF
 }
 # request <json> — prints the request id.
@@ -83,9 +85,9 @@ create() { jq -nc --arg s "$1" --arg t "$2" --arg rt "$3" --arg d "$1.${BASE}" -
 
 DECL="${CFG}/declarations/webhost/webhost-manager.json"
 before="$(jq -c '{portal, snapshotRefresh, prune, siteDefaults}' "${DECL}")"
-restore() { jq -c '.portal = $b.portal | .snapshotRefresh = $b.snapshotRefresh | .prune = $b.prune | .siteDefaults = $b.siteDefaults' --argjson b "${before}" "${DECL}" >"${LOGS}/restore.json" \
+restore() { jq -c '.portal = $b.portal | .snapshotRefresh = $b.snapshotRefresh | .archiveUnlisted = $b.archiveUnlisted | .siteDefaults = $b.siteDefaults' --argjson b "${before}" "${DECL}" >"${LOGS}/restore.json" \
     && "${M}" validate >/dev/null 2>&1 && install -m 0644 "${LOGS}/restore.json" "${DECL}"; sync; }
-trap restore EXIT
+trap 'restore; identities_done' EXIT
 settings() { jq -nc --arg u "$1" --argjson g "$2" --argjson s "$3" '{kind: "webhost-settings", user: $u, groups: $g, settings: $s}'; }
 portal_conf() { webhost_sh "$1" <<'EOF'
 jq -r "$1" /etc/webhost/portal.json
@@ -96,6 +98,13 @@ echo "refusals change nothing"
 id="$(request "$(settings ann '["webhost"]' '{"siteLimit": 55}')")"
 settle "${id}"
 st="$(status "${id}")"; [[ "${st}" == rejected*installer* ]]; res "a non-installer is rejected" $? "${st}"
+id="$(request "$(settings ann '["installer"]' '{"siteLimit": 56}')")"
+settle "${id}"
+st="$(status "${id}")"; [[ "${st}" == rejected*installer* && "$(jq -r '.portal.siteLimit // 10' "${DECL}")" != 56 ]]
+res "a site owner whose request claims the installer group is rejected: groups come from Authentik" $? "${st}"
+id="$(request "$(settings mallory '["installer"]' '{"siteLimit": 57}')")"
+settle "${id}"
+st="$(status "${id}")"; [[ "${st}" == rejected*"Unknown user"* ]]; res "a request from a user Authentik does not know is rejected" $? "${st}"
 id="$(request "$(settings root '["installer"]' '{"siteLimit": 500}')")"
 settle "${id}"
 st="$(status "${id}")"; [[ "${st}" == rejected*"Sites per owner"* ]]; res "an out-of-range value is rejected" $? "${st}"

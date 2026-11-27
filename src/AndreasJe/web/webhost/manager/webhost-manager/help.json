@@ -1,7 +1,7 @@
 {
   "manifest": 1,
   "name": "webhost-manager",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "tagline": "TAPPaaS webhost: the sites of a webhost instance, from its declaration",
   "common": [],
   "verbs": [
@@ -392,6 +392,17 @@
       "options": []
     },
     {
+      "verb": "portal checks",
+      "keys": [
+        [
+          "portal",
+          "checks"
+        ]
+      ],
+      "usage": "portal checks",
+      "note": "Read the crawler statistics and the platform settings checklist of every running site for the portal (its own timer, every 10 minutes)."
+    },
+    {
       "verb": "backups prune",
       "keys": [
         [
@@ -476,7 +487,7 @@
         ]
       ],
       "usage": "reconcile [--apply]",
-      "note": "Compare the declaration with what is deployed; --apply creates, modifies, and (with prune) archives.",
+      "note": "Compare the declaration with what is deployed; --apply creates, modifies, and (with archiveUnlisted) archives.",
       "details": null,
       "positionals": [],
       "options": [

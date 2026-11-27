@@ -22,6 +22,7 @@ The operator's verbs for the sites of a webhost instance (ADR-035 manager). A ba
 | `template list` / `validate <template.json>` / `sync` | built-in and custom templates; check one against the preset rules; fetch `templateSources` at their commits |
 | `analytics sync` | run visitor analytics while a site has it on |
 | `portal sync` | take the site portal's requests |
+| `portal checks` | crawler statistics and the platform checklist for the portal |
 | `backups prune [--apply] [--json]` | backups past their retention |
 | `snapshots list [--json]` / `snapshots build [--runtime R]` | each runtime's lock, previous lock and halted wave / test a new snapshot on the canaries now |
 | `reconcile [--apply]` | compare the declaration with what is deployed |
@@ -45,9 +46,9 @@ The operator's verbs for the sites of a webhost instance (ADR-035 manager). A ba
 | `environments` | Per TAPPaaS environment, `groups`: the Authentik groups whose members may create sites in it from the portal (missing or empty: everyone with portal access; installers always). |
 | `retention` | How long things are kept (below). |
 | `security` | `scanEvery`: how often live releases are scanned again for known vulnerabilities (`6h`, `12h`, `daily` by default, `weekly`). |
-| `prune` | Archive deployed sites that are no longer listed. Off: they are reported as orphaned. |
+| `archiveUnlisted` | Archive deployed sites that are no longer listed. Off: they are reported as orphaned. |
 
-Installers change `portal`, `snapshotRefresh`, `prune`, `retention`, `environments` and the `siteDefaults` options `analytics` and `crawlers` on the portal's Settings page.
+Installers change `portal`, `snapshotRefresh`, `archiveUnlisted`, `retention`, `environments` and the `siteDefaults` options `analytics` and `crawlers` on the portal's Settings page.
 
 `retention`:
 
@@ -76,7 +77,7 @@ Until `module-manager declaration validate` exists (ADR-038 D4), the module vali
 | `blocked: <reason>` | the entry does not validate; nothing is done, other sites go on |
 | `refused: <field> is immutable` | `template`, `runtime` or `environment` changed; create a new site instead |
 | `quarantined` | suspended, its content mirror removed, its disk kept |
-| `orphaned` | deployed but not declared; archived only with `prune: true` |
+| `orphaned` | deployed but not declared; archived only with `archiveUnlisted: true` |
 | `failed: …` | the platform verb failed; for a modify the site's declaration is put back |
 
 `site add <name> <site.json> [--environment ENV]` creates the site in a TAPPaaS environment (default: the default environment); the environment cannot be changed afterwards.
@@ -110,12 +111,14 @@ A user timer, `webhost-backups-prune.timer`, runs it with `--apply` daily at 04:
 `webhost-manager portal sync` serves the site portal. A user timer, `webhost-portal-sync.timer`, runs it every minute. It:
 
 - writes the portal's settings (`/etc/webhost/portal.json`), the gate key (`/etc/webhost/portal-gate.json`, read from Authentik's API with `~/.authentik-credentials.txt`, refreshed hourly) and the site list (`/srv/webhost/portal/sites.json`)
+- looks up each requester's groups in Authentik and ignores the groups the request states; a user Authentik does not know is rejected
 - validates each create request: name free, domain unused, template exists, owner's limit, the environment exists and the requester's groups may use it, the domain fits the environment (or is an own domain under none)
 - adds the site to the declaration with its `owner`, has its content inspected, and creates it only if the inspection passes; a blocked inspection rejects the request with the findings before any container exists
 - pushes the log of a running create or restore to `/srv/webhost/portal/logs/<request>.log` every 10 s, with colour codes stripped and secrets hidden
 - lists the restore points the portal shows (`backups.json`)
-- refreshes the crawler statistics the portal shows (`/srv/webhost/portal/crawlers.json`) at most every 30 minutes
 - writes `/srv/webhost/portal/health.json` for the Health page
+
+`webhost-manager portal checks` (user timer `webhost-portal-checks.timer`, every 10 minutes) refreshes the crawler statistics the portal shows (`/srv/webhost/portal/crawlers.json`, at most every 30 minutes) and the platform settings checklist (`baseline.json`, at most every 6 hours).
 
 Other request kinds:
 

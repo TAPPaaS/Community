@@ -4,7 +4,7 @@ import os
 
 def run(api):
     W, now, conf = api.WORK, api.now, api.conf
-    conf.update({"site_limit": 10, "max_upload_mb": 100, "snapshot_refresh": 20, "prune": False, "defaults": {"analytics": False, "crawlers": "allow"},
+    conf.update({"site_limit": 10, "max_upload_mb": 100, "snapshot_refresh": 20, "archive_unlisted": False, "defaults": {"analytics": False, "crawlers": "allow"},
                  "groups": ["webhost", "installer"], "admin_groups": ["installer"], "vmid_range": {"min": 6300, "max": 6499},
                  "runtimes": ["static", "php", "node", "python"],
                  "retention": {"siteBackups": "5w", "deletedSiteBackups": 30, "analyticsMonths": 0, "siteLogDays": 7, "prune": True}, "retention_enforced": {"siteBackups": True},
@@ -13,7 +13,7 @@ def run(api):
     api.render("71-admin-settings-error", "Administration: settings with errors", "admin_settings",
                {"site_limit": "Sites per owner is a whole number from 1 to 100.", "max_upload_mb": "Largest upload is a whole number from 10 to 2000.",
                 "site_backups": "Backups are kept for a period such as 5w, 3m or 1y, from 1w to 10y.", "analytics_months": "Analytics older than this are deleted: a whole number of months from 1 to 60."},
-               {"site_limit": "0", "max_upload_mb": "5000", "prune": True, "site_backups": "forever", "analytics_mode": "limit", "analytics_months": "99"}, admin=True, path="/admin/settings")
+               {"site_limit": "0", "max_upload_mb": "5000", "archive_unlisted": True, "site_backups": "forever", "analytics_mode": "limit", "analytics_months": "99"}, admin=True, path="/admin/settings")
     api.render("72-admin-forbidden", "Administration: a non-installer is refused", "admin_health", path="/admin/health")
     api.render("73-admin-health-missing", "Administration: health, not checked yet", "admin_health", admin=True, path="/admin/health")
     good = {"checked": now - 80, "slow_checked": now - 400, "refresh_hours": 20,

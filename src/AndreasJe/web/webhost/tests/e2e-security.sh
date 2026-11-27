@@ -19,6 +19,8 @@ LOGS="${1:-$(mktemp -d)}"
 mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
 M="${ROOT}/manager/webhost-manager/webhost-manager"
+# shellcheck source=_identities.sh
+. "${ROOT}/tests/_identities.sh"
 BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
 PASS=0
 FAIL=0
@@ -51,7 +53,7 @@ upload() {
     f="$(date -u +%Y%m%dT%H%M%SZ)-$(hex6).tgz"
     pct_push "${WEBHOST_NODE}" "${WEBHOST_VMID}" "${LOGS}/$2.tgz" "/srv/webhost/portal/uploads/$1/${f}" 0660
     webhost_sh "$1" <<'EOF'
-chown -R webhost-portal:webhost-mirror "/srv/webhost/portal/uploads/$1"; chmod 2770 "/srv/webhost/portal/uploads/$1"
+chown -R webhost-portal:webhost-upload "/srv/webhost/portal/uploads/$1"; chmod 2770 "/srv/webhost/portal/uploads/$1"
 EOF
 }
 # request <json> — prints the request id.
@@ -100,7 +102,7 @@ jq -r "$2" "/srv/webhost/portal/$1" 2>/dev/null
 EOF
 }
 # The portal's own timer may hold the sync lock, in which case a sync returns at once: wait for the outcome.
-rechecked() { sync; [[ "$(in_webhost <<<'stat -c %Y /srv/webhost/portal/baseline.json')" -gt 1000 ]]; }
+rechecked() { "${M}" portal checks >>"${LOGS}/checks.log" 2>&1; [[ "$(in_webhost <<<'stat -c %Y /srv/webhost/portal/baseline.json')" -gt 1000 ]]; }
 recheck() { in_webhost <<'EOF'
 touch -d @0 /srv/webhost/portal/baseline.json
 EOF
@@ -171,6 +173,15 @@ recheck
 site_exec exec "-- mv /root/50-webhost.conf.e2e /etc/systemd/journald.conf.d/50-webhost.conf"
 recheck
 [[ -z "$(off)" ]]; res "and seen back in place" $? "$(off)"
+
+echo "a forwarded client address"
+sip="$(site_exec exec "-- hostname -I" | awk '{print $1}')"
+probe="/e2e-xff-$(hex6)"
+in_webhost "${sip}" "${probe}" <<'EOF'
+curl -s -o /dev/null --max-time 10 -H 'X-Forwarded-For: 198.51.100.7' "http://$1$2"
+EOF
+fwd="$(site_exec exec "-- journalctl -u caddy -o cat --since -5min" | grep -F "\"uri\":\"${probe}\"" | tail -1 | jq -r '.request.client_ip // empty')"
+[[ -n "${fwd}" && "${fwd}" != 198.51.100.* ]]; res "an address forwarded by anyone but the platform proxy is not believed" $? "client_ip=${fwd}"
 
 echo "the site's real state"
 state() { portal_json sites.json '.[] | select(.name == "ps-sec") | .state'; }

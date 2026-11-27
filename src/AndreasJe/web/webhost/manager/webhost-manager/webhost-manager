@@ -250,21 +250,21 @@ reconcile_site() {
 }
 
 reconcile() {
-    local apply="$1" s prune
-    prune="$(hm_get '.prune // false')"
+    local apply="$1" s archive
+    archive="$(hm_get '.archiveUnlisted // false')"
     for s in $(declared_sites); do
         reconcile_site "${s}" "${apply}"
     done
     for s in $(deployed_sites); do
         grep -qx "${s}" <<<"$(declared_sites)" && continue
-        if [[ "${prune}" == true && "${apply}" -eq 1 ]]; then
+        if [[ "${archive}" == true && "${apply}" -eq 1 ]]; then
             if module-manager delete "${s}" --archive --yes >"/home/tappaas/logs/webhost-${s}-delete.log" 2>&1; then
-                echo "${s}: pruned (archived)"
+                echo "${s}: archived (no longer listed)"
             else
-                echo "${s}: failed: prune (see /home/tappaas/logs/webhost-${s}-delete.log)"
+                echo "${s}: failed: archive (see /home/tappaas/logs/webhost-${s}-delete.log)"
             fi
         else
-            echo "${s}: orphaned: deployed but not declared${prune:+ (prune: ${prune})}"
+            echo "${s}: orphaned: deployed but not declared${archive:+ (archiveUnlisted: ${archive})}"
         fi
     done
 }
@@ -597,6 +597,7 @@ case "${verb}" in
                        [[ -z "${f}" ]] && { echo "valid preset: ${POS[0]}"; exit 0; }; echo "${f}"; exit 1 ;;
     "template sync")   templates_sync ;;
     "portal sync")     portal_sync ;;
+    "portal checks")   portal_checks ;;
     "analytics sync")  analytics_sync ;;
     "backups prune")   cmd_backups_prune ;;
     "snapshots list")  cmd_snapshots_list ;;

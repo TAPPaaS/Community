@@ -9,13 +9,13 @@ Websites on TAPPaaS: each site in its own locked-down container, published by pu
 **Why webhost**
 
 - **Safe by default, without being an expert.** Every release is inspected before it goes live, every package update is tried on a test site first, and each site is isolated: its own container, no SSH, and no connections out to the internet beyond what its template lists.
-- **You know what your sites run.** Every release has an SBOM, and live releases are scanned again on a schedule for known vulnerabilities in their dependencies and browser libraries.
+- **You know what your sites run.** Every live release has an SBOM, and live releases are scanned again on a schedule for known vulnerabilities in their dependencies and browser libraries.
 - **Private by design.** Cookie-free analytics, crawler and AI-training control per site, and your sites and their data stay on your own cluster.
 - **It looks after itself.** Logs and backups are kept within limits, and the Health and Security pages show what is in order and what needs a person.
 
 | Version | Status | Maintainer | Stack |
 |---|---|---|---|
-| 0.23.0 | Production | @AndreasJe | web-hosting |
+| 0.24.0 | Production | @AndreasJe | web-hosting |
 
 <p>
   <img src="docs/screenshots/dashboard.png" alt="The Sites dashboard: visitors right now, the week's numbers and a world map of where visitors come from" width="76%">
@@ -137,6 +137,21 @@ Installers get an Administration group in the menu.
 | Node.js with a database | `pern` (Node.js + PostgreSQL), `mern` (Node.js + MongoDB) | as above, plus its own database; the app is yours |
 | Python (Flask…) | `python-app` (Python (WSGI)) | gunicorn behind Caddy |
 | Django | `django` (Django + PostgreSQL) | gunicorn behind Caddy, plus its own PostgreSQL |
+
+### WordPress: changes from wp-admin
+
+A WordPress site does not come from your repository, so webhost cannot inspect what is added through wp-admin. By default it therefore refuses changes to code from wp-admin: installing, updating or deleting plugins and themes, updating core, and the theme and plugin file editors (WordPress's `DISALLOW_FILE_MODS`). Content, settings, users and media work as usual.
+
+- **Updates still happen.** webhost's nightly site update runs `wp core update --minor`, `wp plugin update --all` and `wp theme update --all`. WordPress's own background updates are off while the lock is on, so updates arrive with that run, not during the day.
+- **To allow changes from wp-admin** for one site, set the option and apply it:
+
+  ```sh
+  webhost-manager site modify <site> --set options.wpFileMods=true
+  ```
+
+  Plugins and themes added this way are not inspected or scanned, and their updates are not tried on a canary first.
+- **To lock it again**, set `options.wpFileMods=false` the same way. What was installed stays installed.
+- **A major core version** (6.x to 7.x) is not taken by the nightly run. Allow changes, update in wp-admin (Dashboard, Updates), then lock again.
 
 ### Options (PHP and stacks)
 
@@ -297,7 +312,7 @@ The runtimes of sites (PHP, Node.js, Python), their databases and WordPress exis
 
 ## Requirements
 
-- A TAPPaaS installation with a `dmz` zone, the proxy, and `logging` for logs.
+- A TAPPaaS installation with a `dmz` zone and the proxy; `logging` for central logs is optional.
 - A domain for each site. In a `wildcard` environment, names under the environment's domain use its certificate; any other name gets its own certificate, which needs port 80 open from the internet.
 - `mern` (MongoDB 8) needs a CPU with AVX on every node that can host the site.
 
@@ -364,5 +379,5 @@ It installs other software from its own sources and does not ship it: Debian pac
 - Installation and first site: [INSTALL.md](./INSTALL.md)
 - Managing sites: [manager/webhost-manager/README.md](./manager/webhost-manager/README.md)
 - The declaration format: [website/declarations.schema.json](./website/declarations.schema.json), with [examples/](./examples/)
-- The specification: [SPEC.md](./SPEC.md); how it is built: [DESIGN.md](./DESIGN.md)
+- The specification, with every default and range: [SPEC.md](./SPEC.md) (settings in sections 11.4 and 16.2); how it is built: [DESIGN.md](./DESIGN.md); what changed: [CHANGELOG.md](./CHANGELOG.md)
 - Screenshots are of the portal's own pages rendered with sample data; [tests/portal/pages/](./tests/portal/pages/README.md) makes them again

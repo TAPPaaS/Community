@@ -295,7 +295,7 @@ def asked_card(h, r, site):
         head = "Database"
     elif kind == "webhost-settings":
         names = {"siteLimit": "Sites per owner", "maxUploadMb": "Largest upload, MB", "snapshotRefresh": "Package snapshot refresh, hours",
-                 "analytics": "Analytics default", "crawlers": "Crawler policy default", "prune": "Remove sites no longer listed",
+                 "analytics": "Analytics default", "crawlers": "Crawler policy default", "archiveUnlisted": "Archive sites no longer listed",
                  "backupPrune": "Delete backups past their retention", "siteBackups": "Keep nightly backups for", "deletedSiteBackups": "Deleted sites restorable, days",
                  "analyticsMonths": "Analytics kept, months", "siteLogDays": "Site logs kept locally, days"}
         fmt = lambda v: ("on" if v else "off") if isinstance(v, bool) else str(v)

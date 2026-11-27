@@ -41,6 +41,24 @@ portal_gate_key() {
                  | select(.client_id and .secret and .slug)'
 }
 
+# portal_user_groups <user> — the user's groups as Authentik holds them: a request's own "groups" is never believed.
+# Prints a JSON array; exits 2 when Authentik has no such active user, 1 when it cannot be asked.
+# WEBHOST_TEST_IDENTITIES (the end-to-end suites) names a file of {user: [groups]} to use instead.
+portal_user_groups() {
+    local cred="${HOME}/.authentik-credentials.txt" url token out
+    [[ "$1" =~ ^[A-Za-z0-9@._+-]{1,150}$ ]] || return 2
+    if [[ -n "${WEBHOST_TEST_IDENTITIES:-}" ]]; then
+        jq -ce --arg u "$1" '.[$u] // empty' "${WEBHOST_TEST_IDENTITIES}" || return 2
+        return 0
+    fi
+    [[ -r "${cred}" ]] || return 1
+    url="$(sed -n 's/^url=//p' "${cred}" | sed 's#/*$##')"
+    token="$(sed -n 's/^token=//p' "${cred}")"
+    out="$(curl -fsS --max-time 15 -G -H "Authorization: Bearer ${token}" --data-urlencode "username=$1" "${url}/api/v3/core/users/")" || return 1
+    jq -ce --arg u "$1" '[.results[]? | select(.username == $u and .is_active == true)]
+        | if length == 1 then [.[0].groups_obj[]?.name] else empty end' <<<"${out}" || return 2
+}
+
 # portal_site_limit, portal_max_upload — the declaration's portal limits; the constants are the fallbacks.
 portal_site_limit() { jq -r --argjson d "${PORTAL_SITE_LIMIT}" '.portal.siteLimit // $d' "${HM_DECL}"; }
 portal_max_upload() { jq -r --argjson d "${PORTAL_MAX_UPLOAD_MB}" '.portal.maxUploadMb // $d' "${HM_DECL}"; }
@@ -104,7 +122,7 @@ portal_settings() {
     decl="$(jq -c --argjson lim "$(portal_site_limit)" --argjson mb "$(portal_max_upload)" \
         '{site_limit: $lim, max_upload_mb: $mb, snapshot_refresh: (.snapshotRefresh // 20),
           defaults: {analytics: (.siteDefaults.options.analytics // false), crawlers: (.siteDefaults.options.crawlers // "allow")},
-          prune: (.prune // false), vmid_range: (.siteVmidRange // null), runtimes: (.runtimes // []),
+          archive_unlisted: (.archiveUnlisted // false), vmid_range: (.siteVmidRange // null), runtimes: (.runtimes // []),
           retention: {siteBackups: (.retention.siteBackups // ""), deletedSiteBackups: (.retention.deletedSiteBackups // 30),
                       analyticsMonths: (.retention.analyticsMonths // 0), siteLogDays: (.retention.siteLogDays // 7),
                       prune: ((.retention // {}) | if has("prune") then .prune else true end)},
@@ -688,7 +706,7 @@ portal_webhost_settings() {
     fi
     s="$(jq -c '.settings // {}' <<<"${req}")"
     jq -e 'type == "object" and length > 0' <<<"${s}" >/dev/null || { req_set "${id}" rejected "The request does not validate: no setting was given."; return; }
-    key="$(jq -r '[keys[] | select(. as $k | ["siteLimit", "maxUploadMb", "snapshotRefresh", "analytics", "crawlers", "prune", "backupPrune", "siteBackups", "deletedSiteBackups", "analyticsMonths", "siteLogDays", "environments", "scanEvery"] | index($k) | not)] | first // empty' <<<"${s}")"
+    key="$(jq -r '[keys[] | select(. as $k | ["siteLimit", "maxUploadMb", "snapshotRefresh", "analytics", "crawlers", "archiveUnlisted", "backupPrune", "siteBackups", "deletedSiteBackups", "analyticsMonths", "siteLogDays", "environments", "scanEvery"] | index($k) | not)] | first // empty' <<<"${s}")"
     [[ -z "${key}" ]] || { req_set "${id}" rejected "Unknown setting ${key:0:40}."; return; }
     bad="$(jq -r --argjson envs "$(portal_environments)" '
         def whole($k; $lo; $hi; $n): if has($k) and ((.[$k] | type) != "number" or .[$k] != (.[$k] | floor) or .[$k] < $lo or .[$k] > $hi)
@@ -703,7 +721,7 @@ portal_webhost_settings() {
             . as $e | ($envs | map(.name) | index($e.key)) == null or ($e.value | type) != "array" or ($e.value | length) > 50
             or any($e.value[]; type != "string" or (test("^[A-Za-z0-9_.-]{1,64}$") | not))))
             then "Environment access is a list of group names per environment that has a domain." else empty end),
-        (if has("prune") and (.prune | type) != "boolean" then "Removing unlisted sites must be on or off." else empty end),
+        (if has("archiveUnlisted") and (.archiveUnlisted | type) != "boolean" then "Archiving unlisted sites must be on or off." else empty end),
         (if has("backupPrune") and (.backupPrune | type) != "boolean" then "Deleting backups past their retention must be on or off." else empty end),
         (if has("scanEvery") and ((.scanEvery | type) != "string" or (.scanEvery as $v | ["6h", "12h", "daily", "weekly"] | index($v)) == null) then "The vulnerability scan runs every 6h, 12h, daily or weekly." else empty end)' <<<"${s}" | head -n 1)"
     [[ -z "${bad}" ]] || { req_set "${id}" rejected "${bad}"; return; }
@@ -718,7 +736,7 @@ portal_webhost_settings() {
         (if $s | has("siteLimit") then .portal.siteLimit = $s.siteLimit else . end)
         | (if $s | has("maxUploadMb") then .portal.maxUploadMb = $s.maxUploadMb else . end)
         | (if $s | has("snapshotRefresh") then .snapshotRefresh = $s.snapshotRefresh else . end)
-        | (if $s | has("prune") then .prune = $s.prune else . end)
+        | (if $s | has("archiveUnlisted") then .archiveUnlisted = $s.archiveUnlisted else . end)
         | (if $s | has("backupPrune") then .retention.prune = $s.backupPrune else . end)
         | (if $s | has("analytics") then (if $s.analytics then .siteDefaults.options.analytics = true else del(.siteDefaults.options.analytics) end) else . end)
         | (if $s | has("crawlers") then (if $s.crawlers == "allow" then del(.siteDefaults.options.crawlers) else .siteDefaults.options.crawlers = $s.crawlers end) else . end)
@@ -739,7 +757,7 @@ portal_webhost_settings() {
     fi
     jq -r -n --argjson s "${s}" --slurpfile a "${backup}" --slurpfile b "${HM_DECL}" '
         def v($d): {siteLimit: ($d.portal.siteLimit // 10), maxUploadMb: ($d.portal.maxUploadMb // 100), snapshotRefresh: ($d.snapshotRefresh // 20),
-                    analytics: ($d.siteDefaults.options.analytics // false), crawlers: ($d.siteDefaults.options.crawlers // "allow"), prune: ($d.prune // false),
+                    analytics: ($d.siteDefaults.options.analytics // false), crawlers: ($d.siteDefaults.options.crawlers // "allow"), archiveUnlisted: ($d.archiveUnlisted // false),
                     backupPrune: (($d.retention // {}) | if has("prune") then .prune else true end),
                     siteBackups: ($d.retention.siteBackups // ""), deletedSiteBackups: ($d.retention.deletedSiteBackups // 30),
                     analyticsMonths: ($d.retention.analyticsMonths // 0), siteLogDays: ($d.retention.siteLogDays // 7),
@@ -840,10 +858,19 @@ printf '%s\n' "$1" > "${f}.new" && chmod 0644 "${f}.new" && mv "${f}.new" "${f}"
 EOF
 }
 
+# portal_checks — the slow reads for the portal, apart from its requests (webhost-portal-checks.timer):
+# crawler statistics from every site's log and the platform settings checklist of every running site.
+portal_checks() {
+    exec 9>"${XDG_RUNTIME_DIR:-/tmp}/webhost-portal-checks.lock"
+    flock -n 9 || return 0
+    portal_crawler_stats
+    portal_baseline
+}
+
 portal_sync() {
     exec 8>"${XDG_RUNTIME_DIR:-/tmp}/webhost-portal-sync.lock"
     flock -n 8 || return 0
-    local key settings reqs id req kind
+    local key settings reqs id req kind user groups rc
 
     settings="$(portal_settings)"
     key=""
@@ -874,6 +901,13 @@ EOF
         id="$(jq -r .id <<<"${req}")"
         [[ "${id}" =~ ^[0-9TZ]+-[0-9a-f]{6}$ ]] || continue
         kind="$(jq -r .kind <<<"${req}")"
+        user="$(jq -r '.user // ""' <<<"${req}")"
+        groups="$(portal_user_groups "${user}")"; rc=$?
+        case "${rc}" in
+            0) req="$(jq -c --argjson g "${groups}" '.groups = $g' <<<"${req}")" ;;
+            2) req_set "${id}" rejected "Unknown user."; continue ;;
+            *) warn "portal: Authentik could not be asked who ${user} is; request ${id} waits for the next sync"; continue ;;
+        esac
         # In a subshell: a request that fails unexpectedly is marked failed and the others go on.
         (
             case "${kind}" in
@@ -892,8 +926,6 @@ EOF
     done <<<"${reqs}"
 
     if [[ -n "${reqs}" ]]; then portal_backups force; else portal_backups; fi
-    portal_crawler_stats
-    portal_baseline
     [[ -z "${reqs}" ]] || webhost_sh "$(portal_sites)" <<'EOF'
 printf '%s\n' "$1" > /srv/webhost/portal/sites.json.new && chmod 0644 /srv/webhost/portal/sites.json.new \
     && mv /srv/webhost/portal/sites.json.new /srv/webhost/portal/sites.json

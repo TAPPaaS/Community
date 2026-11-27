@@ -62,7 +62,12 @@ expect "template may not loosen" "! build_csp static '${WORK}/loose.json'"
 expect "declaration replaces a directive" "build_csp static '${TJ}' '$(decl '.csp={"script-src":["https://cdn.example"]}')' | grep -q 'script-src https://cdn.example'"
 
 echo "caddyfile"
+expect "no Caddyfile without the proxy's address" "! WEBHOST_PROXY= WEBHOST_CONFIG_DIR='${WORK}/none' render_caddyfile static '${TJ}' \"default-src 'self'\""
+echo '{"dmz": {"ip": "10.6.0.0/24"}}' >"${WORK}/zones.json"
+expect "the proxy is the dmz zone's .1" "[[ \$(WEBHOST_CONFIG_DIR='${WORK}' proxy_address) == 10.6.0.1 ]]"
+export WEBHOST_PROXY=10.6.0.1
 render_caddyfile php "${ROOT}/templates/wordpress/template.json" "default-src 'self'" >"${WORK}/Caddyfile"
+expect "a forwarded client address is believed from the platform proxy and the container itself only" "grep -qx $'\t\ttrusted_proxies static 10.6.0.1/32 127.0.0.1/32 ::1/128' '${WORK}/Caddyfile' && grep -qx $'\t\ttrusted_proxies_strict' '${WORK}/Caddyfile' && ! grep -q 'trusted_proxies static private_ranges' '${WORK}/Caddyfile'"
 expect "admin paths refused from outside" "grep -q 'not client_ip private_ranges' '${WORK}/Caddyfile'"
 expect "HSTS without includeSubDomains" "grep -q 'max-age=31536000\"' '${WORK}/Caddyfile'"
 expect "query strings dropped from the log" "grep -q 'request>uri regexp' '${WORK}/Caddyfile'"
@@ -330,6 +335,15 @@ expect "a critical vulnerability already known is not logged again" "! grep -q v
 printf 'app1 https://example.invalid/app1.git main node-app node GHSA-crit-0001\n' >"${M}/list2"
 PATH="${M}/bin:${PATH}" bash "${M}/rescan2" >/dev/null 2>&1
 expect "an accepted vulnerability is not counted as critical" "[[ \$(jq -r '[.critical,.accepted] | join(\" \")' '${M}/inspect/app1.vulns.json') == '0 1' ]]"
+cat >"${M}/score.py" <<'PY'
+import importlib.machinery, sys
+m = importlib.machinery.SourceFileLoader("inspect_", sys.argv[1]).load_module()
+labels = {"GHSA-a": "CRITICAL", "GHSA-b": "MODERATE"}
+print(m.group_score({"ids": ["GHSA-a"], "max_severity": ""}, labels), m.group_score({"ids": ["GHSA-b"]}, labels),
+      m.group_score({"ids": ["GHSA-c"]}, labels), m.group_score({"ids": ["GHSA-b"], "max_severity": "9.8"}, labels))
+PY
+expect "an advisory without a CVSS score takes its own rating, else counts as high, never low" \
+    "[[ \$(python3 '${M}/score.py' '${ROOT}/guest/webhost-inspect.py') == \"(9.0, 'label') (4.0, 'label') (7.0, 'unknown') (9.8, 'cvss')\" ]]"
 # browser libraries: a fake RetireJS database with jQuery, a medium and a critical advisory
 cat >"${M}/retire.json" <<'JSON'
 {"jquery": {"npmname": "jquery", "extractors": {"filecontent": ["/\\*! jQuery v(§§version§§)"], "uri": ["/(§§version§§)/jquery(\\.min)?\\.js"]},
@@ -461,6 +475,38 @@ for c in pulls-newest-first-escaped pulls-empty-is-fine failed-escapes-message f
 done
 
 # One file per page area: each prints "<name> ok|FAIL" lines and exits non-zero on a failure.
+echo "wordpress: file changes from wp-admin"
+WPF="${WORK}/wpf"; mkdir -p "${WPF}/www/wp-content"
+got="$(ROOT="${ROOT}" WPF="${WPF}" bash -c '
+    # shellcheck source=/dev/null
+    . "${ROOT}/runtimes/php/_php.sh"
+    APP=wordpress; NODE=n; VMID=1; WANT=""
+    opt() { echo "${WANT:-$2}"; }
+    pct_exec_script() { shift 2; sed "s#/srv/site/data/www#${WPF}/www#g" | bash -s -- "$@"; }
+    f="${WPF}/www/wp-content/mu-plugins/webhost-file-mods.php"
+    php_wp_file_mods; [[ -f "${f}" ]] && grep -q "define(.DISALLOW_FILE_MODS., true)" "${f}" && printf locked
+    WANT=true php_wp_file_mods; [[ -e "${f}" ]] || printf " allowed"
+    APP=lamp php_wp_file_mods; [[ -e "${f}" ]] || printf " other-apps-untouched"
+' 2>&1)"
+expect "WordPress sites refuse plugin, theme and core changes from wp-admin unless options.wpFileMods allows them" "[[ '${got}' == 'locked allowed other-apps-untouched' ]]"
+expect "webhost's own WordPress updates run past the lock" "grep -q \"\-\-exec=define('DISALLOW_FILE_MODS', false);\" '${ROOT}/runtimes/php/update.sh' && grep -qx php_wp_file_mods '${ROOT}/runtimes/php/update.sh'"
+expect "a new WordPress site is locked from its install" "grep -qx php_wp_file_mods '${ROOT}/runtimes/php/install.sh'"
+
+echo "portal: who asks is looked up, not believed"
+mkdir -p "${WORK}/akhome"; printf 'url=https://ak.invalid\ntoken=t\n' >"${WORK}/akhome/.authentik-credentials.txt"
+got="$(HOME="${WORK}/akhome" ROOT="${ROOT}" bash -c '
+    # shellcheck source=/dev/null
+    . "${ROOT}/lib/portal.sh"
+    unset WEBHOST_TEST_IDENTITIES
+    curl() { echo "{\"results\": [{\"username\": \"ann\", \"is_active\": true, \"groups_obj\": [{\"name\": \"webhost\"}]},
+        {\"username\": \"anna\", \"is_active\": true, \"groups_obj\": [{\"name\": \"installer\"}]},
+        {\"username\": \"old\", \"is_active\": false, \"groups_obj\": [{\"name\": \"installer\"}]}]}"; }
+    for u in ann old "a b" ""; do g="$(portal_user_groups "$u")"; printf "%s:%s " "$?" "$g"; done
+    curl() { return 7; }; portal_user_groups ann; printf "%s" "$?"
+' 2>/dev/null)"
+expect "a user's groups are Authentik's, for exactly that active user; anyone else is unknown; Authentik down is not a no" \
+    "[[ '${got}' == '0:[\"webhost\"] 2: 2: 2: 1' ]]"
+
 echo "portal: the site state is the guest's real one"
 PS="${WORK}/pstate"; mkdir -p "${PS}"
 for x in a:6390:true b:6391:true c:6392:false d:6393:false; do
@@ -506,8 +552,8 @@ MGR="${ROOT}/manager/webhost-manager/webhost-manager"
     r="$(run '["installer"]' '{"maxUploadMb": 5}')"; echo "upload|${r%%|*}" >"${S}/o3"
     r="$(run '["installer"]' '{"crawlers": "everything"}')"; echo "enum|${r%%|*}" >"${S}/o4"
     r="$(run '["installer"]' '{"evil": 1}')"; echo "unknown|${r%%|*}|${r#*|}" >"${S}/o5"
-    r="$(run '["installer"]' '{"siteLimit": 25, "maxUploadMb": 300, "snapshotRefresh": 12, "prune": true, "analytics": true, "crawlers": "no-ai"}')"
-    echo "valid|${r%%|*}|$(jq -c '[.portal, .snapshotRefresh, .prune, .siteDefaults]' "${HM_DECL}")" >"${S}/o6"
+    r="$(run '["installer"]' '{"siteLimit": 25, "maxUploadMb": 300, "snapshotRefresh": 12, "archiveUnlisted": true, "analytics": true, "crawlers": "no-ai"}')"
+    echo "valid|${r%%|*}|$(jq -c '[.portal, .snapshotRefresh, .archiveUnlisted, .siteDefaults]' "${HM_DECL}")" >"${S}/o6"
     run '["installer"]' '{"analytics": true}' >/dev/null
     r="$(run '["installer"]' '{"siteBackups": "9y", "deletedSiteBackups": 14, "analyticsMonths": 13, "siteLogDays": 3}')"
     echo "ret|${r%%|*}|$(jq -c .retention "${HM_DECL}")" >"${S}/o9"

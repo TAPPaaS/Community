@@ -45,6 +45,10 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._:/=@+-]*$",
           "description": "node, python: the app's start command (default from the template)."
         },
+        "wpFileMods": {
+          "type": "boolean",
+          "description": "wordpress: allow installing and changing plugins, themes and core from wp-admin (default false: DISALLOW_FILE_MODS; webhost's nightly update still updates them)."
+        },
         "cleanUrls": {
           "type": "boolean",
           "description": "php apps: /page runs page.php when no such file exists (what Apache rewrite rules often do)."

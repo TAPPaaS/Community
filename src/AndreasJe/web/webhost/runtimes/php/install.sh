@@ -56,6 +56,7 @@ if ! "${WP[@]}" core is-installed 2>/dev/null; then
 fi
 chmod 0640 /srv/site/data/www/wp-config.php
 EOF
+php_wp_file_mods
 
 fi
 

@@ -19,6 +19,8 @@ LOGS="${1:-$(mktemp -d)}"
 mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
 M="${ROOT}/manager/webhost-manager/webhost-manager"
+# shellcheck source=_identities.sh
+. "${ROOT}/tests/_identities.sh"
 BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
 PASS=0
 FAIL=0
@@ -51,7 +53,7 @@ upload() {
     f="$(date -u +%Y%m%dT%H%M%SZ)-$(hex6).tgz"
     pct_push "${WEBHOST_NODE}" "${WEBHOST_VMID}" "${LOGS}/$2.tgz" "/srv/webhost/portal/uploads/$1/${f}" 0660
     webhost_sh "$1" <<'EOF'
-chown -R webhost-portal:webhost-mirror "/srv/webhost/portal/uploads/$1"; chmod 2770 "/srv/webhost/portal/uploads/$1"
+chown -R webhost-portal:webhost-upload "/srv/webhost/portal/uploads/$1"; chmod 2770 "/srv/webhost/portal/uploads/$1"
 EOF
 }
 # request <json> — prints the request id.

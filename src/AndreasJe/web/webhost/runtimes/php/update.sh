@@ -19,10 +19,12 @@ php_env
 push_caddyfile "${NODE}" "${VMID}" php "${TEMPLATE_JSON}" "$(decl_path "${SITE}")"
 php_content
 [[ "${APP}" != wordpress ]] || php_wpcli
+php_wp_file_mods
 [[ "${APP}" == wordpress ]] || { pct_exec_script "${NODE}" "${VMID}" <<<'systemctl start tappaas-site-agent.service || true'; exit 0; }
 pct_exec_script "${NODE}" "${VMID}" <<'EOF'
 set -euo pipefail
-WP=(sudo -u www-data -- env WP_CLI_CACHE_DIR=/tmp/wp-cli-cache php /usr/local/bin/wp --path=/srv/site/data/www)
+# webhost's own updates run whatever wp-admin may do (options.wpFileMods).
+WP=(sudo -u www-data -- env WP_CLI_CACHE_DIR=/tmp/wp-cli-cache php /usr/local/bin/wp --path=/srv/site/data/www "--exec=define('DISALLOW_FILE_MODS', false);")
 "${WP[@]}" core update --minor || true
 "${WP[@]}" plugin update --all || true
 "${WP[@]}" theme update --all || true

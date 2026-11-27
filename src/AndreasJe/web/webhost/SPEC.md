@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| **Version** | 0.23 (module version 0.23.0) |
-| **Date** | 2026-11-25 |
-| **Status** | Production. Unit tests, the platform's module tests and the end-to-end suites pass on a TAPPaaS cluster; the suites cover the site lifecycle, presets, manager, portal, administration, restore, analytics, crawlers and security (scan, SBOM, platform checklist, site state) |
+| **Version** | 0.24 (module version 0.24.0) |
+| **Date** | 2026-11-27 |
+| **Status** | Production: in use on a TAPPaaS cluster, upgraded in place by the platform's update. The declaration follows ADR-038, which is still under review; a change to it comes with a conversion in the update. Unit tests, the platform's module tests and the end-to-end suites pass on a TAPPaaS cluster; the suites cover the site lifecycle, presets, manager, portal, administration, restore, analytics, crawlers and security (scan, SBOM, platform checklist, site state) |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships |
 | **Builds on** | ADR-007b (Apps), ADR-007f (Manager → Controller → Service), ADR-020 (declared-field changes), ADR-023 (proxy access rules), ADR-035 (module managers), ADR-038 (declarations; under review), ADR-039 (alert rules), ADR-044 (deployment sizes) |
-| **Changelog** | v0.23 (2026-11-25): a canary's backup policy says why it is off, so the platform's health report tells it as a decision (#982); the acknowledgement stays only for a platform without that; the fallbacks closed upstream are retired (#982, #983); wording corrections. v0.22 (2026-11-25): unused packages of the stock image are removed (wget, the DNS tools with lmdb); the module ships its CVE decisions for the platform's scan (18.4). v0.21 (2026-11-25): canaries are acknowledged in the platform's health report; a failed fetch no longer fails the site agent; the SSH client is removed too. v0.20 (2026-11-24): the scan after a publish is queued outside the mirror's loop; a browser library finding never counts as critical; what leaves the cluster and the scanners' trust are stated; corrections (publish time, Caddy's source, status). v0.19 (2026-11-24): dependencies without a lockfile and every third-party script are found, checked and listed in the SBOM; a platform settings checklist per template; PHP session and error hardening (D30). v0.18 (2026-11-24): browser libraries are scanned in every release, static ones included, and listed in the SBOM (D30); the portal shows a site's real state. v0.17 (2026-11-24): the decision record is rewritten as this specification; the vulnerability scan's schedule is a setting (D30); module status Production. v0.16: nightly vulnerability scan, SBOMs and the Security page (D30). v0.15: documents tidied. v0.14: environments (D29). v0.13: backups deleted by retention; canaries not backed up (D28). v0.12: Administration pages (D28). v0.11: growth limits on sites (D11). v0.10: core's journal client (D11); crawlers built (D27). v0.9: fallbacks brought up to date with core. v0.8: crawlers (D27). v0.7: portal dashboard design (D24). v0.6: analytics insertion; first schema from the release (D25, D26). v0.5: visitor analytics (D25). v0.4: readable portal (D24). v0.3: data folders, PHP-FPM reload, deploy target (D21–D23). v0.2: site portal, release inspection (D17, D18). v0.1: first version. |
+| **Changelog** | [CHANGELOG.md](CHANGELOG.md) |
 
 This specification says what the module does and the rules it keeps. How each part is built is in [DESIGN.md](DESIGN.md); installing and operating it is in [INSTALL.md](INSTALL.md); what users get is in [README.md](README.md). Section headings carry the decision ids (D1–D30) that code comments and the other documents refer to; the index is in section 22.
 
@@ -27,9 +27,9 @@ webhost hosts many small websites on a TAPPaaS installation: static sites, WordP
 ## 2. Principles
 
 1. **One site, one container.** A compromised site is confined to its own container and the few destinations it is allowed.
-2. **Nothing unreviewed goes live.** Content is inspected before publication; packages are tried on a canary before rollout.
-3. **Sites need nothing from the internet.** Packages, content and their logs' transport all go through the webhost container or the platform.
-4. **The portal holds no rights.** Every change it asks for is validated again on the mothership.
+2. **Nothing unreviewed goes live.** Content is inspected before publication; packages are tried on a canary before rollout. WordPress, whose code is not the owner's release, is the exception (7.5).
+3. **Sites need nothing from the internet.** Packages, content and their logs' transport all go through the webhost container or the platform; WordPress alone reaches `wordpress.org` for its updates (7.5).
+4. **The portal holds no rights.** Every change it asks for is validated again on the mothership, which looks up who is asking.
 5. **Small by default.** A cluster runs only what its sites need, and a site's disk does not grow with its own logs or history.
 6. **The platform's verbs first.** Sites are ordinary module instances: backed up, updated, restored and deleted by the platform. The module fills a gap itself only until the platform closes it (section 18.3).
 7. **Plain words for owners.** Every page states the situation, what to do next and whether the live site is affected.
@@ -153,6 +153,7 @@ App templates allow no egress: nothing is fetched at run time.
 | `analytics` | count visitors (section 12) |
 | `crawlers` | `allow`, `no-training` or `no-ai` (section 13) |
 | `start`, `memoryLimit`, `phpMaxChildren`, `uploadMaxFilesize` | runtime tuning within the template's limits |
+| `wpFileMods` | `wordpress`: allow code changes from wp-admin (default false, 7.5) |
 
 `siteDefaults` in the manager declaration is merged under every site's own options: a site that sets no value of its own follows a change of the default.
 
@@ -200,6 +201,8 @@ The webhost container follows the platform's deployment size (ADR-044): small 1 
 
 Components outside Debian (WordPress, wp-cli, Percona Server for MongoDB) are pinned in the runtime's lock beside the snapshot timestamp. A candidate takes the latest release of each: the webhost container downloads it and checks the checksum its vendor publishes, and the site checks the SHA-256 again before use. A component is fetched only while a site's template needs it.
 
+The scanners follow the same rule for code: OSV-Scanner, which reads every release, is pinned in the module by version and SHA-256, and a module change moves it. Advisory data stays current: OSV-Scanner asks the OSV service at each scan, and RetireJS's database is fetched on every webhost update, used only if it parses, and matched under the time budget of 8.2.
+
 ### 7.3 Canaries and rollout (D7)
 
 - Each runtime in use has a canary: a stopped website instance on the heaviest template in use for that runtime (one with a database or pinned components first), so what sites run is what the canary tries. It is created by the first update after a site of that runtime exists and removed when none is left; the install creates none.
@@ -212,6 +215,16 @@ Components outside Debian (WordPress, wp-cli, Percona Server for MongoDB) are pi
 ### 7.4 Custom templates (D16)
 
 `templateSources` in the manager declaration lists git repositories, each pinned to a full commit id. The webhost update fetches each at its commit and accepts only preset templates: a `template.json` on a built-in runtime with no other files, whose CSP may only tighten the runtime's, whose start command is a plain command line and whose `egress` names at most ten hosts. An accepted template is named `<source>-<name>` and cannot replace a built-in. A source that ships hooks or a runtime is refused: third-party template code never runs on the mothership or in a site.
+
+### 7.5 WordPress
+
+WordPress is the one template whose code does not come from the owner's repository, so it runs under different rules from other sites.
+
+- **Install.** A new WordPress site gets the WordPress and wp-cli releases pinned in the php runtime's lock, the ones its canary ran.
+- **Changes from wp-admin** to code are refused by default: a must-use plugin webhost writes (`wp-content/mu-plugins/webhost-file-mods.php`) defines `DISALLOW_FILE_MODS`, unless `wp-config.php` defines it first. `options.wpFileMods: true` removes it for one site; the next site update applies a change either way.
+- **Updates.** After the install WordPress updates from `wordpress.org`, not through the lock: each site update runs `wp core update --minor`, `wp plugin update --all` and `wp theme update --all`, past the lock. While the lock is on, WordPress's own background updates are off too. These updates are not tried on a canary first. A major core version needs `wpFileMods` for the time of the update.
+- **Plugins and themes** are installed in wp-admin only where `wpFileMods` is on. They do not go through release inspection, the dependency scan or the SBOM.
+- **What still applies.** Its own container, outbound traffic only to `wordpress.org`, `/wp-admin`, `/wp-login.php` and `/xmlrpc.php` only from the operator's own zones (9.3), the PHP hardening and the platform checklist (9.5), and backups.
 
 ## 8. Release security
 
@@ -233,6 +246,8 @@ Each new revision of a site's ref is inspected; only a pass is published to the 
 | PHP web-shell patterns | |
 | secrets: private keys, AWS, GitHub, Slack, Stripe keys | |
 | a dependency with a known vulnerability of CVSS 9 or higher, found by OSV-Scanner in the lockfiles | |
+
+**Severity.** An advisory's CVSS score decides. An advisory without one is rated by its own database's label (GitHub's critical, high, moderate, low); one with neither counts as high: it warns and is counted, never passed as low.
 
 Lockfiles scanned: `composer.lock`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `requirements.txt`, `poetry.lock`, `uv.lock`, `Pipfile.lock`. `node_modules` and `vendor` are covered by the dependency scan, not the pattern scan. Static sites are not lockfile-scanned (they run no server code). A block logs `inspection-blocked site=… rules=…` and raises an alert.
 
@@ -276,6 +291,7 @@ A site may connect to DNS, DHCP, the webhost container, the logging host's ports
 - Every site's Caddy config sends HSTS for its own host only (no `includeSubDomains`), `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors`, no `Server` header, and a Content-Security-Policy.
 - The CSP is layered: runtime default, then the template (may only tighten), then the declaration's `csp` (replaces whole directives; every source validated). The default blocks third-party scripts.
 - Template `adminPaths` (for example `/wp-admin`) answer 403 unless the client is in a private range.
+- The client's address is the one the platform proxy forwards (`X-Forwarded-For`), believed only from the proxy (the dmz zone's `.1`) and from the container itself; from any other sender, the connection's own address counts. Crawler verification (13) uses the same address.
 - The access log masks client addresses and drops query strings.
 
 ### 9.4 TLS (D13)
@@ -317,7 +333,8 @@ A setting that is off shows on the site page and on Security; the site's next up
 - `guest/webhost-portal.py` in the webhost container (port 8080), at the webhost instance's proxy name (`webhost.<domain>`), reachable only from the operator's own zones and the admin VPN, behind the Authentik gate (`gateGroups` `webhost` and `installer`).
 - The portal accepts connections only from the firewall and verifies Authentik's signed token (`X-Authentik-Jwt`: HS256 with the gate provider's secret, audience, issuer, expiry). The gate key is written by the sync and refreshed hourly. Forms carry a CSRF token.
 - Members of `webhost` see and manage only their own sites, at most `portal.siteLimit` (default 10). Members of `installer` (the admin groups) see and manage all.
-- The portal writes only request files and uploads under `/srv/webhost/portal/` and reads state files. Its CSP allows no scripts and no web fonts.
+- The portal writes only request files and uploads under `/srv/webhost/portal/` and reads state files. Its CSP allows no scripts and no web fonts. It runs as its own user, which cannot read the deploy tokens.
+- The mothership does not take the portal's word on who may do what: before it acts on a request it looks up the requesting user's groups in Authentik and ignores the groups the request states. A request from a user Authentik does not know, or has deactivated, is rejected; while Authentik cannot be reached, requests wait. The user name itself comes from the portal, so a compromised webhost container could still file a request in another user's name (19).
 
 ### 11.2 Requests
 
@@ -361,7 +378,7 @@ Shown and served only to the admin groups; everyone else gets a 403 page.
   | `siteDefaults.analytics`, `siteDefaults.crawlers` | | applies to every site without its own value; web servers reload without restart |
   | `retention.*` | section 14.3 | |
   | `environments.<env>.groups` | group names | who may create sites in an environment |
-  | `prune` | boolean | archive deployed sites no longer listed (shown with a warning) |
+  | `archiveUnlisted` | boolean | archive deployed sites no longer listed (shown with a warning) |
 
   Groups, the VMID range, runtimes and template sources are shown read-only.
 - **Health** (`/admin/health`, read-only). Each sync writes `/srv/webhost/portal/health.json`. Cards, each "ok" or "needs attention" with when it was checked: package snapshots per runtime (lock, age, last candidate, halted rollout); git mirrors and inspection; vulnerabilities (attention on a known critical finding, or a live release not scanned within one scan interval plus 12 hours); visitor analytics; crawler address ranges; portal (sync, requests, uploads, disk); backups (sites without a restore point in 48 hours); retention and the next clean-up.
@@ -457,7 +474,7 @@ Schema `manager/webhost-manager/schema.json` (ADR-038 subset). The webhost updat
 | `environments` | per environment, `groups` |
 | `retention` | section 14.3 |
 | `security` | `scanEvery`, the vulnerability scan's schedule (8.3) |
-| `prune` | archive deployed sites no longer listed |
+| `archiveUnlisted` | archive deployed sites no longer listed |
 
 ### 16.3 Files in the webhost container
 
@@ -468,18 +485,20 @@ Schema `manager/webhost-manager/schema.json` (ADR-038 subset). The webhost updat
 | `/srv/webhost/www/snapshots`, `artefacts` | runtime locks and pinned components |
 | `/srv/webhost/inspect/<site>.json`, `.history.jsonl`, `.fetched` | last inspection, the last 20 inspected revisions, last fetch |
 | `/srv/webhost/inspect/<site>.vulns.json`, `.sbom.json` | scan result and SBOM |
-| `/srv/webhost/portal/baseline.json` | platform settings checklist of every running site |
 | `/var/lib/webhost/jsrepository.json` | RetireJS's browser library database |
 | `/srv/webhost/portal/requests`, `uploads`, `tokens` | the portal's requests, uploaded packages, tokens in transit |
 | `/etc/webhost/portal.json` | the portal's settings |
-| `/srv/webhost/portal/health.json`, `backups.json`, `sites.json`, `crawlers.json`, `baseline.json` | state the sync hands the portal |
+| `/srv/webhost/portal/health.json`, `backups.json`, `sites.json` | state the sync hands the portal |
+| `/srv/webhost/portal/crawlers.json`, `baseline.json` | crawler statistics and the platform settings checklist of every running site |
 | `/etc/webhost/mirrors.list`, `retain.list`, `tokens/` | the mirror's site list, deleted sites kept for restore, deploy tokens |
 
 ### 16.4 Timers
 
 | Timer | Where | When | What |
 |---|---|---|---|
+| the platform's update | mothership | nightly, on the platform's update schedule | `update-module.sh webhost`, then each site's: canary run, snapshot promotion, the sites' upgrade wave (7.3) |
 | `webhost-portal-sync.timer` | mothership, user | every minute | `webhost-manager portal sync` |
+| `webhost-portal-checks.timer` | mothership, user | every 10 minutes | `webhost-manager portal checks`: crawler statistics; the checklist at most every 6 hours |
 | `webhost-backups-prune.timer` | mothership, user | 04:15 | `webhost-manager backups prune --apply` |
 | `tappaas-webhost-mirror.timer` | webhost container | every 30 s | mirror, inspect, publish |
 | `tappaas-webhost-rescan-queue.path` | webhost container | when the mirror publishes | scan of the release just published |
@@ -525,7 +544,7 @@ Rules are events and states, never `absent`: a stopped canary would otherwise al
 | `backups prune [--apply] [--json]` | backups past their retention |
 | `reconcile [--apply]`, `validate` | compare declaration and deployment; check the declaration |
 
-**Reconcile states**: `ok`; `created` / `modified`; `blocked: <reason>` (the entry does not validate; other sites go on); `refused: <field> is immutable` (`template`, `runtime`, `environment`); `quarantined`; `orphaned` (deployed but not declared; archived only with `prune: true`); `failed: …` (a modify puts the site's declaration back).
+**Reconcile states**: `ok`; `created` / `modified`; `blocked: <reason>` (the entry does not validate; other sites go on); `refused: <field> is immutable` (`template`, `runtime`, `environment`); `quarantined`; `orphaned` (deployed but not declared; archived only with `archiveUnlisted: true`); `failed: …` (a modify puts the site's declaration back).
 
 ## 18. Operations
 
@@ -537,10 +556,9 @@ Rules are events and states, never `absent`: a stopped canary would otherwise al
 
 ### 18.2 Known limitations
 
-- WordPress is not scanned; it updates its own core, plugins and themes from `wordpress.org`.
+- WordPress, its plugins and its themes are not scanned and not tried on a canary after the install (7.5).
 - Browser libraries bundled into a site's own scripts without a version signature, and scripts a page adds at run time, are not recognised.
 - Libraries copied into PHP code are found only for the libraries webhost knows by their version constant.
-- The portal sync reads crawler statistics and the platform checklist site by site; with many dozens of sites a round delays the portal's requests by its duration.
 - Outside scripts are SBOM components named by their address, without a version; a strict SBOM consumer may want them filtered out.
 - The app's own code is not analysed: code review and code scanning belong in the owner's own process, before a release.
 - Operating system packages are kept current by snapshot, not checked per advisory; a halted wave keeps a runtime's sites on the older lock until a newer snapshot is promoted.
@@ -577,17 +595,19 @@ The platform scans the Debian packages of the webhost container and of every sit
 
 | Risk | Control | What remains |
 |---|---|---|
-| A site's code is compromised | one unprivileged container per site; no SSH; egress dropped; internal ports on loopback | root in that container can lift its own egress filter |
+| A site's code is compromised | one unprivileged container per site; no SSH; egress dropped; internal ports on loopback | root in that container can lift its own egress filter; DNS queries can carry data out |
 | Malicious or careless content goes live | inspection before publication; blocked revisions never reach a site | patterns outside the rules; accepted findings |
 | A dependency becomes vulnerable after release | scheduled scan, alert, owner notice | the site keeps serving until the owner releases a fix |
-| A poisoned scanner or advisory database | OSV-Scanner is checked against its project's SHA-256 list; RetireJS's database is data only, validated as JSON, and its patterns run with a time budget per release | both come from their project's own origin over HTTPS with no independent pin: a compromised release of either is not detected |
+| A poisoned scanner or advisory database | OSV-Scanner pinned in the module by version and SHA-256; RetireJS's database is data only, used only if it parses, and its patterns run with a time budget per release | a poisoned RetireJS database can hide a library or slow a scan; it runs no code |
 | A poisoned package update | dated snapshots, pinned signing keys, vendor checksums checked twice, canary first, halted waves | a defect the canary's tests do not exercise |
 | Third-party templates run code | only data-only preset templates, pinned to a commit | a template's permitted egress hosts |
-| The portal is abused | Authentik gate, signed token check, CSRF, own zones and VPN only; no rights, every request re-checked on the mothership | a compromised installer account |
-| A deploy token leaks | stored on the mothership and in the container only, sent as a header to its host only; sites and the portal never hold it | the git host's own token scope |
+| The portal is abused | Authentik gate, signed token check, CSRF, own zones and VPN only; no rights; every request re-checked on the mothership, with the requester's groups looked up in Authentik | a compromised installer account |
+| A deploy token leaks | stored on the mothership and in the container only, readable there by the mirror's user alone, sent as a header to its host only | the git host's own token scope |
 | Secrets leak through logs | generated in the guest, never in JSON or logs; request logs sanitized | secrets an app prints itself |
 | Visitors are tracked by third parties | first-party, cookie-free analytics; CSP `'self'` by default | what a site's own code sends |
 | Crawlers take content for AI training | per-site policy, verified crawlers, refused impostors | crawlers that fake a name without published ranges |
+| The webhost container is compromised | it runs no site code; its services run as separate users; untrusted content is parsed with size and time budgets; from the internet only Umami's tracker and endpoint are reachable, through the sites' `/_a/`; the mothership looks up who asks and re-checks every request | it holds every deploy token and the gate key, decides what sites pull, and can file requests in any user's name: it is the module's most valuable target |
+| The mothership reads what a compromised site writes | the platform checklist and crawler statistics are read as data (parsed, counted, never run); journals go to the platform's log store | a compromised site can report its own settings as in place, or skew its statistics |
 | Backups grow without bound | retention enforced nightly; canaries not backed up; local logs capped | the backup server's own chunk reuse |
 
 ## 20. Tests

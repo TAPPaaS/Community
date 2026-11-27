@@ -12,6 +12,27 @@ php_options() {
     APP="$(tpl .app)"
 }
 
+# php_wp_file_mods — WordPress: plugins, themes and core are not installed or changed from wp-admin unless the
+# site's options.wpFileMods is true. webhost's own updates (wp-cli in update.sh) run either way.
+php_wp_file_mods() {
+    [[ "${APP}" == wordpress ]] || return 0
+    pct_exec_script "${NODE}" "${VMID}" "$(opt wpFileMods false)" <<'EOF'
+set -euo pipefail
+f=/srv/site/data/www/wp-content/mu-plugins/webhost-file-mods.php
+if [[ "$1" == true ]]; then rm -f "${f}"; exit 0; fi
+install -d -m 0755 /srv/site/data/www/wp-content/mu-plugins
+cat >"${f}.new" <<'PHP'
+<?php
+// Written by webhost: plugins, themes and core are not installed or changed from wp-admin.
+// To allow it for this site, set options.wpFileMods to true in its declaration (see the webhost README).
+if (!defined('DISALLOW_FILE_MODS')) {
+    define('DISALLOW_FILE_MODS', true);
+}
+PHP
+chmod 0644 "${f}.new" && mv "${f}.new" "${f}"
+EOF
+}
+
 # php_wpcli — wp-cli at the runtime's pin; replaced when the pin changes.
 php_wpcli() {
     local file sha
