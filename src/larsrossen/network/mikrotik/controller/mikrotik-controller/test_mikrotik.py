@@ -323,5 +323,16 @@ class Neighbors(unittest.TestCase):
         self.assertTrue(all(v["neighbors"] == [] for v in mc.interrogate(raw(), "crs-a", "10.0.0.5")["switches"]["crs-a"]["ports"].values()))
 
 
+class AnsibleEnv(unittest.TestCase):
+    def test_modules_do_not_log_to_the_journal(self):
+        env = mc.ansible_env("/tmp/x")
+        self.assertEqual(env["ANSIBLE_NO_TARGET_SYSLOG"], "1")
+
+    def test_the_run_still_has_its_own_temp_and_home(self):
+        env = mc.ansible_env("/tmp/x")
+        self.assertEqual(env["ANSIBLE_LOCAL_TEMP"], "/tmp/x/ansible")
+        self.assertEqual(env["ANSIBLE_HOME"], "/tmp/x/home")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

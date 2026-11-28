@@ -120,6 +120,17 @@ def ansible_bin(name):
     return os.path.join(d, name)
 
 
+def ansible_env(tmp):
+    """The environment a playbook runs in. Every module a task runs logs its
+    "Invoked with …" line to the journal of the host it runs on, here the
+    caller's own: one per task, dozens per switch read. ANSIBLE_NO_TARGET_SYSLOG
+    stops that; what fails still comes back in the run's output and result."""
+    return dict(os.environ, ANSIBLE_LOCAL_TEMP=os.path.join(tmp, "ansible"), ANSIBLE_NOCOLOR="1",
+                ANSIBLE_RETRY_FILES_ENABLED="0", ANSIBLE_DEPRECATION_WARNINGS="0",
+                ANSIBLE_LOCALHOST_WARNING="0", ANSIBLE_INVENTORY_UNPARSED_WARNING="0",
+                ANSIBLE_NO_TARGET_SYSLOG="1", ANSIBLE_HOME=os.path.join(tmp, "home"))
+
+
 def run_playbook(playbook, ip, cred, extra, check=False, debug=False):
     """Run one playbook against the switch; return what it wrote to its result file.
     The password goes in a 0600 vars file, never on a command line."""
@@ -131,11 +142,8 @@ def run_playbook(playbook, ip, cred, extra, check=False, debug=False):
         fd = os.open(vars_file, os.O_WRONLY | os.O_CREAT, 0o600)
         with os.fdopen(fd, "w") as fh:
             json.dump(data, fh)
-        env = dict(os.environ, ANSIBLE_LOCAL_TEMP=os.path.join(tmp, "ansible"), ANSIBLE_NOCOLOR="1",
-                   ANSIBLE_RETRY_FILES_ENABLED="0", ANSIBLE_DEPRECATION_WARNINGS="0",
-                   ANSIBLE_LOCALHOST_WARNING="0", ANSIBLE_INVENTORY_UNPARSED_WARNING="0",
-                   ANSIBLE_HOME=os.path.join(tmp, "home"))
-        cmd = [ansible_bin("ansible-playbook"), "-i", "localhost,", "-e", f"@{vars_file}",
+        env = ansible_env(tmp)
+        cmd =[ansible_bin("ansible-playbook"), "-i", "localhost,", "-e", f"@{vars_file}",
                os.path.join(PLAYBOOKS, playbook)]
         if check:
             cmd += ["--check", "--diff"]
