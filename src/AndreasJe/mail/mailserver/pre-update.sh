@@ -6,6 +6,8 @@
 # - the proxy route of the MTA-STS policy file: mta-sts.<mailDomain>, open to the
 #   internet; closed while there is no mail domain or mtaStsMode is none. One more
 #   route (proxyRoutes, name mta-sts-<domain>) for each of extraDomains
+# - the public records of mta-sts.<each domain> through the site's ca-manager, so the
+#   proxy can publish the policy names under any dnsMode
 # - certificateSource: platform, once, where the mothership's ca-manager can issue the
 #   certificate through the site's DNS provider and neither acmeDnsProvider nor the
 #   module's own certificate credential (~/secrets/mailserver-acme-dns.env) is set
@@ -57,14 +59,37 @@ if [[ -f "${CFG}" ]]; then
     have="$(jq -c '[.config["network:proxy"].proxyRoutes // [] | .[] | select(.name | startswith("mta-sts-"))]' "${CFG}")"
     if [[ "${have}" != "${want}" ]]; then
         PROXY_FIELDS="${TAPPAAS_SRC:-/home/tappaas/TAPPaaS}/src/foundation/network/services/proxy/fields.json"
-        if [[ "${want}" != "[]" ]] && ! grep -q '"proxyRoutes"' "${PROXY_FIELDS}" 2>/dev/null; then
-            warn "  this site's network:proxy has no proxyRoutes: route $(jq -r 'map(.domain) | join(", ")' <<<"${want}") to port 8080 of ${VMNAME} by hand"
+        # A route on a name of its own (proxyRoutes entry with a domain) needs network:proxy
+        # from TAPPaaS commit 894f2600f (2 Dec 2026) on; an older one would publish it as
+        # <name>.<environment domain>.
+        if [[ "${want}" != "[]" ]] && ! jq -e '[.fields.proxyRoutes // {} | .. | objects | select(has("domain"))] | length > 0' "${PROXY_FIELDS}" >/dev/null 2>&1; then
+            warn "  this site's network:proxy cannot route a name of its own (proxyRoutes with domain): no MTA-STS policy for $(jq -r 'map(.domain) | join(", ")' <<<"${want}") until TAPPaaS is updated (module-manager update tappaas-cicd); check and test.sh fail until then"
         else
             tmp="$(mktemp "${CFG}.XXXXXX")"
             jq --argjson w "${want}" '.config["network:proxy"].proxyRoutes = ([(.config["network:proxy"].proxyRoutes // [])[] | select(.name | startswith("mta-sts-") | not)] + $w)
                 | if (.config["network:proxy"].proxyRoutes | length) == 0 then del(.config["network:proxy"].proxyRoutes) else . end' "${CFG}" > "${tmp}" && cat "${tmp}" > "${CFG}"
             rm -f "${tmp}"
             info "  MTA-STS policy routes of the extra domains: $(jq -r 'map(.domain) | join(", ") | if . == "" then "none" else . end' <<<"${want}")"
+        fi
+    fi
+
+    # The public records of the policy names (mta-sts.<each domain>), through the site's
+    # ca-manager, before network:proxy runs: Caddy gets a certificate only for a name that
+    # is published, and the proxy itself publishes only under dnsMode per-service. The
+    # owner and the names are the proxy's, so the two never undo each other.
+    if [[ -n "${domain}" && "$(get_config_value 'mtaStsMode' 'enforce')" != none ]] \
+        && command -v "${PF_CA}" >/dev/null 2>&1 && "${PF_CA}" record converge --help >/dev/null 2>&1; then
+        mapfile -t pnames < <(pf_proxy_names "${CFG}" "$(get_config_value 'environment' '')")
+        uncovered=()
+        for n in "${pnames[@]}"; do pf_provider "${n}" || uncovered+=("${n}"); done
+        if [[ ${#pnames[@]} -eq 0 ]]; then
+            warn "  the environment of ${VMNAME} has no domain: network:proxy publishes no MTA-STS policy name"
+        elif [[ ${#uncovered[@]} -gt 0 ]]; then
+            warn "  ca-manager has no DNS provider for ${uncovered[*]}: no public record, so no MTA-STS policy there (ca-manager provider add); check and test.sh fail until it has"
+        else
+            rc=0; out="$(pf_proxy_records "${1:-${VMNAME}}" "${pnames[@]}" 2>&1)" || rc=$?
+            if [[ ${rc} -eq 0 ]]; then info "  public records of ${pnames[*]}: in place"
+            else warn "  ca-manager could not publish ${pnames[*]} (record converge exit ${rc}): $(tail -1 <<<"${out}")"; fi
         fi
     fi
 

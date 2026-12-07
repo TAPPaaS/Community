@@ -113,7 +113,8 @@ To find out first: which mail programs handle a required client certificate well
 
 | Point | What is unverified |
 |---|---|
-| MTA-STS for a mail domain that is not the environment's domain | Worked out from network:proxy's code: under `dnsMode` `per-service`, with a ca-manager provider for the domain, the name gets its public record from ca-manager and its certificate by HTTP-01, as other modules' names outside their environment's domain already do on a site. Not yet run for this module |
+| MTA-STS for every mail domain | Automatic since 1.3.0 (pre-update.sh publishes the names through ca-manager; check fails on any gap), tested against stubs. Not yet run on a live server |
+| The mail A record through a satellite | Built against `record converge --address`, which ca-manager does not have yet (capability `converge-address`); until it does, that record is set by hand |
 | Aliases (`mailAliases`) and throwaway addresses | Built and evaluated (tests/s3-eval.sh, tests/alias-stub.sh); delivery and sending as an alias or a `+` address not yet run on a live server (tests D16, D17) |
 | The drills | The restore drill, the incident exercise and the satellite replacement are procedures in `docs/runbooks.md` that have not been run yet |
 | The setup without a satellite | Built, not run end to end |

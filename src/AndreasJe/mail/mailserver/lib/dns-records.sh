@@ -117,6 +117,7 @@ tlsa_value() {
 # certificate that verifies, and is the one the server holds.
 mta_sts_value() {
     local id seen
+    [[ "$(get_config_value 'mtaStsMode' 'enforce')" != none ]] || return 0
     id="$(ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "tappaas@${MAIL_HOST}" "mail-mta-sts-id" 2>/dev/null | tr -d '[:space:]')"
     [[ "${id}" =~ ^[0-9a-f]{20}$ ]] || return 0
     seen="$(curl -fsS --max-time 15 "https://mta-sts.${D}/.well-known/mta-sts.txt" 2>/dev/null | sha256sum | cut -c1-20)"
@@ -297,20 +298,26 @@ publish_platform() {
         3) error "  ✗ no DNS provider of the site covers every name, so nothing was written: set by hand what '$0 print ${VMNAME}' shows"; RC=1 ;;
         *) error "  ✗ ca-manager record put failed (exit ${rc})"; RC=1 ;;
     esac
-    # The mail name's A record: ca-manager knows the site's own public IPv4, which is
-    # the server's only where the mail ports are on the site's WAN. Through a satellite
-    # the address is the satellite's, and that record is set by hand.
+    # The mail name's A record, never an AAAA. On the site's WAN, ca-manager knows the
+    # address. Through a satellite the address is the satellite's, which needs a
+    # ca-manager that publishes a name at an address it is given (capability
+    # converge-address); with an older one that record is still set by hand.
     rc=0
-    if [[ "$(get_config_value 'natVia' 'satellite')" == wan ]]; then
+    local via; via="$(get_config_value 'natVia' 'satellite')"
+    if [[ "${via}" == wan ]]; then
         pf_mail_address "${VMNAME}" "mail.${DOMAIN}" || rc=$?
-        case "${rc}" in
-            0) info "  ${GN}✓${CL} mail A at the site's public IPv4, no AAAA (ca-manager record converge --owner ${VMNAME}-mx --ipv4-only)" ;;
-            3) error "  ✗ ca-manager has no provider or no public IPv4 for mail.${DOMAIN}: set 'mail A $(public_ip)' by hand, and no AAAA"; RC=1 ;;
-            *) error "  ✗ ca-manager record converge failed for mail.${DOMAIN} (exit ${rc})"; RC=1 ;;
-        esac
+    elif pf_can converge-address; then
+        pf_mail_address "${VMNAME}" "mail.${DOMAIN}" "$(public_ip)" || rc=$?
     else
-        warn "  the mail ports arrive through a satellite: set 'mail A $(public_ip)' at the DNS host by hand, and no AAAA"
+        rc=-1
+        warn "  the mail ports arrive through a satellite and this ca-manager cannot publish a name at another address (converge-address): set 'mail A $(public_ip)' at the DNS host by hand, and no AAAA"
     fi
+    case "${rc}" in
+        -1) ;;
+        0) info "  ${GN}✓${CL} mail A at $([[ "${via}" == wan ]] && echo "the site's public IPv4" || echo "the satellite's address $(public_ip)"), no AAAA (ca-manager record converge --owner ${VMNAME}-mx --ipv4-only)" ;;
+        3) error "  ✗ ca-manager has no provider or no public IPv4 for mail.${DOMAIN}: set 'mail A $(public_ip)' by hand, and no AAAA"; RC=1 ;;
+        *) error "  ✗ ca-manager record converge failed for mail.${DOMAIN} (exit ${rc})"; RC=1 ;;
+    esac
 }
 
 # Publishing is what makes the server send and receive real mail: not from a
@@ -338,6 +345,7 @@ check() {
     local dig="${DIG}" name type value fq got rc=0
     [[ -n "${dig}" ]] || die "dig is not available"
     while IFS=$'\t' read -r name type value; do
+        [[ "${name}" == _mta-sts ]] && continue   # check_mta_sts below
         fq="${name}.${D}"; [[ "${name}" == "@" ]] && fq="${D}"
         got="$("${dig}" +short "${type}" "${fq}" @1.1.1.1 | sed -e 's/" "//g' -e 's/"//g' -e 's/\.$//')"
         # dig prints the TLSA digest in capitals and in two parts
@@ -346,6 +354,7 @@ check() {
         else error "  ✗ ${name} ${type}: public DNS has '$(head -1 <<<"${got}" | cut -c1-60)'"; rc=1; fi
     done < <(records)
     [[ ${rc} -eq 0 ]] || RC=1
+    check_mta_sts
     [[ "${D}" == "${DOMAIN}" ]] || return 0
     # The server sends and receives over IPv4 only: an AAAA record for its name makes
     # senders try IPv6, where SPF and reverse DNS fail.
@@ -360,6 +369,25 @@ check() {
     elif [[ "${got}" == "mail.${DOMAIN}" || "${other}" == "mail.${DOMAIN}" ]]; then
         info "  ${GN}✓${CL} reverse DNS (changed recently: one public resolver still answers '$([[ "${got}" == "mail.${DOMAIN}" ]] && echo "${other}" || echo "${got}")')"
     else error "  ✗ reverse DNS of $(public_ip) is '${got}', not mail.${DOMAIN}"; RC=1; fi
+}
+
+# MTA-STS of the current domain, unless mtaStsMode is none: mta-sts.<domain> is
+# public, the policy is served there over HTTPS with a certificate that verifies and
+# is the one the server holds, and _mta-sts names its id. Any gap fails.
+check_mta_sts() {
+    [[ "$(get_config_value 'mtaStsMode' 'enforce')" != none ]] || return 0
+    local id seen txt a
+    id="$(ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "tappaas@${MAIL_HOST}" "mail-mta-sts-id" 2>/dev/null | tr -d '[:space:]' || true)"
+    a="$("${DIG}" +short A "mta-sts.${D}" @1.1.1.1 | grep -E '^[0-9.]+$' | head -1 || true)"
+    if [[ -n "${a}" ]]; then info "  ${GN}✓${CL} mta-sts A: ${a}"
+    else error "  ✗ mta-sts A: mta-sts.${D} is not in public DNS (the update has ca-manager publish it; see its output)"; RC=1; fi
+    seen="$(curl -fsS --max-time 15 "https://mta-sts.${D}/.well-known/mta-sts.txt" 2>/dev/null | sha256sum | cut -c1-20 || true)"
+    if [[ ! "${id}" =~ ^[0-9a-f]{20}$ ]]; then error "  ✗ mta-sts policy: could not read its id on ${MAIL_HOST}"; RC=1
+    elif [[ "${seen}" == "${id}" ]]; then info "  ${GN}✓${CL} mta-sts policy served over HTTPS with a valid certificate"
+    else error "  ✗ mta-sts policy: https://mta-sts.${D}/.well-known/mta-sts.txt is not readable with a valid certificate, or not the server's policy"; RC=1; fi
+    txt="$("${DIG}" +short TXT "_mta-sts.${D}" @1.1.1.1 | sed -e 's/" "//g' -e 's/"//g' | grep '^v=STSv1' | head -1 || true)"
+    if [[ "${txt}" == "v=STSv1; id=${id}" ]]; then info "  ${GN}✓${CL} _mta-sts TXT"
+    else error "  ✗ _mta-sts TXT: public DNS has '${txt:-none}', the policy's id is ${id:-unknown}"; RC=1; fi
 }
 
 # Each domain in turn; a heading per domain only where there is more than one.

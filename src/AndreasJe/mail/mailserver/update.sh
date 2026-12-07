@@ -142,6 +142,24 @@ if [[ -n "${MAIL_DOMAIN}" && "${CERT_SOURCE}" != platform ]]; then
     fi
 fi
 
+# The MTA-STS policy names were published by pre-update.sh and routed by network:proxy
+# just before this; Caddy may still be getting their certificates. Wait for them (up to
+# three minutes in all), so that this update already publishes each _mta-sts record.
+if [[ -n "${MAIL_DOMAIN}" && "$(get_config_value 'mtaStsMode' 'enforce')" != none ]]; then
+    _waiting=("${MAIL_DOMAINS[@]}")
+    for _i in $(seq 1 18); do
+        _left=()
+        for _d in "${_waiting[@]}"; do
+            curl -fsS --max-time 10 "https://mta-sts.${_d}/.well-known/mta-sts.txt" -o /dev/null 2>/dev/null || _left+=("${_d}")
+        done
+        _waiting=("${_left[@]+"${_left[@]}"}")
+        [[ ${#_waiting[@]} -eq 0 ]] && break
+        [[ ${_i} -eq 1 ]] && info "  waiting for the MTA-STS policy of ${_waiting[*]} to be served over HTTPS"
+        sleep 10
+    done
+    [[ ${#_waiting[@]} -eq 0 ]] || warn "  the MTA-STS policy of ${_waiting[*]} is not served over HTTPS yet: its _mta-sts record follows at the next update (check and test.sh fail until then)"
+fi
+
 # Three records are the server's own to determine: the DKIM key, the DANE record
 # of the certificate's key and the id of the MTA-STS policy. Once a domain's
 # mail records have been published, these follow the server by themselves.

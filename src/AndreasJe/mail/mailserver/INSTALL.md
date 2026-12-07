@@ -177,10 +177,11 @@ Otherwise:
 the site's proxy as `https://mta-sts.<mailDomain>/.well-known/mta-sts.txt`, and
 `publish` adds the `_mta-sts` record once the file can be read there. Mail
 servers that honour it deliver only over verified TLS. Under the site's own
-domain nothing more is needed. A mail domain outside the site's domain needs a
-public record for `mta-sts.<mailDomain>` pointing at the site, and a
-certificate for it (`proxyTls`, see network:proxy); this case has not been
-tested. `mtaStsMode` set to `testing` makes senders report instead of refuse;
+domain or outside it, nothing more is needed: the update has ca-manager publish
+`mta-sts.<domain>` for every mail domain and the proxy route it, and
+`lib/dns-records.sh check` fails until the policy is readable over HTTPS with a
+valid certificate and the `_mta-sts` id matches. It needs a ca-manager provider
+for each domain. `mtaStsMode` set to `testing` makes senders report instead of refuse;
 `none` publishes nothing.
 
 **More than one domain.** `extraDomains` adds domains to the same server. Every
@@ -197,9 +198,9 @@ module-manager update mailserver
 
 The update makes a DKIM key for each domain and, with `dnsHost` `cloudflare`,
 publishes its records in its own zone; the token in
-`~/secrets/mailserver-dns.env` must reach that zone too. For MTA-STS each
-domain needs a public A record for `mta-sts.<domain>` pointing at the site's
-proxy; the update gives the proxy the route. `lib/dns-records.sh print
+`~/secrets/mailserver-dns.env` must reach that zone too. MTA-STS works for each
+domain as for the primary: the update publishes `mta-sts.<domain>` through
+ca-manager and gives the proxy the route. `lib/dns-records.sh print
 mailserver` lists every domain's records, `--domain <domain>` one of them.
 Removing a domain from the list stops mail to it; its records stay at the DNS
 host until you remove them.
@@ -405,7 +406,11 @@ can. A site with `~/secrets/mailserver-dns.env`, `acmeDnsProvider` or
 whose ca-manager does not offer these verbs.
 
 1.3.0 adds shared addresses (`mailAliases`) and `recipientDelimiter`. Both
-off or at their default, the server builds exactly as before.
+off or at their default, the server builds exactly as before. Two things change
+for every site: where ca-manager has a provider for a mail domain, the update
+publishes `mta-sts.<domain>` through it (a record made by hand is left alone);
+and `lib/dns-records.sh check` (test F9) now fails while a domain's MTA-STS
+policy is not readable over HTTPS or its `_mta-sts` id differs.
 
 To stay as before, set `clientZones` and `clientModules` to `[]` first.
 

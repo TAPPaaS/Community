@@ -44,12 +44,40 @@ pf_records_json() {
         | . + {ttl: 300}]'
 }
 
-# pf_mail_address <instance> <name>: the A record of the mail name at the site's public
+# pf_mail_address <instance> <name> [<ipv4>]: the A record of the mail name at the site's public
 # IPv4, and no AAAA: the server is IPv4 only. An owner of its own, because the flag
 # covers every name of an owner and network:proxy converges the module's other names
-# without it. Exit 3: no provider, or no public IPv4 known.
+# without it. Exit 3: no provider, or no public IPv4 known. With <ipv4> (a satellite's
+# address): at that address instead of the site's; needs the capability converge-address.
 pf_mail_address() {
-    "${PF_CA}" record converge --owner "$1-mx" "$2" --ipv4-only
+    if [[ -n "${3:-}" ]]; then "${PF_CA}" record converge --owner "$1-mx" "$2" --ipv4-only --address "$3"
+    else "${PF_CA}" record converge --owner "$1-mx" "$2" --ipv4-only; fi
+}
+
+# pf_proxy_names <config-file> <environment>: the public names network:proxy gives the
+# module, as its proxy_public_records computes them: proxyDomain (else
+# <vmname>.<environment domain>), each proxyRoutes entry's own domain (else
+# <name>.<environment domain>), and proxyAliases. Nothing when the environment has
+# no domain: the proxy then publishes nothing either.
+pf_proxy_names() {
+    local cfg="$1" env="$2" base json primary
+    base="$(get_variant_config "${env}" 2>/dev/null | jq -r '.domain // empty' 2>/dev/null)" || base=""
+    [[ -n "${base}" ]] || return 0
+    json="$(jq 'if (.config | type) == "object" then reduce (.config | to_entries[]) as $s (.; . * $s.value) | del(.config) else . end' "${cfg}")"
+    primary="$(jq -r --arg d "${base}" '.proxyDomain // ((.vmname // "mailserver") + "." + $d)' <<<"${json}")"
+    printf '%s\n' "${primary}"
+    jq -r --arg d "${base}" '(.proxyRoutes // [] | .[] | ((.domain // "") | ascii_downcase) as $x | if $x != "" then $x else .name + "." + $d end),
+        (.proxyAliases // [] | .[] | ascii_downcase)' <<<"${json}"
+}
+
+# pf_proxy_records <owner> <name>...: the public A and AAAA records of the module's
+# proxy names at the site's public address, as network:proxy makes them (same owner,
+# same names, no --ipv4-only: the proxy serves IPv6 too), but before the proxy runs,
+# so that Caddy finds the names published under every dnsMode. Exit 3: no provider,
+# or no public address known.
+pf_proxy_records() {
+    local owner="$1"; shift
+    "${PF_CA}" record converge --owner "${owner}" "$@"
 }
 
 # pf_records_put <owner> <file>: makes the owner's records exactly the file. Exit 3: no
