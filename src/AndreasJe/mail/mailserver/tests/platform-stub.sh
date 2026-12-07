@@ -29,7 +29,12 @@ case "${last}" in
 esac
 EOF
 printf '#!/usr/bin/env bash\necho "curl $*" >> "${STUB_LOG}"\nexit 7\n' > "${W}/bin/curl"
-printf '#!/usr/bin/env bash\nexit 0\n' > "${W}/bin/dig"
+# dig: nothing, except an AAAA for the mail name when STUB_AAAA is set.
+cat > "${W}/bin/dig" <<'EOF'
+#!/usr/bin/env bash
+[[ -n "${STUB_AAAA:-}" && " $* " == *" AAAA mail."* ]] && echo "${STUB_AAAA}"
+exit 0
+EOF
 # ca-manager: STUB_CA=new offers record-put and acme-cert; old has no capabilities verb.
 # STUB_PROVIDERS lists the domains a provider covers; STUB_CERT=yes: the certificate exists.
 cat > "${W}/bin/ca-manager" <<'EOF'
@@ -53,7 +58,7 @@ run() {
         MAILSERVER_PUBLIC_IP=192.0.2.10 MAILSERVER_DNS_ENV="${W}/secrets/mailserver-dns.env" \
         MAILSERVER_ACME_ENV="${W}/secrets/mailserver-acme-dns.env" MAILSERVER_CA_MANAGER="${W}/bin/ca-manager" \
         STUB_LOG="${W}/log" STUB_DIR="${W}" STUB_CA="${STUB_CA:-new}" STUB_PROVIDERS="${STUB_PROVIDERS-example.org example.net}" \
-        STUB_CERT="${STUB_CERT:-no}" TAPPAAS_SRC=/nonexistent bash "$@" > "${W}/out" 2>&1)
+        STUB_CERT="${STUB_CERT:-no}" STUB_AAAA="${STUB_AAAA:-}" TAPPAAS_SRC=/nonexistent bash "$@" > "${W}/out" 2>&1)
 }
 config() { printf '%s\n' "$1" > "${W}/cfg/mailserver.json"; }
 TWO='{"vmname":"mailserver","zone0":"dmz","mailDomain":"example.org","extraDomains":["example.net"],"dnsHost":"cloudflare"}'
@@ -92,6 +97,12 @@ STUB_PROVIDERS="example.org" run "${HERE}/lib/dns-records.sh" publish mailserver
 config '{"vmname":"mailserver","zone0":"dmz","mailDomain":"example.org"}'
 run "${HERE}/lib/dns-records.sh" print mailserver
 { ! grep -q '^;' "${W}/out" && grep -q '^mail               A    192.0.2.10' "${W}/out"; } && ok "one domain: print as before" || bad "one domain: print changed"
+
+STUB_AAAA="2001:db8::25" run "${HERE}/lib/dns-records.sh" check mailserver; rc=$?
+{ grep -q "✗ mail AAAA: public DNS has '2001:db8::25'" "${W}/out" && [[ ${rc} -ne 0 ]]; } \
+    && ok "check fails when the mail name has an AAAA record" || bad "check did not flag the AAAA record"
+run "${HERE}/lib/dns-records.sh" check mailserver
+grep -q "✓ mail AAAA: none" "${W}/out" && ok "check passes the mail name without an AAAA record" || bad "check flagged a missing AAAA"
 
 echo "Certificate source (pre-update.sh)"
 src() { jq -r '.certificateSource // "unset"' "${W}/cfg/mailserver.json"; }

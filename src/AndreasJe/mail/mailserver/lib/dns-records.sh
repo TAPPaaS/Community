@@ -333,6 +333,11 @@ check() {
     done < <(records)
     [[ ${rc} -eq 0 ]] || RC=1
     [[ "${D}" == "${DOMAIN}" ]] || return 0
+    # The server sends and receives over IPv4 only: an AAAA record for its name makes
+    # senders try IPv6, where SPF and reverse DNS fail.
+    got="$("${dig}" +short AAAA "mail.${DOMAIN}" @1.1.1.1 | grep ':' | head -1 || true)"
+    if [[ -z "${got}" ]]; then info "  ${GN}✓${CL} mail AAAA: none (the server is IPv4 only)"
+    else error "  ✗ mail AAAA: public DNS has '${got}', but the server is IPv4 only — remove it at the DNS host"; RC=1; fi
     # Reverse DNS is cached for a day: after a change one public resolver may lag another.
     local other
     got="$("${dig}" +short -x "$(public_ip)" @1.1.1.1 | sed 's/\.$//')"

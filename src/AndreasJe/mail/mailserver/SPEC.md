@@ -333,7 +333,7 @@ The site's own DNS credential is never copied to the mail VM.
 
 | Record | Value |
 |---|---|
-| A `mail` | The public address: the satellite's IPv4, or the site's WAN address. No AAAA. Never proxied |
+| A `mail` | The public address: the satellite's IPv4, or the site's WAN address. No AAAA: `check` fails on one, and through ca-manager the record goes by `record put` as an A record alone, never by `record converge`, which adds an AAAA on a site that runs IPv6. Never proxied |
 | MX | `10 mail.<mailDomain>` |
 | SPF | `v=spf1 mx -all` on the domain, and `v=spf1 a -all` on `mail` for receivers that check the HELO name |
 | DKIM | Rspamd's 2048-bit public key at `<dkimSelector>._domainkey` |
@@ -549,7 +549,7 @@ A run changes the site and calls outside:
 | F6 | Client address | The mail VM logs the real address this machine connects from (no source NAT) |
 | F7 | Visible address | Outbound mail leaves with the public address (the address a large provider's MX reports) |
 | F8 | Forwarding | 110, 143, 995, 4190, 80 and 443 are closed on the public address |
-| F9 | DNS | Address, MX, SPF, DKIM and reverse DNS match public DNS, and each extra domain's MX, SPF and DKIM. A DMARC, TLS-RPT, SRV or CAA record that is published but different fails; one that is missing is reported |
+| F9 | DNS | Address, MX, SPF, DKIM and reverse DNS match public DNS, and each extra domain's MX, SPF and DKIM. The mail name has no AAAA record. A DMARC, TLS-RPT, SRV or CAA record that is published but different fails; one that is missing is reported |
 | F10 | Queue | No deferred message older than four hours |
 | F11 | Disk | The mail volume is below 80 % |
 | F12 | Outpost | `ldap` only: the outpost's version equals Authentik's |
