@@ -4,10 +4,12 @@
 # Run it before installing, with the domain you plan to use and the public IPv4
 # mail will come from (the satellite's, or the site's own). It changes nothing.
 #
-#   preflight.sh <mail-domain> <public-ipv4> [--via <ssh-host>]
+#   preflight.sh <mail-domain> <public-ipv4> [--via <ssh-host>] [--server <name>]
 #
 # --via tests outbound port 25 from that host (the satellite: root@<address>)
 # instead of from this site.
+# --server is the mail server's name when it is not mail.<mail-domain>: for one of
+# extraDomains, mail.<mailDomain>, which the reverse DNS names.
 # Exit: 0 ready · 1 fixable (it says how) · 2 pick another domain or address
 
 set -uo pipefail
@@ -16,10 +18,19 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=blocklists.sh
 . "${HERE}/blocklists.sh"
 
-DOMAIN="${1:-}"; IP="${2:-}"; VIA=""
-[[ "${3:-}" == --via ]] && VIA="${4:-}"
-if [[ ! "${DOMAIN}" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ || ! "${IP}" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
-    echo "usage: $0 <mail-domain> <public-ipv4> [--via <ssh-host>]" >&2; exit 2
+DOMAIN="${1:-}"; IP="${2:-}"; VIA=""; SERVER=""
+shift 2 2>/dev/null || true
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --via) VIA="${2:-}"; shift ;;
+        --server) SERVER="${2:-}"; shift ;;
+        *) DOMAIN="" ;;
+    esac
+    shift
+done
+SERVER="${SERVER:-mail.${DOMAIN}}"
+if [[ ! "${DOMAIN}" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ || ! "${IP}" =~ ^[0-9]+(\.[0-9]+){3}$ || ! "${SERVER}" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
+    echo "usage: $0 <mail-domain> <public-ipv4> [--via <ssh-host>] [--server <name>]" >&2; exit 2
 fi
 
 G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; B=$'\e[1m'; N=$'\e[0m'
@@ -68,15 +79,15 @@ if [[ -z "${DIG}" ]]; then
 fi
 if [[ -n "${DIG}" ]]; then
     ptr="$("${DIG}" +short -x "${IP}" @1.1.1.1 | sed 's/\.$//' | head -1)"
-    fwd="$("${DIG}" +short A "mail.${DOMAIN}" @1.1.1.1 | head -1)"
+    fwd="$("${DIG}" +short A "${SERVER}" @1.1.1.1 | head -1)"
 else
     ptr="$(getent hosts "${IP}" | awk '{print $2; exit}')"
-    fwd="$(getent ahostsv4 "mail.${DOMAIN}" | awk '{print $1; exit}')"
+    fwd="$(getent ahostsv4 "${SERVER}" | awk '{print $1; exit}')"
 fi
-if [[ "${ptr}" == "mail.${DOMAIN}" && "${fwd}" == "${IP}" ]]; then
-    say ok "reverse DNS and mail.${DOMAIN} point at each other"
+if [[ "${ptr}" == "${SERVER}" && "${fwd}" == "${IP}" ]]; then
+    say ok "reverse DNS and ${SERVER} point at each other"
 else
-    say warn "reverse DNS of ${IP} is '${ptr:-none}' and mail.${DOMAIN} is '${fwd:-not published}': set the address's reverse DNS to mail.${DOMAIN} at its provider, and publish the A record. Receivers refuse mail without the pair"
+    say warn "reverse DNS of ${IP} is '${ptr:-none}' and ${SERVER} is '${fwd:-not published}': set the address's reverse DNS to ${SERVER} at its provider, and publish the A record. Receivers refuse mail without the pair"
 fi
 
 echo "Outbound port 25"

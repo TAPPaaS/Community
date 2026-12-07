@@ -161,6 +161,27 @@ certificate for it (`proxyTls`, see network:proxy); this case has not been
 tested. `mtaStsMode` set to `testing` makes senders report instead of refuse;
 `none` publishes nothing.
 
+**More than one domain.** `extraDomains` adds domains to the same server. Every
+member of the mail group then has `<username>@<each domain>`, all one mailbox,
+and may send as each. The server keeps one name, `mail.<mailDomain>`: the extra
+domains' MX points there, mail programs use it, and the reverse DNS and the
+certificate stay as they are.
+
+```bash
+lib/preflight.sh example.net <public-ipv4> --server mail.<mailDomain>
+./set-field.sh extraDomains '["example.net"]'
+module-manager update mailserver
+```
+
+The update makes a DKIM key for each domain and, with `dnsHost` `cloudflare`,
+publishes its records in its own zone; the token in
+`~/secrets/mailserver-dns.env` must reach that zone too. For MTA-STS each
+domain needs a public A record for `mta-sts.<domain>` pointing at the site's
+proxy; the update gives the proxy the route. `lib/dns-records.sh print
+mailserver` lists every domain's records, `--domain <domain>` one of them.
+Removing a domain from the list stops mail to it; its records stay at the DNS
+host until you remove them.
+
 **Keeping the DNS credential off the mail VM.** Most DNS hosts only issue
 credentials that can change the whole zone. With `acmeChallengeAlias` set to a
 name in another zone kept for this purpose (e.g.
@@ -318,6 +339,8 @@ step:
 - The first publication of DNS records, if the domain has no MX yet and the
   Cloudflare token file exists.
 
+1.1.0 adds `extraDomains`. Left unset, the server builds exactly as before.
+
 To stay as before, set `clientZones` and `clientModules` to `[]` first.
 
 ## Before you delete the module
@@ -335,7 +358,8 @@ removes the VM and its config only. Left behind, to be removed by hand:
 - Nextcloud's Mail app settings and the accounts made from them.
 - The nodes' Postfix relay, if `relaySiteNotices` was on: the site's alert
   mail then goes to a server that is gone. Undo it first (see above).
-- The MTA-STS proxy route.
+- The MTA-STS proxy route, and the `mta-sts-<domain>` routes of the extra
+  domains.
 - `~/secrets/mailserver-*.env` on the mothership.
 
 Export or delete the mail first: backups keep it for their retention

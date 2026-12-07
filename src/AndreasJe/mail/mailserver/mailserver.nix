@@ -40,10 +40,19 @@ let
   sendLimit = if cfg ? sendLimitPerHour then cfg.sendLimitPerHour else 200;
   postmasterTarget = cfg.postmasterTarget or (if authBackend == "local" then "test1@${mailDomain}" else null);
 
-  roleAddresses = {
-    "postmaster@${mailDomain}" = postmasterTarget;
-    "abuse@${mailDomain}" = postmasterTarget;
-  };
+  # More mail domains on the same server (SPEC.md, More than one domain). mailDomain
+  # stays the primary: the server's only name, HELO, certificate and reverse DNS are
+  # mail.<mailDomain>. Every member of the mail group has the same one mailbox under
+  # each domain. Ignored while the domain is the placeholder; unset, nothing changes.
+  extraDomains = if isPlaceholder then [ ] else
+    lib.filter (d: d != mailDomain) (lib.unique (map lib.toLower (cfg.extraDomains or [ ])));
+  allDomains = [ mailDomain ] ++ extraDomains;
+  domainPattern = "[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+";
+
+  roleAddresses = lib.listToAttrs (lib.concatMap (d: [
+    { name = "postmaster@${d}"; value = postmasterTarget; }
+    { name = "abuse@${d}"; value = postmasterTarget; }
+  ]) allDomains);
 
   # Authentik LDAP outpost (SPEC.md, Identity and login). Names follow the instance, as in
   # lib/authentik-ldap.sh: one mail server per environment, each with its own group.
@@ -123,6 +132,11 @@ in
   ];
 
   networking.hostName = lib.mkDefault (cfg.vmname or "mailserver");
+
+  assertions = [{
+    assertion = lib.all (d: builtins.match domainPattern d != null) extraDomains;
+    message = "extraDomains: each entry must be a domain name such as example.net";
+  }];
   services.openssh.settings = { PasswordAuthentication = false; PermitRootLogin = "no"; AllowTcpForwarding = "no"; };
 
   # Mail is IPv4 only: no AAAA is published, so delivery over IPv6 would fail SPF.
@@ -161,7 +175,8 @@ in
     enable = true;
     stateVersion = 5;
     inherit fqdn;
-    domains = [ mailDomain ];
+    # One DKIM key per domain, /var/dkim/<domain>.<dkimSelector>.key.
+    domains = allDomains;
 
     # 25, 465, 587, 993 only (SPEC.md, Listeners and firewall). No IMAP 143, no POP3. ManageSieve (4190) only
     # where a module of the site has an opening for it (pre-update.sh, clientModules).
@@ -180,15 +195,17 @@ in
     dkim = { enable = true; defaults.selector = cfg.dkimSelector or "mail"; };
     quota.defaults.perUser = cfg.mailQuota or "5G";
 
-    # postmaster@ and abuse@: an alias to a local account, a forward to an
-    # Authentik user's mailbox (aliases take declared accounts only).
+    # postmaster@ and abuse@ of every domain: an alias to a local account, a forward
+    # to an Authentik user's mailbox (aliases take declared accounts only).
     aliases = lib.mkIf (postmasterTarget != null && !isLdap) roleAddresses;
     forwards = lib.mkIf (postmasterTarget != null && isLdap) roleAddresses;
 
     # A member's mailbox is <Authentik username>@<mailDomain>: the address comes from
     # this instance's domain, never from the user's Authentik e-mail, so the same user
     # has a mailbox in every environment whose group they are in. The mailbox
-    # directory follows Authentik's stable uid, so a rename keeps it.
+    # directory follows Authentik's stable uid, so a rename keeps it. With
+    # extraDomains, <username>@<each of them> is the same mailbox, and its owner may
+    # send as it.
     ldap = lib.mkIf isLdap {
       enable = true;
       uris = [ "ldap://127.0.0.1:3389" ];
@@ -200,9 +217,11 @@ in
       dovecot.userFilter = "(&(cn=%{user | username})${mailUsers})";
       dovecot.passFilter = "(&(cn=%{user | username})${mailUsers})";
       # The filter string ends both of Postfix's LDAP map files, so the two extra
-      # lines land in them: lookups only for this domain, and the owner of an
-      # address is its login name <username>@<mailDomain>.
-      postfix.filter = "(&(cn=%u)${mailUsers})\ndomain = ${mailDomain}\nresult_format = %s@${mailDomain}";
+      # lines land in them: lookups only for the server's domains, and the owner of
+      # an address is its login name <username>@<mailDomain>. Delivery to
+      # <username>@<extra domain> reaches the same mailbox: Dovecot turns every
+      # name into <username>@<mailDomain> (auth_username_format below).
+      postfix.filter = "(&(cn=%u)${mailUsers})\ndomain = ${lib.concatStringsSep ", " allDomains}\nresult_format = %s@${mailDomain}";
     };
 
     x509 = if isPlaceholder
@@ -211,7 +230,8 @@ in
 
     accounts = lib.mkIf (authBackend == "local") (lib.listToAttrs (map (u: {
       name = "${u}@${mailDomain}";
-      value.hashedPasswordFile = "/etc/secrets/mail-${u}.hash";
+      value = { hashedPasswordFile = "/etc/secrets/mail-${u}.hash"; }
+        // lib.optionalAttrs (extraDomains != [ ]) { aliases = map (d: "${u}@${d}") extraDomains; };
     }) testAccounts));
   };
 
@@ -230,8 +250,9 @@ in
   '';
   systemd.services."kresd@".serviceConfig.ExecStartPre = "+${siteResolver}";
 
-  # Every login name becomes <local part>@<mailDomain>: "jane" and "jane@<mailDomain>"
-  # are the same account, and no other domain can be logged in as.
+  # Every login name becomes <local part>@<mailDomain>: "jane", "jane@<mailDomain>"
+  # and "jane@<an extra domain>" are the same account. Lookups for delivery go the
+  # same way, which is how mail to an extra domain reaches the one mailbox.
   services.dovecot2.settings = lib.mkMerge [
     (lib.mkIf isLdap ({
       auth_username_format = "%{user | username | lower}@${mailDomain}";
@@ -279,10 +300,13 @@ in
 
   # The policy is read at https://mta-sts.<mailDomain>/.well-known/mta-sts.txt. The
   # site's proxy holds that name and its certificate (network:proxy); this serves
-  # the one file to it over plain HTTP.
+  # the one file to it over plain HTTP. An extra domain's policy is the same file
+  # (mx: mail.<mailDomain>) under mta-sts.<that domain>.
   services.nginx = lib.mkIf mtaSts {
     enable = true;
-    virtualHosts."mta-sts.${mailDomain}" = {
+    virtualHosts."mta-sts.${mailDomain}" = lib.optionalAttrs (extraDomains != [ ]) {
+      serverAliases = map (d: "mta-sts.${d}") extraDomains;
+    } // {
       default = true;
       listen = [ { addr = "0.0.0.0"; port = 8080; } ];
       root = mtaStsPolicy;

@@ -77,12 +77,12 @@ For an operator or reviewer deciding whether to run the `mailserver` module. The
 ### Login
 
 - A user has a mailbox when they are a member of the instance's Authentik group: `mail-users`, or `mail-users-<environment>` for an instance `mailserver-<environment>` (the mail server of one environment, with its own domain). The group is managed with `identity-manager`.
-- The address is `<Authentik username>@<mailDomain>`. It does not come from the user's Authentik e-mail. The bare username also works as a login name; another domain does not exist.
+- The address is `<Authentik username>@<mailDomain>`. It does not come from the user's Authentik e-mail. The bare username also works as a login name; another domain does not exist. With `extraDomains`, `<Authentik username>@<extra domain>` is the same mailbox: the LDAP lookup accepts every domain of the server, and Dovecot turns each name into `<username>@<mailDomain>`, for delivery as for login. Its owner may send as it; nobody else may.
 - The credential is an Authentik app password, one per device. The bind flow's password stage accepts app passwords only, so the account password never works for mail.
 - Postfix and Dovecot ask the outpost on every login (direct bind), so a revoked password or a removed user stops at once. The outpost's directory view refreshes every five minutes, so a new member can log in, and a removed member stops receiving mail, within about five minutes. `loginCacheSeconds` trades this for speed.
 - The outpost reaches Authentik at its public name, `identity.<site domain>`, through the site's proxy, with the certificate verified.
 - `lib/authentik-ldap.sh` creates the objects listed under "What the update changes outside the mail VM", named after the instance. Each instance has its own set.
-- `postmaster@` and `abuse@` forward to `postmasterTarget`.
+- `postmaster@` and `abuse@` of every domain forward to `postmasterTarget`.
 - The site's Nextcloud can have a login of its own (`webmailLogin: true`; off by default). It signs its users in through Authentik and holds no password of theirs, so it opens their mailboxes only with a master user `webmail-<module>` that opens any mailbox of the mail group, for IMAP, sending and filters. The mail server accepts it from the Nextcloud VM's address only and keeps a hash of its password. `update.sh` makes the password, hands it to both sides and keeps no copy; every update checks that they still match. Without it, users add their account in Nextcloud by hand, with an app password.
 - Nextcloud makes the account for a user whose e-mail address is at the mail domain. A member of the mail group with no address in Authentik gets `<username>@<mailDomain>` from `update.sh`; a member with an address elsewhere is named by the update and left alone.
 
@@ -104,10 +104,12 @@ For an operator or reviewer deciding whether to run the `mailserver` module. The
 | TLSA (DANE) | `_25._tcp.mail`, `3 1 1` of the certificate's key | Zone is DNSSEC-signed |
 | `_mta-sts` TXT | Id of the MTA-STS policy | Policy is served and `mtaStsMode` is not `none` |
 
+Each of `extraDomains` gets, in its own zone, MX to `mail.<mailDomain>`, SPF, its own DKIM key, DMARC and TLS-RPT with reports to its own `postmaster@`, the SRV records and `_mta-sts`. The address, CAA, the challenge alias and TLSA belong to the server's one name and stay in the primary's zone; the certificate names `mail.<mailDomain>` alone (SPEC.md, section 9.1).
+
 - **Certificate.** Let's Encrypt, by DNS-01. CAA allows nothing else, so whoever controls the public address cannot get a certificate by an HTTP challenge. With `acmeChallengeAlias` the challenge name is a CNAME to a zone kept for the purpose, and the DNS credential on the VM can change only that zone.
 - **Key kept across renewals.** The renewal reuses the key (`--reuse-key`). The key changes only when the certificate is issued anew (`rotate-credentials.sh certificate-key`, or a VM rebuilt without its state).
 - **DNSSEC and DANE.** In a signed zone the module publishes the TLSA record. Senders that verify DANE (Microsoft 365 among them) hold their mail back when the record does not match the key, so the update republishes the three records the server determines (DKIM, TLSA, MTA-STS id) when they differ from DNS, once the domain's records have been published. The VM's own resolver validates DNSSEC for outbound DANE.
-- **MTA-STS.** Mode `enforce` by default: senders that honour it (Gmail, Microsoft 365) deliver only over TLS to `mail.<mailDomain>` with a valid certificate. The policy file is served at `https://mta-sts.<mailDomain>/.well-known/mta-sts.txt` by the site's proxy from the VM's port 8080, never from the satellite. `pre-update.sh` sets the proxy route from `mailDomain` and closes it when there is no mail domain or `mtaStsMode` is `none`.
+- **MTA-STS.** Mode `enforce` by default: senders that honour it (Gmail, Microsoft 365) deliver only over TLS to `mail.<mailDomain>` with a valid certificate. The policy file is served at `https://mta-sts.<mailDomain>/.well-known/mta-sts.txt` by the site's proxy from the VM's port 8080, never from the satellite. `pre-update.sh` sets the proxy route from `mailDomain` and closes it when there is no mail domain or `mtaStsMode` is `none`; each extra domain gets a route `mta-sts.<domain>` of its own to the same file.
 - **Publishing gate.** `publish` refuses a domain or address on a blocklist (`--force` overrides) and refuses `authBackend: local`.
 - **Not in DNS.** Reverse DNS of the public address is set at the address's provider.
 
@@ -220,9 +222,9 @@ The outpost's token and the lookup account can read the whole Authentik director
 | Only group members have mailboxes | LDAP filter on the group | D4 |
 | Removal stops access | Direct bind; `revoke-sessions.sh` ends open sessions | D5, D14 |
 | No open relay; submission needs login | Postfix restrictions | D6, D7 |
-| Sender must match the login | Postfix | D8 |
+| Sender must match the login | Postfix | D8; D15 for each extra domain |
 | No backscatter | Unknown recipients refused in SMTP | D9 |
-| DKIM signing | Rspamd | D10 |
+| DKIM signing | Rspamd, one key per domain | D10; D15 for each extra domain |
 | Spam, virus and attachment filtering | Rspamd, ClamAV, blocked types | D11 |
 | Mailbox quota | Dovecot quota (`mailQuota`) | D12 |
 | TLS 1.2 or newer, no cleartext login | The mail package's default; tested on 465 and 993 | D13 |

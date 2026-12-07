@@ -7,6 +7,12 @@
 #                                     when the domain or the address is blocklisted
 #                                     for abuse (lib/blocklists.sh); --force publishes anyway
 #   dns-records.sh check   [vmname]   compare them with what public DNS answers
+#   --domain <domain>                 only that one of the server's domains
+#
+# With extraDomains, each extra domain gets its own records, in its own zone: MX to
+# mail.<mailDomain>, SPF, its DKIM key, DMARC, TLS-RPT, SRV and MTA-STS. The address,
+# CAA, the certificate challenge, TLSA and reverse DNS belong to the server's name
+# and stay with mailDomain alone.
 #
 # The public address is the mail-relay satellite's when one carries this module,
 # else MAILSERVER_PUBLIC_IP. The DKIM key is read from the VM.
@@ -27,9 +33,15 @@
 
 set -euo pipefail
 
-FORCE=no; REPLACE=no; ARGS=()
-for _a in "$@"; do
-    case "${_a}" in --force) FORCE=yes ;; --replace) REPLACE=yes ;; *) ARGS+=("${_a}") ;; esac
+FORCE=no; REPLACE=no; ONLY=""; ARGS=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --force) FORCE=yes ;;
+        --replace) REPLACE=yes ;;
+        --domain) ONLY="$(tr '[:upper:]' '[:lower:]' <<<"${2:-}")"; shift ;;
+        *) ARGS+=("$1") ;;
+    esac
+    shift
 done
 set -- "${ARGS[@]}"
 
@@ -49,10 +61,26 @@ DNS_ENV="${MAILSERVER_DNS_ENV:-/home/tappaas/secrets/mailserver-dns.env}"
 DMARC_POLICY="$(get_config_value 'dmarcPolicy' 'quarantine')"
 [[ "${DMARC_POLICY}" =~ ^(none|quarantine|reject)$ ]] || die "dmarcPolicy '${DMARC_POLICY}' is not none, quarantine or reject"
 SPF="v=spf1 mx -all"
-DMARC="v=DMARC1; p=${DMARC_POLICY}; rua=mailto:postmaster@${DOMAIN}"
 CHALLENGE_ALIAS="$(get_config_value 'acmeChallengeAlias' '')"
 SELECTOR="$(get_config_value 'dkimSelector' 'mail')"
 [[ -n "${DOMAIN}" ]] || die "mailDomain is not set — there is nothing to publish for the placeholder domain"
+
+# The server's domains: mailDomain first, then extraDomains as the server takes them
+# (lower case, no repeats, never mailDomain again).
+DOMAINS=("${DOMAIN}")
+while IFS= read -r _d; do
+    [[ -n "${_d}" ]] || continue
+    [[ "${_d}" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || die "extraDomains: '${_d}' is not a domain name"
+    [[ " ${DOMAINS[*]} " == *" ${_d} "* ]] || DOMAINS+=("${_d}")
+done < <(get_config_value 'extraDomains' '[]' | jq -r 'if type == "array" then .[] else empty end' 2>/dev/null | tr '[:upper:]' '[:lower:]')
+if [[ -n "${ONLY}" ]]; then
+    [[ " ${DOMAINS[*]} " == *" ${ONLY} "* ]] || die "${ONLY} is not one of this server's domains (${DOMAINS[*]})"
+    DOMAINS=("${ONLY}")
+fi
+# D is the domain being worked on; DOMAIN stays the primary, whose name the server has.
+D="${DOMAIN}"
+RC=0
+dmarc() { echo "v=DMARC1; p=${DMARC_POLICY}; rua=mailto:postmaster@${D}"; }
 
 public_ip() {
     local ip; ip="$(mail_public_ip "${VMNAME}")"
@@ -84,18 +112,19 @@ mta_sts_value() {
     local id seen
     id="$(ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "tappaas@${MAIL_HOST}" "mail-mta-sts-id" 2>/dev/null | tr -d '[:space:]')"
     [[ "${id}" =~ ^[0-9a-f]{20}$ ]] || return 0
-    seen="$(curl -fsS --max-time 15 "https://mta-sts.${DOMAIN}/.well-known/mta-sts.txt" 2>/dev/null | sha256sum | cut -c1-20)"
+    seen="$(curl -fsS --max-time 15 "https://mta-sts.${D}/.well-known/mta-sts.txt" 2>/dev/null | sha256sum | cut -c1-20)"
     if [[ "${seen}" == "${id}" ]]; then echo "v=STSv1; id=${id}"
-    else warn "  the MTA-STS policy is not served at https://mta-sts.${DOMAIN}/.well-known/mta-sts.txt as the server holds it: no _mta-sts record" >&2; fi
+    else warn "  the MTA-STS policy is not served at https://mta-sts.${D}/.well-known/mta-sts.txt as the server holds it: no _mta-sts record" >&2; fi
 }
 
 dkim_value() {
-    ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "tappaas@${MAIL_HOST}" "sudo cat /var/dkim/${DOMAIN}.${SELECTOR}.txt" \
+    ssh -o BatchMode=yes -o ConnectTimeout=15 -o LogLevel=ERROR "tappaas@${MAIL_HOST}" "sudo cat /var/dkim/${D}.${SELECTOR}.txt" \
         | grep -o '"[^"]*"' | tr -d '"\n'
 }
 
-# name (relative to the domain, @ for the domain itself) <TAB> type <TAB> value
+# name (relative to D, @ for D itself) <TAB> type <TAB> value
 records() {
+    [[ "${D}" == "${DOMAIN}" ]] || { extra_records; return; }
     local ip dkim tlsa sts; ip="$(public_ip)"; dkim="$(dkim_value)"; tlsa="$(tlsa_value)"; sts="$(mta_sts_value)"
     [[ "${dkim}" == v=DKIM1* ]] || die "could not read the DKIM key from ${MAIL_HOST}"
     printf '%s\t%s\t%s\n' \
@@ -104,7 +133,7 @@ records() {
         @                 TXT "${SPF}" \
         mail              TXT "v=spf1 a -all" \
         "${SELECTOR}._domainkey" TXT "${dkim}" \
-        _dmarc            TXT "${DMARC}" \
+        _dmarc            TXT "$(dmarc)" \
         _smtp._tls        TXT "v=TLSRPTv1; rua=mailto:postmaster@${DOMAIN}" \
         _imaps._tcp       SRV "0 1 993 mail.${DOMAIN}" \
         _submissions._tcp SRV "0 1 465 mail.${DOMAIN}" \
@@ -116,6 +145,28 @@ records() {
     if [[ -n "${tlsa}" ]]; then
         printf '%s\t%s\t%s\n' _25._tcp.mail TLSA "${tlsa}"
     fi
+    if [[ -n "${sts}" ]]; then
+        printf '%s\t%s\t%s\n' _mta-sts TXT "${sts}"
+    fi
+}
+
+# An extra domain: mail for it goes to the server's one name, mail.<mailDomain>.
+# Its reports go to its own postmaster@, so no cross-domain authorisation is needed.
+# No CAA: the zone holds no name of the mail server's certificate. No TLSA: DANE is
+# looked up at the MX host's name, _25._tcp.mail.<mailDomain>, and applies to this
+# domain once its own zone is signed.
+extra_records() {
+    local dkim sts; dkim="$(dkim_value)"; sts="$(mta_sts_value)"
+    [[ "${dkim}" == v=DKIM1* ]] || die "could not read the DKIM key of ${D} from ${MAIL_HOST} (/var/dkim/${D}.${SELECTOR}.txt)"
+    printf '%s\t%s\t%s\n' \
+        @                 MX  "10 mail.${DOMAIN}" \
+        @                 TXT "${SPF}" \
+        "${SELECTOR}._domainkey" TXT "${dkim}" \
+        _dmarc            TXT "$(dmarc)" \
+        _smtp._tls        TXT "v=TLSRPTv1; rua=mailto:postmaster@${D}" \
+        _imaps._tcp       SRV "0 1 993 mail.${DOMAIN}" \
+        _submissions._tcp SRV "0 1 465 mail.${DOMAIN}" \
+        _submission._tcp  SRV "0 1 587 mail.${DOMAIN}"
     if [[ -n "${sts}" ]]; then
         printf '%s\t%s\t%s\n' _mta-sts TXT "${sts}"
     fi
@@ -138,17 +189,17 @@ publish_cloudflare() {
     # shellcheck disable=SC1090
     CF_DNS_API_TOKEN="$(. "${DNS_ENV}"; echo "${CF_DNS_API_TOKEN:-}")"
     [[ -n "${CF_DNS_API_TOKEN}" ]] || die "CF_DNS_API_TOKEN is not in ${DNS_ENV}"
-    local zone="" zname="${DOMAIN}" have name type value fq body rec id rc=0 stale
+    local zone="" zname="${D}" have name type value fq body rec id rc=0 stale
     while [[ "${zname}" == *.* ]]; do
         zone="$(cf GET "/zones?name=${zname}" | jq -r '.result[0].id // empty')" || true
         [[ -n "${zone}" ]] && break
         zname="${zname#*.}"
     done
-    [[ -n "${zone}" ]] || die "no Cloudflare zone for ${DOMAIN} that this token can see"
+    [[ -n "${zone}" ]] || die "no Cloudflare zone for ${D} that this token can see"
     have="$(cf GET "/zones/${zone}/dns_records?per_page=1000")" || die "cannot list the zone's records"
 
     # Records that would contradict ours: any other MX of the domain, a second SPF, a second DMARC.
-    stale="$(jq -c --arg d "${DOMAIN}" --arg mx "mail.${DOMAIN}" --arg spf "${SPF}" --arg dmarc "${DMARC}" '
+    stale="$(jq -c --arg d "${D}" --arg mx "mail.${DOMAIN}" --arg spf "${SPF}" --arg dmarc "$(dmarc)" '
         [.result[] | select(
             (.type == "MX" and .name == $d and .content != $mx)
             or (.type == "TXT" and .name == $d and (.content | gsub("\""; "") | startswith("v=spf1")) and ((.content | gsub("\""; "")) != $spf))
@@ -165,12 +216,12 @@ publish_cloudflare() {
         have="$(jq -c --argjson s "${stale}" '.result |= map(select(.id as $i | $s | all(.id != $i)))' <<<"${have}")"
     fi
 
-    jq -r --arg d "._domainkey.${DOMAIN}" --arg ours "${SELECTOR}._domainkey.${DOMAIN}" \
+    jq -r --arg d "._domainkey.${D}" --arg ours "${SELECTOR}._domainkey.${D}" \
         '.result[] | select(.type == "TXT" and (.name | endswith($d)) and .name != $ours) | .name' <<<"${have}" \
         | while IFS= read -r name; do info "  an earlier DKIM key is still published: ${name} — remove it at the DNS host a week after the change"; done
 
     while IFS=$'\t' read -r name type value; do
-        fq="${name}.${DOMAIN}"; [[ "${name}" == "@" ]] && fq="${DOMAIN}"
+        fq="${name}.${D}"; [[ "${name}" == "@" ]] && fq="${D}"
         case "${type}" in
             A|CNAME) body="$(jq -n --arg v "${value}" '{content: $v, proxied: false}')" ;;
             MX)  body="$(jq -n --arg v "${value}" '($v | split(" ")) as $p | {priority: ($p[0] | tonumber), content: $p[1]}')" ;;
@@ -181,7 +232,7 @@ publish_cloudflare() {
         esac
         body="$(jq -c --arg n "${fq}" --arg t "${type}" '. + {name: $n, type: $t, ttl: 300}' <<<"${body}")"
         # Ours is the record of that name and type; for the domain's own TXT, the SPF one.
-        rec="$(jq -c --arg n "${fq}" --arg t "${type}" --arg d "${DOMAIN}" '[.result[] | select(.name == $n and .type == $t)
+        rec="$(jq -c --arg n "${fq}" --arg t "${type}" --arg d "${D}" '[.result[] | select(.name == $n and .type == $t)
                 | select($t != "TXT" or $n != $d or (.content | gsub("\""; "") | startswith("v=spf1")))][0] // empty' <<<"${have}")"
         if [[ -z "${rec}" ]]; then
             cf POST "/zones/${zone}/dns_records" -d "${body}" >/dev/null && info "  created  ${name} ${type}" || { error "  ✗ could not create ${name} ${type}"; rc=1; }
@@ -192,7 +243,7 @@ publish_cloudflare() {
             cf PUT "/zones/${zone}/dns_records/$(jq -r .id <<<"${rec}")" -d "${body}" >/dev/null && info "  set      ${name} ${type}" || { error "  ✗ could not update ${name} ${type}"; rc=1; }
         fi
     done < <(records)
-    return ${rc}
+    [[ ${rc} -eq 0 ]] || RC=1
 }
 
 # Publishing is what makes the server send and receive real mail: not from a
@@ -202,7 +253,7 @@ publish_gate() {
     # Nothing with a generated test password goes public.
     [[ "$(get_config_value 'authBackend' 'ldap')" != local ]] \
         || die "not publishing: authBackend is local (test accounts). Switch to ldap first"
-    findings="$(bl_domain "${DOMAIN}"; bl_ip "$(public_ip)")"
+    findings="$(for _gd in "${DOMAINS[@]}"; do bl_domain "${_gd}"; done; bl_ip "$(public_ip)")"
     worst="$(bl_worst <<<"${findings}")"
     while IFS=$'\t' read -r level text; do
         case "${level}" in
@@ -220,13 +271,15 @@ check() {
     local dig="${DIG}" name type value fq got rc=0
     [[ -n "${dig}" ]] || die "dig is not available"
     while IFS=$'\t' read -r name type value; do
-        fq="${name}.${DOMAIN}"; [[ "${name}" == "@" ]] && fq="${DOMAIN}"
+        fq="${name}.${D}"; [[ "${name}" == "@" ]] && fq="${D}"
         got="$("${dig}" +short "${type}" "${fq}" @1.1.1.1 | sed -e 's/" "//g' -e 's/"//g' -e 's/\.$//')"
         # dig prints the TLSA digest in capitals and in two parts
         if [[ "${type}" == TLSA ]]; then got="$(tr 'A-F' 'a-f' <<<"${got}" | tr -d ' ')"; value="${value// /}"; fi
         if grep -qxF -- "${value//\"/}" <<<"${got}"; then info "  ${GN}✓${CL} ${name} ${type}"
         else error "  ✗ ${name} ${type}: public DNS has '$(head -1 <<<"${got}" | cut -c1-60)'"; rc=1; fi
     done < <(records)
+    [[ ${rc} -eq 0 ]] || RC=1
+    [[ "${D}" == "${DOMAIN}" ]] || return 0
     # Reverse DNS is cached for a day: after a change one public resolver may lag another.
     local other
     got="$("${dig}" +short -x "$(public_ip)" @1.1.1.1 | sed 's/\.$//')"
@@ -234,17 +287,26 @@ check() {
     if [[ "${got}" == "mail.${DOMAIN}" && "${other}" == "${got}" ]]; then info "  ${GN}✓${CL} reverse DNS"
     elif [[ "${got}" == "mail.${DOMAIN}" || "${other}" == "mail.${DOMAIN}" ]]; then
         info "  ${GN}✓${CL} reverse DNS (changed recently: one public resolver still answers '$([[ "${got}" == "mail.${DOMAIN}" ]] && echo "${other}" || echo "${got}")')"
-    else error "  ✗ reverse DNS of $(public_ip) is '${got}', not mail.${DOMAIN}"; rc=1; fi
-    return ${rc}
+    else error "  ✗ reverse DNS of $(public_ip) is '${got}', not mail.${DOMAIN}"; RC=1; fi
 }
 
+# Each domain in turn; a heading per domain only where there is more than one.
 case "${CMD}" in
-    print)   records | awk -F'\t' '{printf "%-18s %-4s %s\n", $1, $2, $3}' ;;
-    publish) info "${BOLD}mailserver: DNS records of ${DOMAIN} at ${PROVIDER}${CL}"
-             case "${PROVIDER}" in
-                 cloudflare) publish_gate; publish_cloudflare ;;
+    print)   for D in "${DOMAINS[@]}"; do
+                 [[ ${#DOMAINS[@]} -eq 1 ]] || { [[ "${D}" == "${DOMAINS[0]}" ]] || echo; echo "; ${D}"; }
+                 records | awk -F'\t' '{printf "%-18s %-4s %s\n", $1, $2, $3}'
+             done ;;
+    publish) case "${PROVIDER}" in
+                 cloudflare) publish_gate
+                             for D in "${DOMAINS[@]}"; do
+                                 info "${BOLD}mailserver: DNS records of ${D} at ${PROVIDER}${CL}"
+                                 publish_cloudflare
+                             done ;;
                  *) die "publish knows cloudflare (dnsHost is '${PROVIDER}') — publish what 'print' shows by hand" ;;
              esac ;;
-    check)   info "${BOLD}mailserver: DNS records of ${DOMAIN} in public DNS${CL}"; check ;;
-    *)       die "usage: $0 print|publish|check [vmname] [--force] [--replace]" ;;
+    check)   for D in "${DOMAINS[@]}"; do
+                 info "${BOLD}mailserver: DNS records of ${D} in public DNS${CL}"; check
+             done ;;
+    *)       die "usage: $0 print|publish|check [vmname] [--domain <domain>] [--force] [--replace]" ;;
 esac
+exit ${RC}

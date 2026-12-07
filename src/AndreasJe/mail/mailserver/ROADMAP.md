@@ -115,4 +115,5 @@ To find out first: which mail programs handle a required client certificate well
 | MTA-STS for a mail domain that is not the site's domain | The name `mta-sts.<mailDomain>` needs its own public record and a certificate through the proxy (`proxyTls`). Not run |
 | The drills | The restore drill, the incident exercise and the satellite replacement are procedures in `docs/runbooks.md` that have not been run yet |
 | The setup without a satellite | Built, not run end to end |
+| More than one domain (`extraDomains`) | Built and evaluated (tests/s3-eval.sh); delivery, sending and the extra domain's MTA-STS route not yet run on a live server (test D15, F21) |
 | The `MailSendLimitHit` log text | The text Rspamd writes when a user hits the limit is to be confirmed on a live hit |

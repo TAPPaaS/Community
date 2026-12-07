@@ -68,23 +68,37 @@ if [[ "${AUTH_BACKEND}" == ldap ]]; then
     info "  authBackend ldap: outpost answers; members of ${AK_LDAP_GROUP} log in with Authentik app passwords"
 fi
 
+# The server's domains: mailDomain, then extraDomains (the same list mailserver.nix
+# and lib/dns-records.sh take: lower case, no repeats).
+MAIL_DOMAIN="$(get_config_value 'mailDomain' '')"
+MAIL_DOMAINS=()
+if [[ -n "${MAIL_DOMAIN}" ]]; then
+    MAIL_DOMAINS=("${MAIL_DOMAIN}")
+    while IFS= read -r _d; do
+        [[ -z "${_d}" || " ${MAIL_DOMAINS[*]} " == *" ${_d} "* ]] || MAIL_DOMAINS+=("${_d}")
+    done < <(get_config_value 'extraDomains' '[]' | jq -r 'if type == "array" then .[] else empty end' 2>/dev/null | tr '[:upper:]' '[:lower:]')
+fi
+
 # First publication: a domain with no MX yet gets its records as soon as the DNS
 # host's token is on the mothership. publish itself refuses a blocklisted domain
-# or address and never removes mail records that are already there.
+# or address and never removes mail records that are already there. Each domain
+# on its own, so a domain added later is published by the next update.
 _dns="$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh"
-FIRST_PUBLISH=no
-if [[ -n "${MAIL_DOMAIN:=$(get_config_value 'mailDomain' '')}" && "$(get_config_value 'dnsHost' '')" == cloudflare \
-      && -s "${MAILSERVER_DNS_ENV:-/home/tappaas/secrets/mailserver-dns.env}" ]] \
-   && ! grep -q '✓ @ MX' <<<"$("${_dns}" check "${VMNAME}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' || true)"; then
-    info "  ${MAIL_DOMAIN} has no mail records yet: publishing them"
-    if "${_dns}" publish "${VMNAME}"; then FIRST_PUBLISH=yes
-    else warn "  not published: see the lines above, then '${_dns} publish ${VMNAME}'"; fi
+FIRST_PUBLISH=" "
+if [[ -n "${MAIL_DOMAIN}" && "$(get_config_value 'dnsHost' '')" == cloudflare \
+      && -s "${MAILSERVER_DNS_ENV:-/home/tappaas/secrets/mailserver-dns.env}" ]]; then
+    for _d in "${MAIL_DOMAINS[@]}"; do
+        grep -q '✓ @ MX' <<<"$("${_dns}" check "${VMNAME}" --domain "${_d}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' || true)" && continue
+        info "  ${_d} has no mail records yet: publishing them"
+        if "${_dns}" publish "${VMNAME}" --domain "${_d}"; then FIRST_PUBLISH+="${_d} "
+        else warn "  not published: see the lines above, then '${_dns} publish ${VMNAME} --domain ${_d}'"; fi
+    done
 fi
 
 # Certificate for a real mail domain: DNS-01 with a credential the operator keeps
 # on the mothership (lego's env format, limited to the mail domain's zone where
-# the DNS host allows it). Never the site's own DNS credential.
-MAIL_DOMAIN="$(get_config_value 'mailDomain' '')"
+# the DNS host allows it). Never the site's own DNS credential. The certificate
+# names mail.<mailDomain> alone: extra domains point their MX at that name.
 ACME_ENV="${MAILSERVER_ACME_ENV:-/home/tappaas/secrets/mailserver-acme-dns.env}"
 if [[ -n "${MAIL_DOMAIN}" ]]; then
     if [[ ! -s "${ACME_ENV}" ]]; then
@@ -106,16 +120,16 @@ if [[ -n "${MAIL_DOMAIN}" ]]; then
 fi
 
 # Three records are the server's own to determine: the DKIM key, the DANE record
-# of the certificate's key and the id of the MTA-STS policy. Once the domain's
+# of the certificate's key and the id of the MTA-STS policy. Once a domain's
 # mail records have been published, these follow the server by themselves.
-if [[ -n "${MAIL_DOMAIN}" ]]; then
-    _seen="$("${_dns}" check "${VMNAME}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' || true)"
-    if { [[ "${FIRST_PUBLISH}" == yes ]] || grep -q '✓ @ MX' <<<"${_seen}"; } && grep -qE '✗ ([^ ]+\._domainkey TXT|_25\._tcp\.mail TLSA|_mta-sts TXT)' <<<"${_seen}"; then
-        warn "  the server's DKIM key, DANE record or MTA-STS policy differs from DNS: publishing the records again"
-        "${_dns}" publish "${VMNAME}" \
-            || warn "  could not publish: set the records that '${_dns} print' shows by hand"
+for _d in "${MAIL_DOMAINS[@]}"; do
+    _seen="$("${_dns}" check "${VMNAME}" --domain "${_d}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' || true)"
+    if { [[ "${FIRST_PUBLISH}" == *" ${_d} "* ]] || grep -q '✓ @ MX' <<<"${_seen}"; } && grep -qE '✗ ([^ ]+\._domainkey TXT|_25\._tcp\.mail TLSA|_mta-sts TXT)' <<<"${_seen}"; then
+        warn "  the server's DKIM key, DANE record or MTA-STS policy differs from DNS for ${_d}: publishing its records again"
+        "${_dns}" publish "${VMNAME}" --domain "${_d}" \
+            || warn "  could not publish: set the records that '${_dns} print ${VMNAME} --domain ${_d}' shows by hand"
     fi
-fi
+done
 
 # Heads-up, never a failure: a blocklisted domain or address is why mail "works"
 # here and still lands in spam elsewhere.
@@ -128,7 +142,7 @@ if [[ -n "${MAIL_DOMAIN}" ]]; then
             bad)  warn "  blocklist: ${_text}" ;;
             warn) info "  blocklist: ${_text}" ;;
         esac
-    done < <(bl_domain "${MAIL_DOMAIN}"; [[ -n "${PUBLIC_IP}" ]] && bl_ip "${PUBLIC_IP}")
+    done < <(for _d in "${MAIL_DOMAINS[@]}"; do bl_domain "${_d}"; done; [[ -n "${PUBLIC_IP}" ]] && bl_ip "${PUBLIC_IP}")
 fi
 
 # Backups: five weeks unless the operator set a retention for this module.

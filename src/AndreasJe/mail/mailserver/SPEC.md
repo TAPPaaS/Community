@@ -1,10 +1,10 @@
 # TAPPaaS mail module: specification
 
-Describes module version 1.0.0 as built. Planned work is in [ROADMAP.md](ROADMAP.md).
+Describes module version 1.1.0 as built. Planned work is in [ROADMAP.md](ROADMAP.md).
 
 ## 1. Summary
 
-The module runs a mail server for one domain on one NixOS VM in the `dmz` zone of a TAPPaaS site.
+The module runs a mail server for one domain, or for several on the same server name (section 9.1), on one NixOS VM in the `dmz` zone of a TAPPaaS site.
 
 - It runs Postfix, Dovecot 2.4, Rspamd and ClamAV, through simple-nixos-mailserver.
 - All mail stays on that VM.
@@ -41,7 +41,7 @@ Section 14 says where the module stands against regulated use.
 
 | In scope | Out of scope |
 |---|---|
-| Send and receive for one mail domain per instance | Several domains per instance |
+| Send and receive for one mail domain per instance, and for further domains on the same server name (`extraDomains`) | A server name, certificate or reverse DNS of its own per domain; a mailbox in one domain only |
 | IMAP and submission for ordinary mail clients | POP3 |
 | ManageSieve for modules of the site (`clientModules`) | ManageSieve towards the internet |
 | Authentik login with app passwords | OAuth2 sign-in in mail clients |
@@ -180,9 +180,9 @@ Settings that follow from nixos-mailserver 26.05 and Dovecot 2.4:
 | Search mode | Cached, refreshed every five minutes |
 | Dovecot auth cache | Off by default. `loginCacheSeconds` turns it on at the cost of slower revocation (`docs/performance.md`). Failed logins are never cached |
 | Who has a mailbox | Members of the instance's Authentik group, managed with `identity-manager`: `mail-users` for `mailserver`, `mail-users-<environment>` for `mailserver-<environment>`. The LDAP application is bound to that group |
-| Mailbox address and login name | `<Authentik username>@<mailDomain>` of that instance. The address is never taken from the user's Authentik e-mail, so one user has a mailbox in every environment whose group they belong to. Dovecot rewrites every login name to `<local part>@<mailDomain>`: the bare username works, another domain does not exist. The mailbox directory follows Authentik's stable `uid`, so a rename keeps it |
+| Mailbox address and login name | `<Authentik username>@<mailDomain>` of that instance. The address is never taken from the user's Authentik e-mail, so one user has a mailbox in every environment whose group they belong to. Dovecot rewrites every login name to `<local part>@<mailDomain>`: the bare username works, another domain does not exist. The mailbox directory follows Authentik's stable `uid`, so a rename keeps it. With `extraDomains`, `<Authentik username>@<extra domain>` is the same mailbox: mail to it lands there, and its owner may send as it (section 9.1) |
 | Service account | `<instance>-bind`, used by Postfix and Dovecot for lookups. Its secret is a non-expiring app password |
-| Role addresses | `postmaster@<mailDomain>` and `abuse@<mailDomain>` exist when `postmasterTarget` is set and forward to it. Set it: DMARC and TLS-RPT reports and the certificate authority's notices go to `postmaster@<mailDomain>` |
+| Role addresses | `postmaster@<mailDomain>` and `abuse@<mailDomain>`, and the same two in each extra domain, exist when `postmasterTarget` is set and forward to it. Set it: DMARC and TLS-RPT reports and the certificate authority's notices go to `postmaster@<mailDomain>` |
 | Bring-up only | `authBackend: local` gives two generated test accounts, `test1@` and `test2@`. It is never the default, and publishing the DNS records refuses it |
 
 ### 6.2 Provisioning
@@ -241,7 +241,7 @@ Nextcloud reaches the mail server by the mail name through a pinhole from its ow
 | Field | Value |
 |---|---|
 | `kind`, `stack` | `vm`, `collaboration` (environment-scoped) |
-| `version`, `status` | 1.0.0, Development |
+| `version`, `status` | 1.1.0, Development |
 | `vmname`, `vmid` | `mailserver`, 330 |
 | `zone0` | `dmz` |
 | `dependsOn` | `backup:vm`, `cluster:ha`, `cluster:vm`, `network:nat`, `network:proxy`, `network:rules`, `templates:nixos` |
@@ -250,7 +250,7 @@ Nextcloud reaches the mail server by the mail name through a pinhole from its ow
 | `config."cluster:vm"` | 2 cores, 4096 MB memory, 32 G disk, `cputype: x86-64-v3`. With `virusScanning: false` 2048 MB is enough. Disk: users × quota, plus 30 %, plus 10 GB for the system |
 | `config."logging:logs"` | `securityPaths`: `/var/lib/mail-webmail` and `/var/dkim`. Changes under them are recorded where the site has security monitoring |
 | `config."network:nat"` | `natVia: satellite`; `natRules`: TCP 25, 465, 587, 993 to the VM. `pre-update.sh` adds `natDomain: mail.<mailDomain>` where the platform knows the field |
-| `config."network:proxy"` | `proxyPort: 8080`. `pre-update.sh` sets the route `mta-sts.<mailDomain>` for the zone `internet`, and closes it (`proxyAllowedZones: ["none"]`) while there is no mail domain or `mtaStsMode` is `none` |
+| `config."network:proxy"` | `proxyPort: 8080`. `pre-update.sh` sets the route `mta-sts.<mailDomain>` for the zone `internet`, and closes it (`proxyAllowedZones: ["none"]`) while there is no mail domain or `mtaStsMode` is `none`. For each extra domain it adds a `proxyRoutes` entry `mta-sts-<domain>` for `mta-sts.<domain>` on port 8080, open to `internet`, and removes it when the domain goes; other routes stay |
 | `config."network:rules"` | `ingress`, written by `pre-update.sh`: ports 465, 587, 993 for each zone in `clientZones`, and ports 465, 587, 993 and 4190 for each module in `clientModules`. The update replaces the whole list each time |
 | `ports` | 25, 465, 587, 993, 8080. `pre-update.sh` adds 4190 while a module has the ManageSieve opening, because an update waits for every declared port to answer |
 | `egress` | TCP 25 to the internet |
@@ -264,6 +264,7 @@ Fields are in `fields.json`, module tier. Defaults are the strict choice. Each l
 | Field | Default | Meaning |
 |---|---|---|
 | `mailDomain` | none | The mail domain. The server is `mail.<mailDomain>`. May be the site's own domain. Unset, the server runs as `mail.invalid.example` with a self-signed certificate. It never falls back to the site domain |
+| `extraDomains` | none | More mail domains on the same server, e.g. `["example.net"]`. Each gets its own DKIM key and records, and every member of the mail group has the same mailbox under it. `mailDomain` stays the server's name: MX, certificate, HELO and reverse DNS are `mail.<mailDomain>` (section 9.1). Unset or `[]` changes nothing. Ignored without `mailDomain` |
 | `authBackend` | `ldap` | `ldap`, or `local` for a bring-up with two test accounts (`test1@`, `test2@`). Publishing the DNS records is refused in `local` mode |
 | `postmasterTarget` | none | Mailbox that receives `postmaster@` and `abuse@`. Without it those addresses do not exist (with `authBackend: local` it defaults to `test1@`) |
 | `mailQuota` | `5G` | Per-mailbox quota |
@@ -314,8 +315,8 @@ Fields are in `fields.json`, module tier. Defaults are the strict choice. Each l
 | Mail VM | `/etc/secrets/mail-test1.pw`, `mail-test2.pw` and `.hash` | Test account passwords and hashes (`authBackend: local` only; removed otherwise) | The VM |
 | Mail VM | `/var/lib/mail-webmail/master` | Hashes of the webmail logins, each with the one address it is accepted from. No password | `update.sh` |
 | Mail VM | `/var/lib/mail-tls/key.pem` | Key of the self-signed certificate (placeholder domain only) | The VM |
-| Mail VM | `/var/dkim/`, `/var/lib/acme/` | The DKIM key and the certificate with its key | Rspamd setup, ACME |
-| Mothership | `~/secrets/mailserver-dns.env` | The DNS host's API token for `lib/dns-records.sh publish` (Cloudflare: Zone:Read and DNS:Edit on the zone) | The operator |
+| Mail VM | `/var/dkim/`, `/var/lib/acme/` | The DKIM keys, one per domain (`<domain>.<dkimSelector>.key`), and the certificate with its key | Rspamd setup, ACME |
+| Mothership | `~/secrets/mailserver-dns.env` | The DNS host's API token for `lib/dns-records.sh publish` (Cloudflare: Zone:Read and DNS:Edit on the zone, and on each extra domain's zone) | The operator |
 | Mothership | `~/secrets/mailserver-acme-dns.env` | The certificate challenge credential in lego's format | The operator |
 | Mothership | `~/.authentik-credentials.txt` | The platform's own Authentik API credential | The platform |
 | Proxmox nodes | `/etc/postfix/sasl_passwd` | App password of the service account `site-notify` (`relaySiteNotices` only) | `site-relay.sh` |
@@ -346,6 +347,25 @@ Why CAA matters here: the A record points at the public address, so whoever cont
 The MTA-STS policy file is served from the site through Caddy, never from the satellite. The mail VM serves the one file on port 8080, and `network:proxy` publishes it as `mta-sts.<mailDomain>` with the site's certificate. `pre-update.sh` sets that name from `mailDomain`. For a mail domain outside the site's domain the name needs its own public record and certificate (`proxyTls`); that case is not verified.
 
 The operator sets, at the provider of the public address, the reverse DNS. In a satellite setup the satellite's provider may also block outbound port 25 by a default firewall rule; the operator removes it.
+
+### 9.1 More than one domain
+
+`extraDomains` adds domains to the same server. One IPv4 address has one reverse DNS name, so every domain shares the server name `mail.<mailDomain>`: its MX points there, mail programs use that name, and the one certificate covers it. No extra certificate name is needed.
+
+| Topic | For each extra domain |
+|---|---|
+| Mailboxes | Every member of the mail group has `<username>@<extra domain>`, delivered to the same mailbox as `<username>@<mailDomain>`, and may send as it. Logins are unchanged. This is the simplest model that works: one mailbox per user, no second group, no extra lookups, and a member's addresses never drift apart. A user who should have no address in a domain needs a server without that domain |
+| Role addresses | `postmaster@` and `abuse@` forward to `postmasterTarget`, like the primary's |
+| DKIM | A key of its own, `/var/dkim/<domain>.<dkimSelector>.key`, made by Rspamd's setup; mail from that domain is signed with it |
+| Records | `@` MX `10 mail.<mailDomain>`; SPF `v=spf1 mx -all`; `<dkimSelector>._domainkey`; `_dmarc` with reports to `postmaster@<extra domain>`; `_smtp._tls` likewise; the three SRV records pointing at `mail.<mailDomain>`; `_mta-sts` once its policy is served |
+| Not in its zone | The A record, the HELO SPF, CAA, the challenge alias and the TLSA record: all belong to the name `mail.<mailDomain>`, which lives in the primary's zone. Reverse DNS names `mail.<mailDomain>` |
+| DANE | Looked up at the MX host's name, so the primary's TLSA record serves every domain. A sender uses it for an extra domain only when that domain's own zone is signed too |
+| MTA-STS | The same policy (`mx: mail.<mailDomain>`) under `https://mta-sts.<extra domain>/`. `pre-update.sh` gives the site's proxy a route for that name. It needs a public A record for `mta-sts.<extra domain>` pointing at the site's proxy; the proxy gets its certificate by HTTP-01 |
+| DNS host | `publish` finds each domain's zone with the same token, so the token needs both zones |
+
+`lib/dns-records.sh print|publish|check` works through every domain, the primary first; `--domain <domain>` limits it to one. `update.sh` publishes and corrects each domain on its own, so a domain added later goes public at the next update, as the first one did. `lib/preflight.sh <extra domain> <address> --server mail.<mailDomain>` checks one before it is added.
+
+Mail is IPv4 only, in and out (`inet_protocols = ipv4`, test F23): no AAAA is published, so a delivery over IPv6 would fail SPF and reverse DNS. Nothing is to be set for it.
 
 A new address has no reputation. Mail to Microsoft mailboxes may be junked or refused in the first weeks. Spamhaus, Barracuda and SpamCop listings are looked up by `lib/blocklists.sh`: a listing for abuse stops `publish`, and test F14 and `update.sh` report it.
 
@@ -426,10 +446,10 @@ The plans for each limit are in [ROADMAP.md](ROADMAP.md).
 
 1. Read the fields. The login backend is `ldap` unless the field says `local`.
 2. `ldap`: ensure the Authentik objects, install the outpost token and the bind secret on the VM, restart the outpost, Dovecot and Postfix when something changed, and wait for the outpost to answer. `local`: wait for the generated test accounts.
-3. First publication of the DNS records, only with `dnsHost: cloudflare`, the token file `~/secrets/mailserver-dns.env` present and no MX at the domain yet.
+3. First publication of the DNS records, only with `dnsHost: cloudflare`, the token file `~/secrets/mailserver-dns.env` present and no MX at the domain yet. Each extra domain is looked at on its own.
 4. Install the certificate's DNS credential (`~/secrets/mailserver-acme-dns.env`) on the VM and order the certificate when there is none.
-5. Publish again the records the server determines (DKIM key, DANE record, MTA-STS id) when they differ from DNS.
-6. Report a blocklisting of the domain or the public address.
+5. Publish again the records the server determines (DKIM key, DANE record, MTA-STS id) when they differ from DNS, per domain.
+6. Report a blocklisting of a domain or the public address.
 7. Set the backup retention to five weeks unless the operator set one.
 8. The webmail's login (section 6.5).
 9. With `relaySiteNotices: true`, set every node to relay the site's notices through the mail server (`site-relay.sh`).
@@ -452,8 +472,8 @@ All run on the mothership.
 | `./delete-mailbox.sh <mail-address> [vmname] [--delete <directory>]` | Prints a mailbox's directory; with `--delete` removes it once the address has left the mail group |
 | `./audit-log.sh <username> [days] [vmname]` | Prints Authentik's events for the user and the mail server's login lines, with client addresses. `auth=<webmail-...>` marks a login by the webmail |
 | `./site-relay.sh [--new-password] <node>...` | Makes the named Proxmox nodes relay the site's own alerts through the mail server: submission with login over TLS, every sender rewritten to `site-notify@<mailDomain>`. It creates the Authentik service account `site-notify` in the mail group with a non-expiring app password. Without the inside mail name the nodes relay to `<vmname>.<zone>.internal`, encrypted but without certificate verification. Setting `relaySiteNotices` back to `false` undoes nothing on the nodes |
-| `lib/preflight.sh <mail-domain> <public-ipv4> [--via <ssh-host>]` | Before installing: blocklists, shared suffix, reverse DNS, outbound port 25. Changes nothing |
-| `lib/dns-records.sh print\|publish\|check [vmname]` | Section 9 |
+| `lib/preflight.sh <mail-domain> <public-ipv4> [--via <ssh-host>] [--server <name>]` | Before installing: blocklists, shared suffix, reverse DNS, outbound port 25. `--server mail.<mailDomain>` for an extra domain. Changes nothing |
+| `lib/dns-records.sh print\|publish\|check [vmname] [--domain <domain>]` | Section 9 |
 
 `docs/runbooks.md` has the procedures that use them.
 
@@ -512,16 +532,16 @@ A run changes the site and calls outside:
 | F6 | Client address | The mail VM logs the real address this machine connects from (no source NAT) |
 | F7 | Visible address | Outbound mail leaves with the public address (the address a large provider's MX reports) |
 | F8 | Forwarding | 110, 143, 995, 4190, 80 and 443 are closed on the public address |
-| F9 | DNS | Address, MX, SPF, DKIM and reverse DNS match public DNS. A DMARC, TLS-RPT, SRV or CAA record that is published but different fails; one that is missing is reported |
+| F9 | DNS | Address, MX, SPF, DKIM and reverse DNS match public DNS, and each extra domain's MX, SPF and DKIM. A DMARC, TLS-RPT, SRV or CAA record that is published but different fails; one that is missing is reported |
 | F10 | Queue | No deferred message older than four hours |
 | F11 | Disk | The mail volume is below 80 % |
 | F12 | Outpost | `ldap` only: the outpost's version equals Authentik's |
 | F13 | Backup | The last backup is younger than 26 hours |
-| F14 | Blocklists | The domain and the public address are on no blocklist. A listing is reported, never failed |
+| F14 | Blocklists | Each domain and the public address are on no blocklist. A listing is reported, never failed |
 | F18 | Hardening | No packet forwarding; SSH forwards no connections, takes keys only and allows no root login; every file in `/etc/secrets` is readable by root only; no bring-up passwords left (`ldap`); the outpost container runs unprivileged, read-only, without capabilities and pinned by digest (`ldap`); per-client limits are on (`smtpLimits`); the per-user sending limit is on (`sendLimitPerHour` not 0) |
-| F19 | Resolver | The VM resolves the site's internal names and sees the mail domain's own SPF record |
+| F19 | Resolver | The VM resolves the site's internal names and sees each mail domain's own SPF record |
 | F20 | DANE | In a signed zone: the server finds the domain's DANE record through its own resolver, which shows the resolver validates DNSSEC |
-| F21 | MTA-STS | The policy is served under the domain's name with a certificate that verifies, in the configured mode, naming `mail.<mailDomain>`. Its DNS record is part of F9 |
+| F21 | MTA-STS | The policy is served under each domain's name with a certificate that verifies, in the configured mode, naming `mail.<mailDomain>`. Its DNS record is part of F9 |
 | F22 | Inside name | With `natDomain` set, `mail.<mailDomain>` leads to the mail VM from inside the site |
 | F23 | IPv4 only | Postfix speaks IPv4 only, and no IPv6 address is published for `mail.<mailDomain>` |
 | F24 | Limits | Message size 20 MB, queue lifetime two days, delay warning after four hours |
@@ -553,10 +573,11 @@ A run changes the site and calls outside:
 | D12 | Quota | A storage quota is set on the mailbox |
 | D13 | TLS floor | TLS 1.0 and 1.1 refused, TLS 1.2 accepted, on 465 and 993 |
 | D14 | End sessions | `revoke-sessions.sh` ends a user's open IMAP session |
+| D15 | Extra domains | For each of `extraDomains`: mail to `<test user>@<domain>` lands in that user's mailbox; an unknown recipient and a user outside the mail group are refused; `postmaster@` takes mail (where set); a logged-in user may send as the own name at that domain, DKIM-signed for it, and not as another user's |
 
 ### 16.3 Static evaluation and load
 
-- `tests/s3-eval.sh [nixpkgs-path]` evaluates `mailserver.nix` the way the platform builds it, against stub baseline files, with 13 sample settings: defaults, placeholder with local accounts, loosened limits, local accounts with ClamAV, placeholder with LDAP, a real domain with another DNS provider, an environment instance, a postmaster target, the login cache, MTA-STS `testing` and `none`, and the webmail login on and off.
+- `tests/s3-eval.sh [nixpkgs-path]` evaluates `mailserver.nix` the way the platform builds it, against stub baseline files, with 13 sample settings: defaults, placeholder with local accounts, loosened limits, local accounts with ClamAV, placeholder with LDAP, a real domain with another DNS provider, an environment instance, a postmaster target, the login cache, MTA-STS `testing` and `none`, and the webmail login on and off. For `extraDomains` it builds two domains with LDAP and with local accounts, checks that unset and `[]` build the same system and that the field is ignored without `mailDomain`, compares the domains, role addresses, the LDAP lookup, the local accounts' aliases, the MTA-STS name and IPv4-only sending with what they should be, and checks that a malformed domain is refused.
 - `tests/load.py` is a benchmark: `smtp` delivers messages over parallel sessions on port 25, `imap` loops logins and fetches. Results are in `docs/trust-scores.md` and `docs/performance.md`.
 
 ### 16.4 Checked by hand

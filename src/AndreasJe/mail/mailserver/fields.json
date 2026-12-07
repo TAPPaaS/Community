@@ -8,6 +8,14 @@
       "default": null,
       "example": "example.org"
     },
+    "extraDomains": {
+      "description": "More mail domains on the same server. Each gets its own DKIM key and DNS records (MX to mail.<mailDomain>, SPF, DKIM, DMARC, TLS-RPT, SRV, MTA-STS), and every member of the mail group has the same mailbox under each: <username>@<extra domain>, to receive and to send as. mailDomain stays the server's name: certificate, HELO and reverse DNS are mail.<mailDomain>. The policy name mta-sts.<extra domain> needs a public A record pointing at the site's proxy. Unset or empty changes nothing; ignored without mailDomain.",
+      "type": "array",
+      "default": null,
+      "example": [
+        "example.net"
+      ]
+    },
     "authBackend": {
       "description": "Where logins are checked. Leave it at ldap; local loosens it for a bring-up.",
       "type": "string",

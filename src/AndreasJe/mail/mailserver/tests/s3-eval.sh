@@ -17,7 +17,7 @@ cat > "${WORK}/stub.nix" <<'EOF'
 }
 EOF
 
-eval_case() {
+prepare() {
     local name="$1" json="$2"
     mkdir -p "${WORK}/${name}"
     sed -e "s|/etc/nixos/hardware-configuration.nix|${WORK}/stub.nix|" \
@@ -25,14 +25,48 @@ eval_case() {
         -e "s|/etc/nixos/tappaas-backup.nix|${WORK}/stub.nix|" \
         "${HERE}/mailserver.nix" > "${WORK}/${name}/mailserver.nix"
     printf '%s\n' "${json}" > "${WORK}/${name}/mailserver.json"
-    if out="$(nix-instantiate --eval --strict -I "nixpkgs=${NIXPKGS}" \
-            -I "nixos-config=${WORK}/${name}/mailserver.nix" '<nixpkgs/nixos>' \
-            -A config.system.build.toplevel.drvPath 2>&1)"; then
+}
+
+# nix_eval <name> <attribute>: evaluate one attribute of the case's system
+nix_eval() {
+    nix-instantiate --eval --strict --json -I "nixpkgs=${NIXPKGS}" \
+        -I "nixos-config=${WORK}/$1/mailserver.nix" '<nixpkgs/nixos>' -A "$2" 2>&1
+}
+
+eval_case() {
+    local name="$1" json="$2" out
+    prepare "${name}" "${json}"
+    if out="$(nix_eval "${name}" config.system.build.toplevel.drvPath)"; then
         echo "  ✓ ${name}"
         grep -i "warning" <<<"${out}" | sed 's/^/    /' || true
     else
         echo "  ✗ ${name}"; sed 's/^/    /' <<<"${out}" | tail -15; return 1
     fi
+}
+
+# eval_same <name> <json> <json>: both settings build exactly the same system
+eval_same() {
+    local name="$1" a b
+    prepare "${name}-a" "$2"; prepare "${name}-b" "$3"
+    a="$(nix_eval "${name}-a" config.system.build.toplevel.drvPath)" || { echo "  ✗ ${name}"; tail -5 <<<"${a}" | sed 's/^/    /'; return 1; }
+    b="$(nix_eval "${name}-b" config.system.build.toplevel.drvPath)" || { echo "  ✗ ${name}"; tail -5 <<<"${b}" | sed 's/^/    /'; return 1; }
+    if [[ "${a}" == "${b}" ]]; then echo "  ✓ ${name}"; else echo "  ✗ ${name}: the two settings build different systems"; return 1; fi
+}
+
+# eval_value <name> <json> <attribute> <expected JSON>: one value of the system, compared
+eval_value() {
+    local name="$1" got
+    prepare "${name}" "$2"
+    got="$(nix_eval "${name}" "$3")" || { echo "  ✗ ${name}"; tail -5 <<<"${got}" | sed 's/^/    /'; return 1; }
+    if [[ "${got}" == "$4" ]]; then echo "  ✓ ${name}"; else echo "  ✗ ${name}: $3 is ${got}, expected $4"; return 1; fi
+}
+
+# eval_refused <name> <json> <text>: the build is refused with a message containing <text>
+eval_refused() {
+    local name="$1" out
+    prepare "${name}" "$2"
+    if out="$(nix_eval "${name}" config.system.build.toplevel.drvPath)"; then echo "  ✗ ${name}: accepted"; return 1; fi
+    if grep -q -- "$3" <<<"${out}"; then echo "  ✓ ${name}"; else echo "  ✗ ${name}: refused for another reason"; tail -5 <<<"${out}" | sed 's/^/    /'; return 1; fi
 }
 
 rc=0
@@ -49,4 +83,21 @@ eval_case mta-sts-testing '{"vmname":"mailserver","mailDomain":"example.org","mt
 eval_case mta-sts-none '{"vmname":"mailserver","mailDomain":"example.org","mtaStsMode":"none"}' || rc=1
 eval_case webmail-opening '{"vmname":"mailserver","mailDomain":"example.org","ingress":[{"from":"nextcloud","ports":[465,587,993,4190]}]}' || rc=1
 eval_case webmail-login '{"vmname":"mailserver","mailDomain":"example.org","webmailLogin":true,"ingress":[{"from":"nextcloud","ports":[465,587,993,4190]}]}' || rc=1
+# More than one mail domain (extraDomains). Unset or empty, the system is the same.
+TWO='{"vmname":"mailserver","mailDomain":"example.org","extraDomains":["example.net"],"postmasterTarget":"jane@example.org"}'
+eval_case two-domains-ldap "${TWO}" || rc=1
+eval_case two-domains-local '{"vmname":"mailserver","mailDomain":"example.org","extraDomains":["Example.NET","example.net","example.org"],"authBackend":"local","virusScanning":false}' || rc=1
+eval_same extra-domains-unset-is-empty '{"vmname":"mailserver","mailDomain":"example.org","authBackend":"ldap"}' \
+    '{"vmname":"mailserver","mailDomain":"example.org","authBackend":"ldap","extraDomains":[]}' || rc=1
+eval_same extra-domains-ignored-on-placeholder '{"vmname":"mailserver"}' '{"vmname":"mailserver","extraDomains":["example.net"]}' || rc=1
+eval_value two-domains-domains "${TWO}" config.mailserver.domains '["example.org","example.net"]' || rc=1
+eval_value two-domains-role-addresses "${TWO}" config.mailserver.forwards \
+    '{"abuse@example.net":"jane@example.org","abuse@example.org":"jane@example.org","postmaster@example.net":"jane@example.org","postmaster@example.org":"jane@example.org"}' || rc=1
+eval_value two-domains-ldap-lookup "${TWO}" config.mailserver.ldap.postfix.filter \
+    '"(&(cn=%u)(memberOf=cn=mail-users,ou=groups,dc=mail,dc=tappaas))\ndomain = example.org, example.net\nresult_format = %s@example.org"' || rc=1
+eval_value two-domains-local-aliases '{"vmname":"mailserver","mailDomain":"example.org","extraDomains":["example.net"],"authBackend":"local"}' \
+    'config.mailserver.accounts."test1@example.org".aliases' '["test1@example.net"]' || rc=1
+eval_value two-domains-mta-sts "${TWO}" 'config.services.nginx.virtualHosts."mta-sts.example.org".serverAliases' '["mta-sts.example.net"]' || rc=1
+eval_value ipv4-only-outbound "${TWO}" config.services.postfix.settings.main.inet_protocols '"ipv4"' || rc=1
+eval_refused extra-domain-malformed '{"vmname":"mailserver","mailDomain":"example.org","extraDomains":["not a domain"]}' 'extraDomains: each entry' || rc=1
 exit ${rc}

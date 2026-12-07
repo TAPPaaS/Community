@@ -4,7 +4,8 @@
 # These values in the deployed config follow the site, so the update that comes
 # next applies them:
 # - the proxy route of the MTA-STS policy file: mta-sts.<mailDomain>, open to the
-#   internet; closed while there is no mail domain or mtaStsMode is none
+#   internet; closed while there is no mail domain or mtaStsMode is none. One more
+#   route (proxyRoutes, name mta-sts-<domain>) for each of extraDomains
 # - natDomain of network:nat: mail.<mailDomain>, so the name leads to this VM
 #   from inside the site as well
 # - ingress: openings for mail programs inside the site (clientZones) and for the
@@ -33,6 +34,33 @@ if [[ -f "${CFG}" ]]; then
         jq --argjson r "${route}" '.config["network:proxy"] = ((.config["network:proxy"] // {}) + $r | with_entries(select(.value != null)))' "${CFG}" > "${tmp}" && cat "${tmp}" > "${CFG}"
         rm -f "${tmp}"
         info "  MTA-STS policy route: $(jq -r '.proxyDomain // "closed"' <<<"${route}")"
+    fi
+
+    # extraDomains: checked here, before the rebuild would refuse it. Each extra
+    # domain's policy is the same file under mta-sts.<that domain>: a route of its
+    # own in proxyRoutes, named mta-sts-<domain with dashes>. Other routes stay.
+    extra="$(jq -c '.extraDomains // [] | if type == "array" then map(ascii_downcase) | unique else error("extraDomains must be a list") end' "${CFG}")" \
+        || die "extraDomains must be a list of domain names"
+    bad="$(jq -r --arg re '^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' '.[] | select(test($re) | not)' <<<"${extra}")"
+    [[ -z "${bad}" ]] || die "extraDomains: '${bad//$'\n'/"', '"}' is not a domain name"
+    [[ -z "${domain}" && "${extra}" != "[]" ]] && warn "  extraDomains is ignored while mailDomain is not set"
+    want='[]'
+    if [[ -n "${domain}" && "$(get_config_value 'mtaStsMode' 'enforce')" != none ]]; then
+        want="$(jq -c --arg p "${domain}" '[.[] | select(. != $p)
+            | {name: ("mta-sts-" + gsub("[.]"; "-"))[0:63], domain: ("mta-sts." + .), port: 8080, proxyAllowedZones: ["internet"]}]' <<<"${extra}")"
+    fi
+    have="$(jq -c '[.config["network:proxy"].proxyRoutes // [] | .[] | select(.name | startswith("mta-sts-"))]' "${CFG}")"
+    if [[ "${have}" != "${want}" ]]; then
+        PROXY_FIELDS="${TAPPAAS_SRC:-/home/tappaas/TAPPaaS}/src/foundation/network/services/proxy/fields.json"
+        if [[ "${want}" != "[]" ]] && ! grep -q '"proxyRoutes"' "${PROXY_FIELDS}" 2>/dev/null; then
+            warn "  this site's network:proxy has no proxyRoutes: route $(jq -r 'map(.domain) | join(", ")' <<<"${want}") to port 8080 of ${VMNAME} by hand"
+        else
+            tmp="$(mktemp "${CFG}.XXXXXX")"
+            jq --argjson w "${want}" '.config["network:proxy"].proxyRoutes = ([(.config["network:proxy"].proxyRoutes // [])[] | select(.name | startswith("mta-sts-") | not)] + $w)
+                | if (.config["network:proxy"].proxyRoutes | length) == 0 then del(.config["network:proxy"].proxyRoutes) else . end' "${CFG}" > "${tmp}" && cat "${tmp}" > "${CFG}"
+            rm -f "${tmp}"
+            info "  MTA-STS policy routes of the extra domains: $(jq -r 'map(.domain) | join(", ") | if . == "" then "none" else . end' <<<"${want}")"
+        fi
     fi
 fi
 

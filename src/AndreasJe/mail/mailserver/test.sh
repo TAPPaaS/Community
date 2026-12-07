@@ -19,6 +19,13 @@ DOMAIN="$(get_config_value 'mailDomain' 'invalid.example')"
 AUTH_BACKEND="$(get_config_value 'authBackend' 'ldap')"
 LOGIN_CACHE="$(get_config_value 'loginCacheSeconds' '0')"
 VIRUS="$(get_config_value 'virusScanning' 'true')"
+# extraDomains, as the server takes them: lower case, no repeats, never mailDomain.
+EXTRA=()
+if [[ "${DOMAIN}" != invalid.example ]]; then
+    while IFS= read -r _d; do
+        [[ -z "${_d}" || "${_d}" == "${DOMAIN}" || " ${EXTRA[*]} " == *" ${_d} "* ]] || EXTRA+=("${_d}")
+    done < <(get_config_value 'extraDomains' '[]' | jq -r 'if type == "array" then .[] else empty end' 2>/dev/null | tr '[:upper:]' '[:lower:]')
+fi
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR)
 
 PASS=0; FAIL=0; SKIP=0
@@ -30,7 +37,7 @@ on_vm() { ssh "${SSH_OPTS[@]}" "tappaas@${MAIL_HOST}" "$@"; }
 WORK="$(mktemp -d)"; chmod 700 "${WORK}"
 trap 'rm -rf "${WORK}"' EXIT
 
-info "${BOLD}mailserver tests on ${MAIL_HOST} (mail domain ${DOMAIN})${CL}"
+info "${BOLD}mailserver tests on ${MAIL_HOST} (mail domain ${DOMAIN}${EXTRA[*]:+, also ${EXTRA[*]}})${CL}"
 on_vm true 2>/dev/null || { error "cannot reach ${MAIL_HOST} over SSH"; exit 2; }
 # MAILSERVER_TEST_ADDR points the mail checks at another address, e.g. the public one.
 IP="${MAILSERVER_TEST_ADDR:-$(getent hosts "${MAIL_HOST}" | awk '{print $1; exit}')}"
@@ -89,8 +96,8 @@ if [[ "${DOMAIN}" != invalid.example ]]; then
             warn)    info "    ! F14 ${_text}"; listed=1 ;;
             unknown) info "    ? F14 ${_text}" ;;
         esac
-    done < <(bl_domain "${DOMAIN}"; [[ -n "${PUBLIC_IP}" ]] && bl_ip "${PUBLIC_IP}")
-    [[ ${listed} -eq 0 ]] && pass "F14 ${DOMAIN}${PUBLIC_IP:+ and ${PUBLIC_IP}} are on no blocklist"
+    done < <(for _d in "${DOMAIN}" "${EXTRA[@]}"; do bl_domain "${_d}"; done; [[ -n "${PUBLIC_IP}" ]] && bl_ip "${PUBLIC_IP}")
+    [[ ${listed} -eq 0 ]] && pass "F14 ${DOMAIN}${EXTRA[*]:+ ${EXTRA[*]}}${PUBLIC_IP:+ and ${PUBLIC_IP}} are on no blocklist"
 fi
 
 # F12: the outpost is the site's Authentik version (ldap only).
@@ -167,8 +174,10 @@ fi
 # F19: the VM's resolver sees the site's internal names and the domain's own public records.
 if [[ "${DOMAIN}" != invalid.example ]]; then
     on_vm "getent hosts ${MAIL_HOST} >/dev/null" && pass "F19 the VM resolves the site's internal names" || fail "F19 the VM cannot resolve ${MAIL_HOST}"
-    on_vm "sudo rspamadm dnstool spf -d ${DOMAIN} 2>/dev/null | grep -q '^Original: '" \
-        && pass "F19 the VM sees the SPF record of ${DOMAIN}" || fail "F19 the VM cannot see the SPF record of ${DOMAIN} (its resolver hides the domain's public records)"
+    for _d in "${DOMAIN}" "${EXTRA[@]}"; do
+        on_vm "sudo rspamadm dnstool spf -d ${_d} 2>/dev/null | grep -q '^Original: '" \
+            && pass "F19 the VM sees the SPF record of ${_d}" || fail "F19 the VM cannot see the SPF record of ${_d} (its resolver hides the domain's public records)"
+    done
 fi
 
 # F22: inside the site the mail name leads to this VM (network:nat natDomain).
@@ -240,10 +249,13 @@ if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
     # that verifies, and names this server. Its DNS record is part of F9.
     _mode="$(get_config_value 'mtaStsMode' 'enforce')"
     if [[ "${_mode}" != none ]]; then
-        _pol="$(curl -fsS --max-time 15 "https://mta-sts.${DOMAIN}/.well-known/mta-sts.txt" 2>/dev/null | tr -d '\r' || true)"
-        if [[ "${_pol}" == *"version: STSv1"* && "${_pol}" == *"mode: ${_mode}"* && "${_pol}" == *"mx: mail.${DOMAIN}"* ]]; then
-            pass "F21 MTA-STS policy is published: mode ${_mode}, mx mail.${DOMAIN}"
-        else fail "F21 no valid MTA-STS policy at https://mta-sts.${DOMAIN}/.well-known/mta-sts.txt"; fi
+        # An extra domain's policy names the same server, mail.<mailDomain>.
+        for _d in "${DOMAIN}" "${EXTRA[@]}"; do
+            _pol="$(curl -fsS --max-time 15 "https://mta-sts.${_d}/.well-known/mta-sts.txt" 2>/dev/null | tr -d '\r' || true)"
+            if [[ "${_pol}" == *"version: STSv1"* && "${_pol}" == *"mode: ${_mode}"* && "${_pol}" == *"mx: mail.${DOMAIN}"* ]]; then
+                pass "F21 MTA-STS policy of ${_d} is published: mode ${_mode}, mx mail.${DOMAIN}"
+            else fail "F21 no valid MTA-STS policy at https://mta-sts.${_d}/.well-known/mta-sts.txt"; fi
+        done
     fi
 
     # F20: in a signed zone the server publishes its key (DANE), and its own resolver
@@ -454,6 +466,55 @@ else
 
     q="$(on_vm "sudo doveadm quota get -u ${T2} 2>/dev/null | awk '/STORAGE/{print \$(NF-1); exit}'")"
     [[ "${q}" =~ ^[0-9]+$ && "${q}" -gt 0 ]] && pass "D12 quota enforced for ${T2} (limit ${q} KiB)" || fail "D12 no storage quota on ${T2}"
+fi
+
+# ── D15: the extra domains (extraDomains) ────────────────────────────────────
+# Each member has the same mailbox under every domain: mail to <user>@<extra> lands
+# in it, the owner may send as that address, signed with the extra domain's own
+# DKIM key, and nobody else may. postmaster@ exists there too; strangers do not.
+if [[ ${#EXTRA[@]} -gt 0 && -n "${P1}" ]]; then
+    info "  D: the extra domains ${EXTRA[*]}"
+    auth1=(--auth LOGIN --auth-user "${T1}" --auth-password "${P1}")
+    # in_mailbox <subject>: the file of the delivered message, after up to a minute
+    in_mailbox() {
+        local f="" _i
+        for _i in $(seq 1 12); do
+            f="$(on_vm "sudo find /var/vmail/ -type f \\( -path '*/cur/*' -o -path '*/new/*' \\) -exec grep -ls 'Subject: $1' {} + 2>/dev/null | head -1")"
+            [[ -n "${f}" ]] && break; sleep 5
+        done
+        echo "${f}"
+    }
+    for X in "${EXTRA[@]}"; do
+        X1="${T1%@*}@${X}"; X2="${T2%@*}@${X}"
+        subj="d15-in-$$-$(date +%s)"
+        out="$(swaks --port 25 --from "outside@example.com" --to "${X2}" --header "Subject: ${subj}" --body "to the extra domain")"
+        if grep -qE "^<[-~] +250 .*queued" <<<"${out}"; then
+            [[ -n "$(in_mailbox "${subj}")" ]] && pass "D15 mail to ${X2} lands in the mailbox of ${T2}" \
+                || fail "D15 mail to ${X2} accepted, but not delivered within a minute"
+        else fail "D15 mail to ${X2} refused: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"; fi
+
+        out="$(swaks --port 25 --from "outside@example.com" --to "nobody-$$@${X}" --quit-after RCPT)"
+        grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D15 unknown recipient at ${X} refused during SMTP" || fail "D15 unknown recipient at ${X} not refused"
+        if [[ -n "${T3:-}" ]]; then
+            out="$(swaks --port 25 --from "outside@example.com" --to "${T3%@*}@${X}" --quit-after RCPT)"
+            grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D15 mail to a user outside mail-users at ${X} refused" || fail "D15 mail to a user outside mail-users at ${X} accepted"
+        fi
+        if [[ -n "$(get_config_value 'postmasterTarget' '')" || "${AUTH_BACKEND}" == local ]]; then
+            out="$(swaks --port 25 --from "outside@example.com" --to "postmaster@${X}" --quit-after RCPT)"
+            grep -qE "^<[-~] +250 " <<<"$(grep -A1 'RCPT TO' <<<"${out}")" && pass "D15 postmaster@${X} takes mail" || fail "D15 postmaster@${X} refused"
+        fi
+
+        out="$(swaks --port 587 -tls "${auth1[@]}" --from "${X2}" --to "${T2}" --quit-after RCPT)"
+        grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D15 sending as another user's address at ${X} refused" || fail "D15 sending as ${X2} while logged in as ${T1} accepted"
+        subj="d15-out-$$-$(date +%s)"
+        out="$(swaks --port 465 --tlsc "${auth1[@]}" --from "${X1}" --to "${T2}" --header "From: ${X1}" --header "Subject: ${subj}" --body "from the extra domain")"
+        if grep -qE "^<[-~] +250 .*queued" <<<"${out}"; then
+            got="$(in_mailbox "${subj}")"
+            if [[ -z "${got}" ]]; then fail "D15 message from ${X1} not delivered within a minute"
+            elif on_vm "sudo grep -q '^DKIM-Signature:.*d=${X}' '${got}'"; then pass "D15 ${T1} sends as ${X1}, DKIM-signed for ${X}"
+            else fail "D15 message from ${X1} delivered without a DKIM signature for ${X}"; fi
+        else fail "D15 ${T1} may not send as ${X1}: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"; fi
+    done
 fi
 
 # D13: TLS 1.0 and 1.1 are refused; 1.2 is accepted.

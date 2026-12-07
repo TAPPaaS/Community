@@ -1,6 +1,6 @@
 # mailserver
 
-Mail for a domain of your own: Postfix, Dovecot 2.4, Rspamd and ClamAV through
+Mail for a domain of your own, or several: Postfix, Dovecot 2.4, Rspamd and ClamAV through
 [simple-nixos-mailserver](https://gitlab.com/simple-nixos-mailserver/nixos-mailserver).
 Users log in with Authentik app passwords in any mail program. Where the site
 has a Nextcloud, it is the webmail, with filters and vacation replies; the mail
@@ -62,7 +62,9 @@ member finds the account in Nextcloud on opening Mail, with no password
 ([INSTALL.md](INSTALL.md), Webmail).
 
 The address comes from this instance's `mailDomain`, not from the user's
-Authentik e-mail. A mail server for another environment
+Authentik e-mail. With `extraDomains`, the same mailbox also has
+`<username>@<each extra domain>`, and the server keeps its one name
+`mail.<mailDomain>` ([INSTALL.md](INSTALL.md), More than one domain). A mail server for another environment
 (`mailserver-<environment>`) has its own domain and its own group,
 `mail-users-<environment>`. A new member can log in within about five minutes:
 the outpost keeps a cached view of the directory and refreshes it that often.
@@ -78,8 +80,8 @@ the outpost keeps a cached view of the directory and refreshes it that often.
 | `rotate-credentials.sh lookup-password\|outpost-token\|certificate-key\|webmail-login` | Rotate one credential |
 | `audit-log.sh <user> [days]` | A user's logins, with client addresses |
 | `site-relay.sh <node>...` | Send the site's own notices through the mail server; the update runs it for every node when `relaySiteNotices` is on |
-| `lib/dns-records.sh print\|publish\|check` | The mail domain's DNS records |
-| `lib/preflight.sh <domain> <address>` | Is a domain and address fit for mail |
+| `lib/dns-records.sh print\|publish\|check [--domain <domain>]` | The mail domains' DNS records |
+| `lib/preflight.sh <domain> <address> [--server <name>]` | Is a domain and address fit for mail |
 
 The procedures are in [docs/runbooks.md](docs/runbooks.md).
 
@@ -100,7 +102,7 @@ documents cite.
 
 | Command | What |
 |---|---|
-| `./test.sh` | F: services, ports, certificate, queue, disk, backup, outpost version, blocklists, hardening, DNS and the public path. N: ManageSieve and the webmail's login. D: login, relay, submission, delivery, DKIM, spam, attachment, quota and TLS checks |
+| `./test.sh` | F: services, ports, certificate, queue, disk, backup, outpost version, blocklists, hardening, DNS and the public path. N: ManageSieve and the webmail's login. D: login, relay, submission, delivery, DKIM, spam, attachment, quota, TLS and extra-domain checks |
 | `tests/s3-eval.sh` | Evaluates `mailserver.nix` the way the site builds it, with sample settings |
 | `tests/load.py` | Load benchmark ([docs/performance.md](docs/performance.md)) |
 | `module-manager validate --blueprint .` | Module files |
