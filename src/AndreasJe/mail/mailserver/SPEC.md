@@ -1,6 +1,6 @@
 # TAPPaaS mail module: specification
 
-Describes module version 1.1.0 as built. Planned work is in [ROADMAP.md](ROADMAP.md).
+Describes module version 1.2.0 as built. Planned work is in [ROADMAP.md](ROADMAP.md).
 
 ## 1. Summary
 
@@ -159,7 +159,7 @@ Rules that hold:
 
 Settings that follow from nixos-mailserver 26.05 and Dovecot 2.4:
 
-- The certificate for a real domain is `mailserver.x509.useACMEHost`. For the placeholder domain it is a self-signed certificate in `/var/lib/mail-tls`.
+- The certificate for a real domain is `mailserver.x509.useACMEHost`, or with `certificateSource: platform` the files ca-manager delivers to `/var/lib/mail-cert` (`mail.pem`, `mail.key`, key 0640 root:keys; a self-signed stand-in until then). For the placeholder domain it is a self-signed certificate in `/var/lib/mail-tls`.
 - Rspamd signs with DKIM (`mailserver.dkim.enable`).
 - The LDAP login uses `ldap.attributes = { uuid = "uid"; username = "cn"; mail = "mail"; }`, `ldap.base` and `ldap.scope`. Authentik needs `uuid = "uid"`.
 - Cleartext authentication is off (`auth_allow_cleartext = no`, the default).
@@ -241,7 +241,7 @@ Nextcloud reaches the mail server by the mail name through a pinhole from its ow
 | Field | Value |
 |---|---|
 | `kind`, `stack` | `vm`, `collaboration` (environment-scoped) |
-| `version`, `status` | 1.1.0, Development |
+| `version`, `status` | 1.2.0, Development |
 | `vmname`, `vmid` | `mailserver`, 330 |
 | `zone0` | `dmz` |
 | `dependsOn` | `backup:vm`, `cluster:ha`, `cluster:vm`, `network:nat`, `network:proxy`, `network:rules`, `templates:nixos` |
@@ -269,7 +269,8 @@ Fields are in `fields.json`, module tier. Defaults are the strict choice. Each l
 | `postmasterTarget` | none | Mailbox that receives `postmaster@` and `abuse@`. Without it those addresses do not exist (with `authBackend: local` it defaults to `test1@`) |
 | `mailQuota` | `5G` | Per-mailbox quota |
 | `virusScanning` | `true` | ClamAV through Rspamd. `false` saves about 1 GB of memory and leaves attachment-type blocking and Rspamd's own checks |
-| `acmeDnsProvider` | `desec` | The lego DNS provider of the DNS host that takes the certificate challenge. Set your own. Its credential goes in `/etc/secrets/acme-dns-credentials.env` on the VM, limited to the zone that takes the challenge |
+| `acmeDnsProvider` | `desec` | With `certificateSource: vm`: the lego DNS provider of the DNS host that takes the certificate challenge. Set your own. Its credential goes in `/etc/secrets/acme-dns-credentials.env` on the VM, limited to the zone that takes the challenge. Leave it unset where the site's ca-manager can issue the certificate (section 9.2) |
+| `certificateSource` | `vm`, or `platform` where the update finds it possible | `vm`: lego on the mail VM. `platform`: ca-manager issues the certificate on the mothership through the site's DNS provider and delivers it; the VM holds no DNS credential (section 9.2). Unset, `pre-update.sh` sets `platform` once where ca-manager can and neither `acmeDnsProvider` nor `~/secrets/mailserver-acme-dns.env` is set |
 | `clientZones` | the site's active client zones that the mail server's zone takes openings from | Zones whose mail programs reach ports 465, 587 and 993 directly, by the mail name. A list limits it to those zones, each of which must be in the mail zone's `pinhole-allowed-from`. `[]` closes it |
 | `clientModules` | the site's `nextcloud`, where installed | Modules that reach ports 465, 587, 993 and 4190 directly, each from its own address. ManageSieve runs only while a module has such an opening. Each module's zone must be in the mail zone's `pinhole-allowed-from`; where it is not, the update names the command that allows it and opens nothing. `[]` closes it |
 | `webmailLogin` | `false` | `true`: where a Nextcloud of the site has the webmail opening, it gets a login of its own that opens any mailbox, accepted from its address only (section 6.5), and creates its users' mail accounts itself. `false`: users add their account in Nextcloud by hand |
@@ -278,7 +279,7 @@ Fields are in `fields.json`, module tier. Defaults are the strict choice. Each l
 | `mtaStsMode` | `enforce` | MTA-STS policy for mail sent to the domain: `enforce`, `testing` (senders report failures only) or `none` (no policy published) |
 | `acmeChallengeAlias` | none | A name in another zone that takes the certificate challenge. `_acme-challenge.mail` is published as a CNAME to it, `acmeDnsProvider`'s credential belongs to that zone, and the VM holds no credential for the mail domain's own DNS |
 | `outpostImage` | `ghcr.io/goauthentik/ldap:2026.8.5` | The outpost image. `pre-update.sh` sets it to Authentik's version, pinned by digest (test F12) |
-| `dnsHost` | none | Where the mail domain's DNS is hosted, for `lib/dns-records.sh publish`. `cloudflare` is the only value `publish` writes to. Its token stays on the mothership. With another DNS host, set by hand what `lib/dns-records.sh print` shows |
+| `dnsHost` | none | Where the mail domain's DNS is hosted, for `lib/dns-records.sh publish` with the module's own token. `cloudflare` is the only value `publish` writes to. Its token stays on the mothership. Not needed where `publish` goes through the site's ca-manager (section 9.2). With another DNS host, set by hand what `lib/dns-records.sh print` shows |
 | `loginCacheSeconds` | `0` | How long Dovecot remembers a successful login before asking Authentik again. `0` asks every time. A revoked app password keeps working for up to that long |
 | `dmarcPolicy` | `quarantine` | The published DMARC policy: `none`, `quarantine` or `reject` |
 | `smtpLimits` | `true` | Per-client limits per minute: 60 connections, 120 messages, 20 login attempts |
@@ -300,8 +301,9 @@ Fields are in `fields.json`, module tier. Defaults are the strict choice. Each l
 | `lib/authentik-ldap.sh` | The Authentik objects (section 6.2) |
 | `lib/dns-records.sh` | The DNS records (section 9) |
 | `lib/blocklists.sh`, `lib/preflight.sh` | Blocklist lookups; the check of a domain and address before installing |
+| `lib/platform.sh` | The calls to the mothership's ca-manager: whether it can, DNS records, the certificate (section 9.2) |
 | `lib/webmail-login.sh`, `lib/webmail-nextcloud.sh` | Section 6.5: the mothership's part, and the part it runs on the Nextcloud VM |
-| `tests/s3-eval.sh`, `tests/load.py` | Evaluation of the Nix file with sample settings; a load benchmark |
+| `tests/s3-eval.sh`, `tests/platform-stub.sh`, `tests/load.py` | Evaluation of the Nix file with sample settings; the use of ca-manager against stubs; a load benchmark |
 | `README.md`, `INSTALL.md`, `DESIGN.md`, `COMPLIANCE.md`, `ROADMAP.md`, `AUTHORS.md`, `LICENSE` | Overview, install steps, design for reviewers, compliance settings, planned work, authors, licence |
 | `docs/` | `runbooks.md`, `user-notice.md`, `security-review.md`, `trust-scores.md`, `performance.md` |
 
@@ -311,11 +313,12 @@ Fields are in `fields.json`, module tier. Defaults are the strict choice. Each l
 |---|---|---|---|
 | Mail VM | `/etc/secrets/mailserver-ldap.env` | Outpost host and token | `update.sh` |
 | Mail VM | `/etc/secrets/mailserver-ldap-bind.pw` | Service account app password | `update.sh` |
-| Mail VM | `/etc/secrets/acme-dns-credentials.env` | DNS token for the certificate challenge, limited to the zone that takes it | `update.sh`, from the mothership |
+| Mail VM | `/etc/secrets/acme-dns-credentials.env` | DNS token for the certificate challenge, limited to the zone that takes it. Not with `certificateSource: platform`, where `update.sh` removes it | `update.sh`, from the mothership |
 | Mail VM | `/etc/secrets/mail-test1.pw`, `mail-test2.pw` and `.hash` | Test account passwords and hashes (`authBackend: local` only; removed otherwise) | The VM |
 | Mail VM | `/var/lib/mail-webmail/master` | Hashes of the webmail logins, each with the one address it is accepted from. No password | `update.sh` |
 | Mail VM | `/var/lib/mail-tls/key.pem` | Key of the self-signed certificate (placeholder domain only) | The VM |
-| Mail VM | `/var/dkim/`, `/var/lib/acme/` | The DKIM keys, one per domain (`<domain>.<dkimSelector>.key`), and the certificate with its key | Rspamd setup, ACME |
+| Mail VM | `/var/dkim/`, `/var/lib/acme/` or `/var/lib/mail-cert/` | The DKIM keys, one per domain (`<domain>.<dkimSelector>.key`), and the certificate with its key | Rspamd setup, ACME on the VM or ca-manager |
+| Mothership | ca-manager's key dir | With `certificateSource: platform`: the certificate's key, and the site's DNS provider credentials the module uses through ca-manager | The platform |
 | Mothership | `~/secrets/mailserver-dns.env` | The DNS host's API token for `lib/dns-records.sh publish` (Cloudflare: Zone:Read and DNS:Edit on the zone, and on each extra domain's zone) | The operator |
 | Mothership | `~/secrets/mailserver-acme-dns.env` | The certificate challenge credential in lego's format | The operator |
 | Mothership | `~/.authentik-credentials.txt` | The platform's own Authentik API credential | The platform |
@@ -326,7 +329,7 @@ The site's own DNS credential is never copied to the mail VM.
 
 ## 9. DNS and deliverability
 
-`lib/dns-records.sh print` lists the records, `publish` writes them to the DNS host named by `dnsHost`, and `check` compares them with public DNS. A domain has one MX, one SPF and one DMARC record: `publish` lists other ones it finds, removes them only with `--replace`, and refuses a blocklisted domain or address unless `--force` is given.
+`lib/dns-records.sh print` lists the records, `publish` writes them to the DNS host named by `dnsHost`, or through the site's ca-manager (section 9.2), and `check` compares them with public DNS. A domain has one MX, one SPF and one DMARC record: `publish` lists other ones it finds, removes them only with `--replace`, and refuses a blocklisted domain or address unless `--force` is given.
 
 | Record | Value |
 |---|---|
@@ -366,6 +369,19 @@ The operator sets, at the provider of the public address, the reverse DNS. In a 
 `lib/dns-records.sh print|publish|check` works through every domain, the primary first; `--domain <domain>` limits it to one. `update.sh` publishes and corrects each domain on its own, so a domain added later goes public at the next update, as the first one did. `lib/preflight.sh <extra domain> <address> --server mail.<mailDomain>` checks one before it is added.
 
 Mail is IPv4 only, in and out (`inet_protocols = ipv4`, test F23): no AAAA is published, so a delivery over IPv6 would fail SPF and reverse DNS. Nothing is to be set for it.
+
+### 9.2 The site's DNS provider and certificates (ca-manager)
+
+On a site whose mothership's ca-manager has a DNS provider for the mail domains, the module needs no DNS or certificate credential of its own. `lib/platform.sh` asks ca-manager whether it can (`ca-manager capabilities` lists `record-put` and `acme-cert`) and whether a provider covers a domain (`ca-manager provider for`).
+
+| Part | Through ca-manager | When |
+|---|---|---|
+| DNS records | `lib/dns-records.sh publish` builds one file with the records of every domain of the server, the mail A record with the module's public address among them (never an AAAA), and calls `ca-manager record put --owner <instance> --file <file>`. ca-manager writes each name into the zone of the provider that holds it and keeps the owner's records exactly that set, so `--domain` still hands over every domain. Before a domain's first publication, an MX, SPF or DMARC record that contradicts ours stops it: ca-manager changes only records it made | No `~/secrets/mailserver-dns.env`, ca-manager offers `record-put`, a provider covers every domain |
+| Certificate | `certificateSource: platform`. `update.sh` asks `ca-manager acme-cert issue mail.<mailDomain> --dns mail.<mailDomain> --reuse-key` once, before the first publication of the records, then `ca-manager cert deliver` to `/var/lib/mail-cert` on the VM with Postfix and Dovecot reloaded. The mothership's own update runs `ca-manager cert renew`, which renews with the same key, redelivers and reloads | Set by `pre-update.sh` once, where ca-manager offers `acme-cert`, a provider covers `mail.<mailDomain>`, and neither `acmeDnsProvider` nor `~/secrets/mailserver-acme-dns.env` is set |
+| DANE | The key is kept across renewals, so the TLSA record stays true. `mail-tlsa` reports nothing while the self-signed stand-in is in place, so it never reaches DNS. After `rotate-credentials.sh certificate-key` (`ca-manager cert remove`, then a new order) the update publishes the new record | |
+| MTA-STS names | `network:proxy` puts the public A records of `mta-sts.<domain>` itself where the environment publishes its names (`dnsMode: per-service`) | |
+
+With the module's own token file, or a ca-manager without these verbs, everything works as before.
 
 A new address has no reputation. Mail to Microsoft mailboxes may be junked or refused in the first weeks. Spamhaus, Barracuda and SpamCop listings are looked up by `lib/blocklists.sh`: a listing for abuse stops `publish`, and test F14 and `update.sh` report it.
 
@@ -428,7 +444,7 @@ Where the site has security monitoring, kernel audit records of changes under `/
 - **Home down, or the satellite tunnel down.** Mail cannot be read. Senders retry for days. There is no backup MX.
 - **No encryption at rest** on the VM's disk (TAPPaaS issue #965).
 - **The outpost reads the whole directory** (issue #968, section 6.4).
-- **The certificate's DNS credential sits on the VM,** limited to one zone, and with `acmeChallengeAlias` to a zone kept for the challenge (issue #966).
+- **The certificate's DNS credential sits on the VM** with `certificateSource: vm`, limited to one zone, and with `acmeChallengeAlias` to a zone kept for the challenge (issue #966). With `platform` it stays on the mothership.
 - **Failed mail logins do not feed the firewall's bans** (issue #967). The intrusion detection inspects the WAN only. CrowdSec bans decided elsewhere do apply on the satellite tunnel, because the real client address is kept.
 - **The update acts on Nextcloud over SSH** (issue #715).
 - **Site domain as mail domain.** Works from outside and from inside: `network:nat` makes an inside DNS entry for `mail.<site domain>` from `natDomain`. For a name that has its own inside entry the site resolver answers address records only. That covers the mail name and, on a site with a website on the bare domain, the domain itself: its MX and SPF records are then empty inside. The VM's own resolver and the module's record check ask public DNS, so neither is affected. Do not edit the Unbound zone by hand.
@@ -446,13 +462,14 @@ The plans for each limit are in [ROADMAP.md](ROADMAP.md).
 
 1. Read the fields. The login backend is `ldap` unless the field says `local`.
 2. `ldap`: ensure the Authentik objects, install the outpost token and the bind secret on the VM, restart the outpost, Dovecot and Postfix when something changed, and wait for the outpost to answer. `local`: wait for the generated test accounts.
-3. First publication of the DNS records, only with `dnsHost: cloudflare`, the token file `~/secrets/mailserver-dns.env` present and no MX at the domain yet. Each extra domain is looked at on its own.
-4. Install the certificate's DNS credential (`~/secrets/mailserver-acme-dns.env`) on the VM and order the certificate when there is none.
-5. Publish again the records the server determines (DKIM key, DANE record, MTA-STS id) when they differ from DNS, per domain.
-6. Report a blocklisting of a domain or the public address.
-7. Set the backup retention to five weeks unless the operator set one.
-8. The webmail's login (section 6.5).
-9. With `relaySiteNotices: true`, set every node to relay the site's notices through the mail server (`site-relay.sh`).
+3. With `certificateSource: platform`: the certificate from ca-manager, ordered when it holds none, delivered to the VM (section 9.2); a DNS credential left on the VM is removed.
+4. First publication of the DNS records, only with `dnsHost: cloudflare` and the token file `~/secrets/mailserver-dns.env` present, or through ca-manager (section 9.2), and no MX at the domain yet. Each extra domain is looked at on its own.
+5. With `certificateSource: vm`: install the certificate's DNS credential (`~/secrets/mailserver-acme-dns.env`) on the VM and order the certificate when there is none.
+6. Publish again the records the server determines (DKIM key, DANE record, MTA-STS id) when they differ from DNS, per domain.
+7. Report a blocklisting of a domain or the public address.
+8. Set the backup retention to five weeks unless the operator set one.
+9. The webmail's login (section 6.5).
+10. With `relaySiteNotices: true`, set every node to relay the site's notices through the mail server (`site-relay.sh`).
 
 ### 11.2 What the update changes outside the mail VM
 
@@ -467,7 +484,7 @@ All run on the mothership.
 | Tool | Job |
 |---|---|
 | `./set-field.sh <field> <value>\|--unset [vmname]` | Sets one of the module's own fields in the installed config. Values: `true`, `false`, a number, plain text or JSON such as `'["home"]'`. Apply with `module-manager update <vmname>` |
-| `./rotate-credentials.sh lookup-password\|outpost-token\|certificate-key\|webmail-login [vmname]` | Sets a new secret and lets `update.sh` install it. Logins pause while the outpost restarts. `certificate-key` orders a new certificate with a new key; the update publishes the new DANE record |
+| `./rotate-credentials.sh lookup-password\|outpost-token\|certificate-key\|webmail-login [vmname]` | Sets a new secret and lets `update.sh` install it. Logins pause while the outpost restarts. `certificate-key` orders a new certificate with a new key (with `certificateSource: platform` through `ca-manager cert remove` and a new order); the update publishes the new DANE record |
 | `./revoke-sessions.sh <mail-address> [vmname]` | Ends a user's open IMAP sessions and clears the cached login |
 | `./delete-mailbox.sh <mail-address> [vmname] [--delete <directory>]` | Prints a mailbox's directory; with `--delete` removes it once the address has left the mail group |
 | `./audit-log.sh <username> [days] [vmname]` | Prints Authentik's events for the user and the mail server's login lines, with client addresses. `auth=<webmail-...>` marks a login by the webmail |
@@ -545,8 +562,9 @@ A run changes the site and calls outside:
 | F22 | Inside name | With `natDomain` set, `mail.<mailDomain>` leads to the mail VM from inside the site |
 | F23 | IPv4 only | Postfix speaks IPv4 only, and no IPv6 address is published for `mail.<mailDomain>` |
 | F24 | Limits | Message size 20 MB, queue lifetime two days, delay warning after four hours |
-| F25 | Certificate key | A renewal keeps the certificate's key, so the published DANE record stays true |
+| F25 | Certificate key | A renewal keeps the certificate's key, so the published DANE record stays true. With `certificateSource: platform`: ca-manager holds the certificate and delivers it to the VM, so its renewals (with the key kept) reach it |
 | F26 | Publishing gate | `lib/dns-records.sh publish` refuses a server that runs with test accounts (run against a copy of the config, with no DNS credential in reach) |
+| F27 | No DNS credential on the VM | With `certificateSource: platform`: `/etc/secrets/acme-dns-credentials.env` does not exist |
 
 **Webmail and ManageSieve**
 
@@ -578,6 +596,8 @@ A run changes the site and calls outside:
 ### 16.3 Static evaluation and load
 
 - `tests/s3-eval.sh [nixpkgs-path]` evaluates `mailserver.nix` the way the platform builds it, against stub baseline files, with 13 sample settings: defaults, placeholder with local accounts, loosened limits, local accounts with ClamAV, placeholder with LDAP, a real domain with another DNS provider, an environment instance, a postmaster target, the login cache, MTA-STS `testing` and `none`, and the webmail login on and off. For `extraDomains` it builds two domains with LDAP and with local accounts, checks that unset and `[]` build the same system and that the field is ignored without `mailDomain`, compares the domains, role addresses, the LDAP lookup, the local accounts' aliases, the MTA-STS name and IPv4-only sending with what they should be, and checks that a malformed domain is refused.
+- `tests/s3-eval.sh` also builds `certificateSource: platform` (the delivered files, no ACME client on the VM, the stand-in before Postfix and Dovecot) and checks that `vm` is the default and that the field is ignored without `mailDomain`.
+- `tests/platform-stub.sh` runs `lib/dns-records.sh`, `pre-update.sh` and `lib/platform.sh` against a stub ca-manager, offline: `record put` with one file for every domain (A with the public address, no AAAA), the old path with the module's token file, with an older ca-manager and without a provider for every domain; `certificateSource` chosen only where it is safe; the certificate issued once with its key kept and delivered with the reloads.
 - `tests/load.py` is a benchmark: `smtp` delivers messages over parallel sessions on port 25, `imap` loops logins and fetches. Results are in `docs/trust-scores.md` and `docs/performance.md`.
 
 ### 16.4 Checked by hand

@@ -157,7 +157,21 @@ lim="$(on_vm 'sudo postconf -h message_size_limit maximal_queue_lifetime bounce_
 [[ "${lim}" == "20971520 2d 2d 4h " ]] && pass "F24 message size 20 MB, queue lifetime two days, delay warning after four hours" || fail "F24 limits differ from the documents: ${lim:-unreadable}"
 
 # F25: a renewal keeps the certificate's key, so the published DANE record stays true.
-if [[ "${DOMAIN}" != invalid.example ]]; then
+# With certificateSource platform, ca-manager holds the certificate (issued with
+# --reuse-key) and has it delivered here, so its renewals reach the VM. F27: the VM
+# then holds no DNS credential.
+CERT_SOURCE="$(get_config_value 'certificateSource' 'vm')"
+if [[ "${DOMAIN}" != invalid.example && "${CERT_SOURCE}" == platform ]]; then
+    # shellcheck source=lib/platform.sh
+    . "$(dirname "${BASH_SOURCE[0]}")/lib/platform.sh"
+    "${PF_CA}" status --json 2>/dev/null | jq -e --arg n "mail.${DOMAIN}" --arg h "${MAIL_HOST}" \
+        '.certificates[$n].deliveries // [] | any(.host == $h)' >/dev/null \
+        && pass "F25 ca-manager holds the certificate of mail.${DOMAIN} and delivers its renewals to ${MAIL_HOST}" \
+        || fail "F25 ca-manager has no certificate of mail.${DOMAIN} delivered to ${MAIL_HOST} (module-manager update ${VMNAME})"
+    on_vm "sudo test -e /etc/secrets/acme-dns-credentials.env" 2>/dev/null \
+        && fail "F27 the VM holds a DNS credential although ca-manager issues its certificate" \
+        || pass "F27 the VM holds no DNS credential: ca-manager issues its certificate"
+elif [[ "${DOMAIN}" != invalid.example ]]; then
     rk="$(on_vm 'u=$(systemctl list-units --all --no-legend "acme-order-renew-mail.*" | awk "{print \$1}" | head -1); n=0; for s in $(systemctl cat "$u" 2>/dev/null | grep -oE "/nix/store/[^ \"]+" | sort -u); do sudo grep -q -- "--reuse-key" "$s" 2>/dev/null && n=1; done; echo $n' 2>/dev/null || true)"
     [[ "${rk}" == 1 ]] && pass "F25 certificate renewals keep the key" || fail "F25 the certificate renewal does not keep the key: the DANE record would go stale"
 fi

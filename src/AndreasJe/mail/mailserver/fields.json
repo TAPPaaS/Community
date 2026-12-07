@@ -45,10 +45,20 @@
       "example": false
     },
     "acmeDnsProvider": {
-      "description": "lego DNS provider for the certificate's DNS-01 challenge. Its credential goes in /etc/secrets/acme-dns-credentials.env on the VM, limited to the mail domain's zone.",
+      "description": "lego DNS provider for the certificate's DNS-01 challenge on the VM (certificateSource vm). Its credential goes in /etc/secrets/acme-dns-credentials.env on the VM, limited to the mail domain's zone. Leave it unset on a site whose ca-manager has a DNS provider for the domain: the certificate then comes from there and the VM holds no DNS credential.",
       "type": "string",
       "default": "desec",
       "example": "cloudflare"
+    },
+    "certificateSource": {
+      "description": "Where the certificate of mail.<mailDomain> comes from. Unset, the update chooses platform once where the mothership's ca-manager can issue certificates through a DNS provider registered for the domain and neither acmeDnsProvider nor ~/secrets/mailserver-acme-dns.env is set; otherwise it stays vm.",
+      "type": "string",
+      "values": {
+        "vm": "lego on the mail VM by DNS-01, with the credential the update installs from ~/secrets/mailserver-acme-dns.env",
+        "platform": "ca-manager issues it on the mothership through the site's DNS provider, keeps its key across renewals and puts it on the VM, which holds no DNS credential"
+      },
+      "default": "vm",
+      "example": "platform"
     },
     "clientZones": {
       "description": "Zones of the site whose mail programs reach the server directly on ports 465, 587 and 993, by the mail name. Unset: every active client zone that the mail server's zone takes openings from (its pinhole-allowed-from), so a phone on the site's own network works with the same settings as outside. A list limits it to those zones, each of which must be in that pinhole-allowed-from. An empty list closes it: mail programs inside the site then cannot reach the mail name.",
@@ -108,7 +118,7 @@
       "example": "ghcr.io/goauthentik/ldap:2026.8.5"
     },
     "dnsHost": {
-      "description": "Where the mail domain's DNS is hosted, for lib/dns-records.sh publish. Its credential stays on the mothership (~/secrets/mailserver-dns.env). With a DNS host publish does not know, set by hand what lib/dns-records.sh print shows.",
+      "description": "Where the mail domain's DNS is hosted, for lib/dns-records.sh publish with the module's own token (~/secrets/mailserver-dns.env, which stays on the mothership). Without that file, publish hands the records to the site's ca-manager where a DNS provider is registered there for every domain of the server, and this field is not needed. Otherwise, with a DNS host publish does not know, set by hand what lib/dns-records.sh print shows.",
       "type": "string",
       "values": {
         "cloudflare": "Cloudflare API, a token for the zone"

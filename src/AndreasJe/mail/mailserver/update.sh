@@ -84,9 +84,28 @@ fi
 # or address and never removes mail records that are already there. Each domain
 # on its own, so a domain added later is published by the next update.
 _dns="$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh"
+# shellcheck source=lib/platform.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/platform.sh"
+# certificateSource platform: the certificate first, so that the first publication
+# already carries the DANE record of the real key (see the certificate step below).
+CERT_SOURCE="$(get_config_value 'certificateSource' 'vm')"
+if [[ -n "${MAIL_DOMAIN}" && "${CERT_SOURCE}" == platform ]]; then
+    pf_mail_cert "mail.${MAIL_DOMAIN}" "${MAIL_HOST}" \
+        || warn "  mail.${MAIL_DOMAIN} keeps its placeholder certificate until this works; the next update tries again"
+    # The VM holds no DNS credential in this mode: one left from the other is removed.
+    on_vm "sudo rm -f /etc/secrets/acme-dns-credentials.env" || true
+fi
+
+# Without the module's own token file, the site's DNS provider through ca-manager
+# (lib/platform.sh), where it covers every domain of the server.
+_platform_dns=no
+if [[ -n "${MAIL_DOMAIN}" && ! -s "${MAILSERVER_DNS_ENV:-/home/tappaas/secrets/mailserver-dns.env}" ]] && pf_can record-put; then
+    _platform_dns=yes
+    for _d in "${MAIL_DOMAINS[@]}"; do pf_provider "${_d}" || _platform_dns=no; done
+fi
 FIRST_PUBLISH=" "
 if [[ -n "${MAIL_DOMAIN}" && "$(get_config_value 'dnsHost' '')" == cloudflare \
-      && -s "${MAILSERVER_DNS_ENV:-/home/tappaas/secrets/mailserver-dns.env}" ]]; then
+      && -s "${MAILSERVER_DNS_ENV:-/home/tappaas/secrets/mailserver-dns.env}" ]] || [[ "${_platform_dns}" == yes ]]; then
     for _d in "${MAIL_DOMAINS[@]}"; do
         grep -q '✓ @ MX' <<<"$("${_dns}" check "${VMNAME}" --domain "${_d}" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' || true)" && continue
         info "  ${_d} has no mail records yet: publishing them"
@@ -95,12 +114,16 @@ if [[ -n "${MAIL_DOMAIN}" && "$(get_config_value 'dnsHost' '')" == cloudflare \
     done
 fi
 
-# Certificate for a real mail domain: DNS-01 with a credential the operator keeps
-# on the mothership (lego's env format, limited to the mail domain's zone where
-# the DNS host allows it). Never the site's own DNS credential. The certificate
-# names mail.<mailDomain> alone: extra domains point their MX at that name.
+# Certificate for a real mail domain. It names mail.<mailDomain> alone: extra domains
+# point their MX at that name.
+# certificateSource platform (pre-update.sh sets it where ca-manager can): issued on
+# the mothership through the site's DNS provider and delivered to the VM, which holds
+# no DNS credential; ca-manager's cert renew renews and redelivers it.
+# Otherwise: DNS-01 on the VM with a credential the operator keeps on the mothership
+# (lego's env format, limited to the mail domain's zone where the DNS host allows it).
+# Never the site's own DNS credential.
 ACME_ENV="${MAILSERVER_ACME_ENV:-/home/tappaas/secrets/mailserver-acme-dns.env}"
-if [[ -n "${MAIL_DOMAIN}" ]]; then
+if [[ -n "${MAIL_DOMAIN}" && "${CERT_SOURCE}" != platform ]]; then
     if [[ ! -s "${ACME_ENV}" ]]; then
         warn "  no ${ACME_ENV}: mail.${MAIL_DOMAIN} keeps NixOS's placeholder certificate until it exists"
     else

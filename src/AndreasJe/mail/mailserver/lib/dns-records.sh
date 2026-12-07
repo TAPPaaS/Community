@@ -20,6 +20,10 @@
 # `publish` speaks the API of the DNS host named by the field dnsHost: "cloudflare"
 # (CF_DNS_API_TOKEN in ~/secrets/mailserver-dns.env, a token for that zone that
 # stays on the mothership). With another DNS host, publish what `print` shows by hand.
+# Without that file, where the mothership's ca-manager offers `record put` and a DNS
+# provider is registered there for every domain of the server, publish hands the
+# records to ca-manager instead (lib/platform.sh): the site's own DNS setup, and no
+# token for this module.
 # A domain must have one MX set, one SPF and one DMARC record: others found at the
 # DNS host are listed, and removed only with --replace.
 # CAA sits on mail.<domain>, so it binds the mail certificate and nothing else of a
@@ -48,6 +52,8 @@ set -- "${ARGS[@]}"
 . "${TAPPAAS_BIN:-/home/tappaas/bin}/common-install-routines.sh" "${2:-mailserver}" >/dev/null
 # shellcheck source=blocklists.sh
 . "$(dirname "${BASH_SOURCE[0]}")/blocklists.sh"
+# shellcheck source=platform.sh
+. "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
 
 CMD="${1:-print}"
 VMNAME="$(get_config_value 'vmname' "${2:-mailserver}")"
@@ -73,6 +79,7 @@ while IFS= read -r _d; do
     [[ "${_d}" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || die "extraDomains: '${_d}' is not a domain name"
     [[ " ${DOMAINS[*]} " == *" ${_d} "* ]] || DOMAINS+=("${_d}")
 done < <(get_config_value 'extraDomains' '[]' | jq -r 'if type == "array" then .[] else empty end' 2>/dev/null | tr '[:upper:]' '[:lower:]')
+ALL_DOMAINS=("${DOMAINS[@]}")
 if [[ -n "${ONLY}" ]]; then
     [[ " ${DOMAINS[*]} " == *" ${ONLY} "* ]] || die "${ONLY} is not one of this server's domains (${DOMAINS[*]})"
     DOMAINS=("${ONLY}")
@@ -246,6 +253,52 @@ publish_cloudflare() {
     [[ ${rc} -eq 0 ]] || RC=1
 }
 
+# ── The site's DNS provider, through ca-manager ──────────────────────────────
+# Used where there is no token file of this module's own, ca-manager offers
+# `record put` and a provider is registered for every domain of the server.
+platform_dns() {
+    local d
+    [[ ! -s "${DNS_ENV}" ]] || return 1
+    pf_can record-put || return 1
+    for d in "${ALL_DOMAINS[@]}"; do pf_provider "${d}" || return 1; done
+}
+
+# Before a domain's first publication: records at the DNS host that would contradict
+# ours. ca-manager changes only the records it made, so these must go by hand.
+platform_contradictions() {
+    local mx spf dmarc_seen bad=0
+    [[ -n "${DIG}" ]] || return 0
+    mx="$("${DIG}" +short MX "${D}" @1.1.1.1 | awk '{print $2}' | sed 's/\.$//')"
+    grep -qxF "mail.${DOMAIN}" <<<"${mx}" && return 0
+    spf="$("${DIG}" +short TXT "${D}" @1.1.1.1 | sed -e 's/" "//g' -e 's/"//g' | grep '^v=spf1' || true)"
+    dmarc_seen="$("${DIG}" +short TXT "_dmarc.${D}" @1.1.1.1 | sed -e 's/" "//g' -e 's/"//g' | grep '^v=DMARC1' || true)"
+    [[ -z "${mx}" ]] || { warn "  contradicts ours: MX ${D}  $(tr '\n' ' ' <<<"${mx}")"; bad=1; }
+    [[ -z "${spf}" || "${spf}" == "${SPF}" ]] || { warn "  contradicts ours: SPF ${D}  ${spf:0:90}"; bad=1; }
+    [[ -z "${dmarc_seen}" || "${dmarc_seen}" == "$(dmarc)" ]] || { warn "  contradicts ours: DMARC _dmarc.${D}  ${dmarc_seen:0:90}"; bad=1; }
+    [[ ${bad} -eq 0 ]] || die "the records above would break SPF, DMARC or delivery next to ours — remove them at the DNS host, then publish again"
+}
+
+# record put makes the owner's records exactly the file, so the file always holds
+# every domain of the server, whatever --domain says.
+publish_platform() {
+    local raw json rc=0
+    raw="$(mktemp)"; json="$(mktemp)"
+    for D in "${ALL_DOMAINS[@]}"; do
+        platform_contradictions
+        records > "${raw}.d"
+        awk -F'\t' -v d="${D}" 'BEGIN{OFS="\t"} {print ($1 == "@" ? d : $1 "." d), $2, $3}' "${raw}.d" >> "${raw}"
+    done
+    pf_records_json < "${raw}" > "${json}"
+    rm -f "${raw}" "${raw}.d"
+    "${PF_CA}" record put --owner "${VMNAME}" --file "${json}" || rc=$?
+    rm -f "${json}"
+    case "${rc}" in
+        0) info "  ${GN}✓${CL} records of ${ALL_DOMAINS[*]} handed to the site's DNS provider (ca-manager record put --owner ${VMNAME})" ;;
+        3) error "  ✗ no DNS provider of the site covers every name: set by hand what '$0 print ${VMNAME}' shows"; RC=1 ;;
+        *) error "  ✗ ca-manager record put failed (exit ${rc})"; RC=1 ;;
+    esac
+}
+
 # Publishing is what makes the server send and receive real mail: not from a
 # domain or an address that receivers already refuse.
 publish_gate() {
@@ -296,7 +349,14 @@ case "${CMD}" in
                  [[ ${#DOMAINS[@]} -eq 1 ]] || { [[ "${D}" == "${DOMAINS[0]}" ]] || echo; echo "; ${D}"; }
                  records | awk -F'\t' '{printf "%-18s %-4s %s\n", $1, $2, $3}'
              done ;;
-    publish) case "${PROVIDER}" in
+    publish) if platform_dns; then
+                 publish_gate
+                 info "${BOLD}mailserver: DNS records of ${ALL_DOMAINS[*]} through the site's DNS provider${CL}"
+                 [[ -z "${ONLY}" || ${#ALL_DOMAINS[@]} -eq 1 ]] || info "  ca-manager keeps the server's records as one set: every domain is published"
+                 publish_platform
+                 exit ${RC}
+             fi
+             case "${PROVIDER}" in
                  cloudflare) publish_gate
                              for D in "${DOMAINS[@]}"; do
                                  info "${BOLD}mailserver: DNS records of ${D} at ${PROVIDER}${CL}"

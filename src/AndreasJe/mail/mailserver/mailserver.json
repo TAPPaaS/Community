@@ -2,7 +2,7 @@
   "description": "Mail server: Postfix, Dovecot and Rspamd (simple-nixos-mailserver), login with Authentik app passwords, public ports on the site's WAN or through a mail-relay satellite",
   "displayName": "Mail server",
   "kind": "vm",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "stack": "collaboration",
   "releaseDate": "2026-12-07",
   "maintainer": "@AndreasJe",

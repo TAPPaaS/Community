@@ -41,9 +41,17 @@ case "${WHAT}" in
         domain="$(get_config_value 'mailDomain' '')"
         [[ -n "${domain}" ]] || die "no mailDomain: there is no certificate to rotate"
         fqdn="mail.${domain}"
-        # Without its key lego orders anew instead of renewing; the served copy stays until then.
-        on_vm "sudo find '/var/lib/acme/.lego/${fqdn}' -name '${fqdn}.key' -delete && sudo systemctl start 'acme-order-renew-${fqdn}.service'" \
-            || die "the certificate order failed — journalctl -u 'acme-order-renew-${fqdn}' on ${MAIL_HOST}"
+        if [[ "$(get_config_value 'certificateSource' 'vm')" == platform ]]; then
+            # ca-manager holds it: forgotten there, update.sh orders it again with a new
+            # key (kept from then on) and delivers it; the VM serves the old one until then.
+            # shellcheck source=lib/platform.sh
+            . "${HERE}/lib/platform.sh"
+            "${PF_CA}" cert remove "${fqdn}" || die "ca-manager could not forget ${fqdn}"
+        else
+            # Without its key lego orders anew instead of renewing; the served copy stays until then.
+            on_vm "sudo find '/var/lib/acme/.lego/${fqdn}' -name '${fqdn}.key' -delete && sudo systemctl start 'acme-order-renew-${fqdn}.service'" \
+                || die "the certificate order failed — journalctl -u 'acme-order-renew-${fqdn}' on ${MAIL_HOST}"
+        fi
         ;;
     webmail-login)
         on_vm "sudo sh -c ': > /var/lib/mail-webmail/master'" || die "cannot reach ${MAIL_HOST}, or it has no webmail login"

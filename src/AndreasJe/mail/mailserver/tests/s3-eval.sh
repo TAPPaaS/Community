@@ -100,4 +100,15 @@ eval_value two-domains-local-aliases '{"vmname":"mailserver","mailDomain":"examp
 eval_value two-domains-mta-sts "${TWO}" 'config.services.nginx.virtualHosts."mta-sts.example.org".serverAliases' '["mta-sts.example.net"]' || rc=1
 eval_value ipv4-only-outbound "${TWO}" config.services.postfix.settings.main.inet_protocols '"ipv4"' || rc=1
 eval_refused extra-domain-malformed '{"vmname":"mailserver","mailDomain":"example.org","extraDomains":["not a domain"]}' 'extraDomains: each entry' || rc=1
+# Where the certificate comes from (certificateSource). vm is the default; platform
+# takes the files ca-manager delivers and runs no ACME client on the VM.
+PF='{"vmname":"mailserver","mailDomain":"example.org","extraDomains":["example.net"],"certificateSource":"platform"}'
+eval_case platform-certificate "${PF}" || rc=1
+eval_same certificate-source-vm-is-default '{"vmname":"mailserver","mailDomain":"example.org"}' \
+    '{"vmname":"mailserver","mailDomain":"example.org","certificateSource":"vm"}' || rc=1
+eval_same certificate-source-ignored-on-placeholder '{"vmname":"mailserver"}' '{"vmname":"mailserver","certificateSource":"platform"}' || rc=1
+eval_value platform-certificate-file "${PF}" config.mailserver.x509.certificateFile '"/var/lib/mail-cert/mail.pem"' || rc=1
+eval_value platform-certificate-key "${PF}" config.mailserver.x509.privateKeyFile '"/var/lib/mail-cert/mail.key"' || rc=1
+eval_value platform-no-acme-on-vm "${PF}" config.security.acme.certs '{}' || rc=1
+eval_value platform-stand-in-certificate "${PF}" 'config.systemd.services.mail-platform-cert-placeholder.requiredBy' '["postfix.service","dovecot.service"]' || rc=1
 exit ${rc}

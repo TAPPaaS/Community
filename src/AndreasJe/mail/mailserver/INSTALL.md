@@ -91,6 +91,25 @@ is reached.
 
 ## The mail domain: certificate and DNS records
 
+**On a site whose mothership manages DNS (ca-manager).** Where `ca-manager
+provider list` shows a DNS provider for the mail domain (and for each of
+`extraDomains`), and that ca-manager offers `record-put` and `acme-cert`
+(`ca-manager capabilities`), nothing more is needed than the domain:
+
+```bash
+./set-field.sh mailDomain example.org
+./set-field.sh postmasterTarget admin@example.org
+module-manager update mailserver
+```
+
+The update then gets the certificate from ca-manager (`certificateSource`
+becomes `platform`; the mail VM holds no DNS credential), hands the records
+of every domain to ca-manager, and keeps the DKIM, DANE and MTA-STS records
+in step. Leave `acmeDnsProvider`, `dnsHost` and the two files below unset:
+any of them keeps the module's own way. Reverse DNS (step 4) stays yours.
+
+Otherwise:
+
 1. Set the fields:
 
    | Field | Value |
@@ -341,6 +360,11 @@ step:
 
 1.1.0 adds `extraDomains`. Left unset, the server builds exactly as before.
 
+1.2.0 uses the site's ca-manager for DNS records and the certificate where it
+can. A site with `~/secrets/mailserver-dns.env`, `acmeDnsProvider` or
+`~/secrets/mailserver-acme-dns.env` keeps working as before; so does any site
+whose ca-manager does not offer these verbs.
+
 To stay as before, set `clientZones` and `clientModules` to `[]` first.
 
 ## Before you delete the module
@@ -361,6 +385,9 @@ removes the VM and its config only. Left behind, to be removed by hand:
 - The MTA-STS proxy route, and the `mta-sts-<domain>` routes of the extra
   domains.
 - `~/secrets/mailserver-*.env` on the mothership.
+- With ca-manager: the records owned by the instance (`ca-manager record put
+  --owner <instance>` with an empty list) and the certificate
+  (`ca-manager cert remove mail.<mailDomain>`).
 
 Export or delete the mail first: backups keep it for their retention
 ([docs/runbooks.md](docs/runbooks.md), mailbox deletion).

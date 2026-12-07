@@ -6,6 +6,9 @@
 # - the proxy route of the MTA-STS policy file: mta-sts.<mailDomain>, open to the
 #   internet; closed while there is no mail domain or mtaStsMode is none. One more
 #   route (proxyRoutes, name mta-sts-<domain>) for each of extraDomains
+# - certificateSource: platform, once, where the mothership's ca-manager can issue the
+#   certificate through the site's DNS provider and neither acmeDnsProvider nor the
+#   module's own certificate credential (~/secrets/mailserver-acme-dns.env) is set
 # - natDomain of network:nat: mail.<mailDomain>, so the name leads to this VM
 #   from inside the site as well
 # - ingress: openings for mail programs inside the site (clientZones) and for the
@@ -18,6 +21,8 @@
 set -euo pipefail
 
 . "${TAPPAAS_BIN:-/home/tappaas/bin}/common-install-routines.sh"
+# shellcheck source=lib/platform.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/platform.sh"
 
 VMNAME="$(get_config_value 'vmname' "${1:-mailserver}")"
 CFG="${CONFIG_DIR:-/home/tappaas/config}/${1:-${VMNAME}}.json"
@@ -61,6 +66,20 @@ if [[ -f "${CFG}" ]]; then
             rm -f "${tmp}"
             info "  MTA-STS policy routes of the extra domains: $(jq -r 'map(.domain) | join(", ") | if . == "" then "none" else . end' <<<"${want}")"
         fi
+    fi
+
+    # Where the certificate comes from. Left alone once set, and never chosen while the
+    # site set up the VM's own way (acmeDnsProvider, or its credential file): a site
+    # that runs today keeps running as it does.
+    src="$(jq -r '.certificateSource // empty' "${CFG}")"
+    [[ -z "${src}" || "${src}" =~ ^(vm|platform)$ ]] || die "certificateSource '${src}' is not vm or platform"
+    if [[ -n "${domain}" && -z "${src}" && -z "$(jq -r '.acmeDnsProvider // empty' "${CFG}")" \
+          && ! -s "${MAILSERVER_ACME_ENV:-/home/tappaas/secrets/mailserver-acme-dns.env}" ]] \
+       && pf_can acme-cert && pf_provider "mail.${domain}"; then
+        tmp="$(mktemp "${CFG}.XXXXXX")"
+        jq '.certificateSource = "platform"' "${CFG}" > "${tmp}" && cat "${tmp}" > "${CFG}"
+        rm -f "${tmp}"
+        info "  certificate of mail.${domain}: from the site's DNS provider through ca-manager; the mail VM holds no DNS credential"
     fi
 fi
 

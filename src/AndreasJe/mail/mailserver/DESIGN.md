@@ -123,7 +123,8 @@ Each of `extraDomains` gets, in its own zone, MX to `mail.<mailDomain>`, SPF, it
 | Nextcloud | Over SSH as `tappaas`: `sudo nextcloud-occ` and a database read for the Mail app's settings row and stored password; the Mail app's own HTTP interface on 127.0.0.1 with an administrator token `tappaas-mailserver`, made for the call and removed at its end; the Mail app's provisioning for the mail domain and the accounts made from it; the `email` setting of users Nextcloud knows without one. When the password is rotated, `occ mail:account:update` puts it briefly in a command line on the Nextcloud VM. Nothing happens where the Mail app is missing or the user ids are not the Authentik user names | `lib/webmail-login.sh`, `lib/webmail-nextcloud.sh` |
 | Proxmox nodes | With `relaySiteNotices`: the package `libsasl2-modules` where missing; Postfix `relayhost`, `/etc/postfix/sasl_passwd`, `sender_canonical`; the original `main.cf` kept as `main.cf.before-site-relay`. Setting the field back undoes nothing | `site-relay.sh` |
 | The installed config | The MTA-STS proxy route; `natDomain`; the module's whole `ingress` list (client zones and client modules) and port 4190 among its ports only while a module has that opening; the outpost image at Authentik's version, pinned by digest (asked of `ghcr.io` anonymously) | `pre-update.sh` |
-| DNS host | The records in the DNS table, first when the domain has no MX and the token file exists, later those the server determines; the DNS credential and the certificate order | `update.sh`, `lib/dns-records.sh` |
+| DNS host | The records in the DNS table, first when the domain has no MX and the token file exists (or ca-manager can), later those the server determines; the DNS credential and the certificate order | `update.sh`, `lib/dns-records.sh` |
+| ca-manager on the mothership | Where it can (SPEC.md, section 9.2): the records owned by `<instance>` (`record put`); the certificate of `mail.<mailDomain>` (`acme-cert issue --reuse-key`, `cert deliver`); with `rotate-credentials.sh certificate-key`, `cert remove`. `pre-update.sh` sets `certificateSource` to `platform` once | `update.sh`, `pre-update.sh`, `lib/platform.sh` |
 | Backups | Retention five weeks, where none is set | `update.sh` |
 
 ## Exposure and trust boundaries
@@ -172,10 +173,10 @@ The VM's own firewall opens 4190 to any source while ManageSieve is on; the site
 |---|---|---|---|
 | Mailboxes | Mail VM, `/var/vmail` | | Not encrypted at rest |
 | DKIM private key | Mail VM, `/var/dkim/` | `dkimSelector` | Audited paths, see below |
-| Certificate and its key | Mail VM, `/var/lib/acme/` | `rotate-credentials.sh certificate-key` | |
+| Certificate and its key | Mail VM, `/var/lib/acme/`; with `certificateSource: platform` in `/var/lib/mail-cert/` and in ca-manager's key dir on the mothership | `rotate-credentials.sh certificate-key` | |
 | Outpost token | Mail VM, `/etc/secrets/mailserver-ldap.env` | `rotate-credentials.sh outpost-token` | Reads the whole directory, see below |
 | Lookup account password | Mail VM, `/etc/secrets/mailserver-ldap-bind.pw` | `rotate-credentials.sh lookup-password` | An app password that does not expire |
-| Certificate DNS credential | Mothership `~/secrets/mailserver-acme-dns.env`; copy on the VM at `/etc/secrets/acme-dns-credentials.env` | By the DNS host | With `acmeChallengeAlias`, valid for the challenge zone only |
+| Certificate DNS credential | Mothership `~/secrets/mailserver-acme-dns.env`; copy on the VM at `/etc/secrets/acme-dns-credentials.env` | By the DNS host | With `acmeChallengeAlias`, valid for the challenge zone only. None with `certificateSource: platform`: the site's provider credential stays in ca-manager on the mothership |
 | DNS publishing token | Mothership `~/secrets/mailserver-dns.env` only | By the DNS host | Never on the VM |
 | Authentik API credential | Mothership `~/.authentik-credentials.txt` | The platform's | The platform's own; the scripts use it |
 | `site-notify` app password | Held by the Proxmox nodes in `/etc/postfix/sasl_passwd`; non-expiring | `site-relay.sh --new-password <node>...` | |

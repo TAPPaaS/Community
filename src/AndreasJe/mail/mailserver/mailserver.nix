@@ -19,6 +19,7 @@
 #   /etc/secrets/mail-test1.pw, mail-test2.pw   local test accounts (authBackend "local" only)
 #   /var/lib/mail-tls/{cert,key}.pem            self-signed certificate (placeholder domain)
 #   /var/lib/mail-webmail/master                hashes of the webmail's own logins (update.sh)
+#   /var/lib/mail-cert/mail.{pem,key}           certificate put here by ca-manager (certificateSource platform)
 # ============================================================================
 
 { config, lib, pkgs, ... }:
@@ -48,6 +49,15 @@ let
     lib.filter (d: d != mailDomain) (lib.unique (map lib.toLower (cfg.extraDomains or [ ])));
   allDomains = [ mailDomain ] ++ extraDomains;
   domainPattern = "[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+";
+
+  # Where the certificate comes from (SPEC.md, Certificate). "vm": lego on this VM by
+  # DNS-01 with a credential update.sh installs. "platform": the mothership's ca-manager
+  # issues it through the site's DNS provider and puts it in platformCertDir (update.sh,
+  # lib/platform.sh); this VM holds no DNS credential. pre-update.sh sets "platform"
+  # where ca-manager can and no credential of the module's own is in place.
+  platformCert = !isPlaceholder && (cfg.certificateSource or "vm") == "platform";
+  platformCertDir = "/var/lib/mail-cert";
+  certPem = if platformCert then "${platformCertDir}/mail.pem" else "/var/lib/acme/${fqdn}/cert.pem";
 
   roleAddresses = lib.listToAttrs (lib.concatMap (d: [
     { name = "postmaster@${d}"; value = postmasterTarget; }
@@ -108,12 +118,16 @@ let
     else ${pkgs.coreutils}/bin/rm -f /run/knot-resolver/site-resolver; fi
   '';
 
-  # The TLSA "3 1 1" value of the certificate's key, for lib/dns-records.sh.
-  mailTlsa = pkgs.writeShellScriptBin "mail-tlsa" ''
-    ${pkgs.openssl}/bin/openssl x509 -in /var/lib/acme/${fqdn}/cert.pem -noout -pubkey \
+  # The TLSA "3 1 1" value of the certificate's key, for lib/dns-records.sh. With
+  # certificateSource platform, nothing while the placeholder (self-signed) is in place.
+  mailTlsa = pkgs.writeShellScriptBin "mail-tlsa" (lib.optionalString platformCert ''
+    [ "$(${pkgs.openssl}/bin/openssl x509 -in ${certPem} -noout -subject -nameopt compat)" \
+      != "$(${pkgs.openssl}/bin/openssl x509 -in ${certPem} -noout -issuer -nameopt compat | ${pkgs.gnused}/bin/sed 's/^issuer=/subject=/')" ] || exit 1
+  '' + ''
+    ${pkgs.openssl}/bin/openssl x509 -in ${certPem} -noout -pubkey \
       | ${pkgs.openssl}/bin/openssl pkey -pubin -outform DER \
       | ${pkgs.coreutils}/bin/sha256sum | ${pkgs.coreutils}/bin/cut -d' ' -f1
-  '';
+  '');
 
   tlsDir = "/var/lib/mail-tls";
   testAccounts = [ "test1" "test2" ];
@@ -226,6 +240,8 @@ in
 
     x509 = if isPlaceholder
       then { certificateFile = "${tlsDir}/cert.pem"; privateKeyFile = "${tlsDir}/key.pem"; }
+      else if platformCert
+      then { certificateFile = "${platformCertDir}/mail.pem"; privateKeyFile = "${platformCertDir}/mail.key"; }
       else { useACMEHost = fqdn; };
 
     accounts = lib.mkIf (authBackend == "local") (lib.listToAttrs (map (u: {
@@ -286,7 +302,7 @@ in
 
   # Real domain: DNS-01 only (CAA allows nothing else). The credential is limited to the
   # mail domain's zone; until it exists NixOS serves its placeholder certificate.
-  security.acme = lib.mkIf (!isPlaceholder) {
+  security.acme = lib.mkIf (!isPlaceholder && !platformCert) {
     acceptTerms = true;
     defaults.email = "postmaster@${mailDomain}";
     certs.${fqdn} = {
@@ -317,7 +333,7 @@ in
 
   # update.sh installs the DNS credential after the switch; without it the order is
   # skipped instead of failing the activation, and update.sh starts it.
-  systemd.services."acme-order-renew-${fqdn}" = lib.mkIf (!isPlaceholder) {
+  systemd.services."acme-order-renew-${fqdn}" = lib.mkIf (!isPlaceholder && !platformCert) {
     unitConfig.ConditionPathExists = "/etc/secrets/acme-dns-credentials.env";
   };
 
@@ -337,6 +353,28 @@ in
         chmod 0644 ${tlsDir}/cert.pem
         chmod 0640 ${tlsDir}/key.pem
         chgrp keys ${tlsDir}/key.pem 2>/dev/null || true
+      fi
+    '';
+  };
+
+  # certificateSource platform: a self-signed stand-in until ca-manager delivers the real
+  # one (same files, same owner and modes as its delivery), so the mail services start.
+  # ca-manager reloads Postfix and Dovecot when it puts a new one in place.
+  systemd.services.mail-platform-cert-placeholder = lib.mkIf platformCert {
+    description = "Stand-in certificate for ${fqdn} until ca-manager delivers it";
+    wantedBy = [ "multi-user.target" ];
+    before = [ "postfix.service" "dovecot.service" ];
+    requiredBy = [ "postfix.service" "dovecot.service" ];
+    serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+    script = ''
+      install -d -m 0750 -o root -g keys ${platformCertDir}
+      if [ ! -s ${platformCertDir}/mail.pem ] || [ ! -s ${platformCertDir}/mail.key ]; then
+        ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:3072 -nodes -days 30 \
+          -subj "/CN=${fqdn}" -addext "subjectAltName=DNS:${fqdn}" \
+          -keyout ${platformCertDir}/mail.key -out ${platformCertDir}/mail.pem
+        chown root:keys ${platformCertDir}/mail.pem ${platformCertDir}/mail.key
+        chmod 0644 ${platformCertDir}/mail.pem
+        chmod 0640 ${platformCertDir}/mail.key
       fi
     '';
   };

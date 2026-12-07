@@ -1,6 +1,7 @@
 # mailserver
 
-Mail for a domain of your own, or several: Postfix, Dovecot 2.4, Rspamd and ClamAV through
+Mail for a domain of your own, or several, with DNS records and certificate
+from the site's own DNS provider where the platform has one: Postfix, Dovecot 2.4, Rspamd and ClamAV through
 [simple-nixos-mailserver](https://gitlab.com/simple-nixos-mailserver/nixos-mailserver).
 Users log in with Authentik app passwords in any mail program. Where the site
 has a Nextcloud, it is the webmail, with filters and vacation replies; the mail
@@ -104,6 +105,7 @@ documents cite.
 |---|---|
 | `./test.sh` | F: services, ports, certificate, queue, disk, backup, outpost version, blocklists, hardening, DNS and the public path. N: ManageSieve and the webmail's login. D: login, relay, submission, delivery, DKIM, spam, attachment, quota, TLS and extra-domain checks |
 | `tests/s3-eval.sh` | Evaluates `mailserver.nix` the way the site builds it, with sample settings |
+| `tests/platform-stub.sh` | The use of the site's ca-manager (DNS records, certificate), against stubs, offline |
 | `tests/load.py` | Load benchmark ([docs/performance.md](docs/performance.md)) |
 | `module-manager validate --blueprint .` | Module files |
 
