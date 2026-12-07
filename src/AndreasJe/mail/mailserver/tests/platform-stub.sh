@@ -17,7 +17,7 @@ bad() { FAIL=$((FAIL+1)); echo "  ✗ $*"; }
 cat > "${W}/bin/common-install-routines.sh" <<'EOF'
 info(){ echo "$*"; }; warn(){ echo "WARN $*"; }; error(){ echo "ERR $*"; }; die(){ echo "DIE $*"; exit 1; }; debug(){ :; }
 GN=; CL=; BOLD=
-get_config_value() { local v; v="$(jq -r --arg k "$1" 'if has($k) then .[$k] | (if type == "string" then . else tojson end) else empty end' "${CONFIG_DIR}/mailserver.json")"; printf '%s' "${v:-$2}"; }
+get_config_value() { local v; v="$(jq -r --arg k "$1" '(if has($k) then .[$k] else ([.config // {} | .[] | select(has($k)) | .[$k]][0]) end) // empty | if type == "string" then . else tojson end' "${CONFIG_DIR}/mailserver.json")"; printf '%s' "${v:-$2}"; }
 EOF
 # The VM: a DKIM key per domain; nothing else answers.
 cat > "${W}/bin/ssh" <<'EOF'
@@ -35,16 +35,19 @@ cat > "${W}/bin/dig" <<'EOF'
 [[ -n "${STUB_AAAA:-}" && " $* " == *" AAAA mail."* ]] && echo "${STUB_AAAA}"
 exit 0
 EOF
-# ca-manager: STUB_CA=new offers record-put and acme-cert; old has no capabilities verb.
+# ca-manager as its 0.2.0 answers: STUB_CA=new offers record-put and acme-cert; old has
+# no capabilities verb. record put refuses address records, as the real one does.
 # STUB_PROVIDERS lists the domains a provider covers; STUB_CERT=yes: the certificate exists.
 cat > "${W}/bin/ca-manager" <<'EOF'
 #!/usr/bin/env bash
 echo "ca-manager $*" >> "${STUB_LOG}"
 case "$1 ${2:-}" in
-    "capabilities "*) [[ "${STUB_CA}" == new ]] || { echo "unknown verb" >&2; exit 2; }; printf 'record-put\nacme-cert\n' ;;
+    "capabilities --json") [[ "${STUB_CA}" == new ]] || { echo "unknown verb" >&2; exit 1; }; echo '{"version":"0.2.0","capabilities":["record-put","acme-cert"]}' ;;
     "provider for")  for d in ${STUB_PROVIDERS}; do [[ "$3" == "$d" || "$3" == *".$d" ]] && { echo cloudflare; exit 0; }; done; exit 1 ;;
-    "record put")    shift 2; while [[ $# -gt 0 ]]; do [[ "$1" == --file ]] && cp "$2" "${STUB_DIR}/put.json"; shift; done ;;
-    "status --json") if [[ "${STUB_CERT}" == yes ]]; then echo '{"certificates":{"mail.example.org":{"deliveries":[]}}}'; else echo '{"certificates":{}}'; fi ;;
+    "record put")    shift 2; while [[ $# -gt 0 ]]; do [[ "$1" == --file ]] && cp "$2" "${STUB_DIR}/put.json"; shift; done
+                     jq -e 'any(.[]; .type == "A" or .type == "AAAA")' "${STUB_DIR}/put.json" >/dev/null && { echo "address records are not record put's" >&2; exit 1; } ;;
+    "record converge") ;;
+    "status --json") if [[ "${STUB_CERT}" == yes ]]; then echo '{"certificates":{"mailserver":{"deliveries":[]}}}'; else echo '{"certificates":{}}'; fi ;;
     "acme-cert issue"|"cert deliver") ;;
     *) exit 2 ;;
 esac
@@ -61,7 +64,7 @@ run() {
         STUB_CERT="${STUB_CERT:-no}" STUB_AAAA="${STUB_AAAA:-}" TAPPAAS_SRC=/nonexistent bash "$@" > "${W}/out" 2>&1)
 }
 config() { printf '%s\n' "$1" > "${W}/cfg/mailserver.json"; }
-TWO='{"vmname":"mailserver","zone0":"dmz","mailDomain":"example.org","extraDomains":["example.net"],"dnsHost":"cloudflare"}'
+TWO='{"vmname":"mailserver","zone0":"dmz","mailDomain":"example.org","extraDomains":["example.net"],"dnsHost":"cloudflare","config":{"network:nat":{"natVia":"wan"}}}'
 
 echo "DNS records"
 config "${TWO}"
@@ -69,13 +72,20 @@ run "${HERE}/lib/dns-records.sh" publish mailserver
 if [[ -s "${W}/put.json" ]] && grep -q 'record put --owner mailserver' "${W}/log"; then ok "no token file, ca-manager can: record put --owner mailserver"; else bad "record put was not called"; sed 's/^/    /' "${W}/out"; fi
 jq -e 'map(.name) | (index("mail.example.org") and index("example.net") and index("mail._domainkey.example.net"))' "${W}/put.json" >/dev/null 2>&1 \
     && ok "one file holds both domains' records" || bad "the file lacks a domain's records"
-jq -e '[.[] | select(.type == "A" and .name == "mail.example.org" and .value == "192.0.2.10")] | length == 1' "${W}/put.json" >/dev/null 2>&1 \
-    && ok "the mail A record carries the module's public address" || bad "no A record with the public address"
-jq -e '[.[] | select(.type == "AAAA")] | length == 0' "${W}/put.json" >/dev/null 2>&1 && ok "no AAAA record" || bad "an AAAA record was handed over"
+jq -e 'all(.[]; .type != "A" and .type != "AAAA")' "${W}/put.json" >/dev/null 2>&1 && ok "no address record in the record put file" || bad "an address record was handed to record put"
+grep -qx 'ca-manager record converge --owner mailserver-mx mail.example.org --ipv4-only' "${W}/log" \
+    && ok "mail A on the site's WAN: record converge --owner mailserver-mx --ipv4-only (no AAAA)" || bad "the mail A record did not go through converge --ipv4-only"
+jq -e '[.[] | select(.type == "SRV" and .name == "_imaps._tcp.example.net")][0] | .priority == 0 and .value == "1 993 mail.example.org"' "${W}/put.json" >/dev/null 2>&1 \
+    && ok "SRV records carry their priority apart" || bad "an SRV record is not in record put's form"
 jq -e '[.[] | select(.type == "MX" and .name == "example.net")][0] | .priority == 10 and .value == "mail.example.org"' "${W}/put.json" >/dev/null 2>&1 \
     && ok "the extra domain's MX points at mail.example.org with priority 10" || bad "the extra domain's MX is wrong"
 grep -q 'api.cloudflare.com' "${W}/log" && bad "the Cloudflare API was called as well" || ok "the module's own Cloudflare path is not used"
 
+config "$(jq -c '.config["network:nat"].natVia = "satellite"' <<<"${TWO}")"
+run "${HERE}/lib/dns-records.sh" publish mailserver
+{ ! grep -q 'record converge' "${W}/log" && grep -q "set 'mail A 192.0.2.10' at the DNS host by hand" "${W}/out"; } \
+    && ok "through a satellite: no converge (it would give the site's address); the A record is named for the operator" || bad "converge was used through a satellite"
+config "${TWO}"
 run "${HERE}/lib/dns-records.sh" publish mailserver --domain example.net
 jq -e 'map(.name) | index("mail.example.org")' "${W}/put.json" >/dev/null 2>&1 \
     && ok "--domain still hands over every domain (the owner's set is replaced whole)" || bad "--domain handed over one domain only"
@@ -130,11 +140,11 @@ echo "Certificate (lib/platform.sh)"
 cat > "${W}/cert.sh" <<EOF
 . "${W}/bin/common-install-routines.sh"
 . "${HERE}/lib/platform.sh"
-pf_mail_cert mail.example.org mailserver.dmz.internal
+pf_mail_cert mailserver mail.example.org mailserver.dmz.internal
 EOF
 run "${W}/cert.sh"
-{ grep -q 'acme-cert issue mail.example.org --dns mail.example.org --reuse-key' "${W}/log" \
-  && grep -q 'cert deliver mail.example.org --host mailserver.dmz.internal --dir /var/lib/mail-cert --as mail --group keys --reload postfix.service,dovecot.service' "${W}/log"; } \
+{ grep -q 'acme-cert issue mailserver --dns mail.example.org --reuse-key' "${W}/log" \
+  && grep -q 'cert deliver mailserver --host mailserver.dmz.internal --dir /var/lib/mail-cert --as mail --group keys --reload postfix,dovecot' "${W}/log"; } \
     && ok "no certificate yet: issued with the key kept, delivered with Postfix and Dovecot reloaded" || { bad "issue or delivery not as expected"; sed 's/^/    /' "${W}/log"; }
 STUB_CERT=yes run "${W}/cert.sh"
 { ! grep -q 'acme-cert issue' "${W}/log" && grep -q 'cert deliver' "${W}/log"; } \

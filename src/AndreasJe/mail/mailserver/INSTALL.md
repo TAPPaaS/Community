@@ -94,7 +94,7 @@ is reached.
 **On a site whose mothership manages DNS (ca-manager).** Where `ca-manager
 provider list` shows a DNS provider for the mail domain (and for each of
 `extraDomains`), and that ca-manager offers `record-put` and `acme-cert`
-(`ca-manager capabilities`), nothing more is needed than the domain:
+(`ca-manager capabilities --json`), nothing more is needed than the domain:
 
 ```bash
 ./set-field.sh mailDomain example.org
@@ -105,8 +105,11 @@ module-manager update mailserver
 The update then gets the certificate from ca-manager (`certificateSource`
 becomes `platform`; the mail VM holds no DNS credential), hands the records
 of every domain to ca-manager, and keeps the DKIM, DANE and MTA-STS records
-in step. Leave `acmeDnsProvider`, `dnsHost` and the two files below unset:
-any of them keeps the module's own way. Reverse DNS (step 4) stays yours.
+in step. The mail A record (an A, never an AAAA) comes from ca-manager when
+the module is reached through the site's WAN (`natVia` `wan`); through a
+satellite set `mail A <satellite address>` yourself. Leave `acmeDnsProvider`,
+`dnsHost` and the two files below unset: any of them keeps the module's own
+way. Reverse DNS (step 4) stays yours.
 
 Otherwise:
 
@@ -386,8 +389,8 @@ removes the VM and its config only. Left behind, to be removed by hand:
   domains.
 - `~/secrets/mailserver-*.env` on the mothership.
 - With ca-manager: the records owned by the instance (`ca-manager record put
-  --owner <instance>` with an empty list) and the certificate
-  (`ca-manager cert remove mail.<mailDomain>`).
+  --owner <instance>` with an empty list), the mail A record (owner
+  `<instance>-mx`) and the certificate (`ca-manager cert remove <instance>`).
 
 Export or delete the mail first: backups keep it for their retention
 ([docs/runbooks.md](docs/runbooks.md), mailbox deletion).

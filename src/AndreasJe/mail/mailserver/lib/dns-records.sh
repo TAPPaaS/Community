@@ -279,7 +279,7 @@ platform_contradictions() {
 }
 
 # record put makes the owner's records exactly the file, so the file always holds
-# every domain of the server, whatever --domain says.
+# every domain of the server, whatever --domain says. It takes no address record.
 publish_platform() {
     local raw json rc=0
     raw="$(mktemp)"; json="$(mktemp)"
@@ -290,13 +290,27 @@ publish_platform() {
     done
     pf_records_json < "${raw}" > "${json}"
     rm -f "${raw}" "${raw}.d"
-    "${PF_CA}" record put --owner "${VMNAME}" --file "${json}" || rc=$?
+    pf_records_put "${VMNAME}" "${json}" || rc=$?
     rm -f "${json}"
     case "${rc}" in
         0) info "  ${GN}✓${CL} records of ${ALL_DOMAINS[*]} handed to the site's DNS provider (ca-manager record put --owner ${VMNAME})" ;;
-        3) error "  ✗ no DNS provider of the site covers every name: set by hand what '$0 print ${VMNAME}' shows"; RC=1 ;;
+        3) error "  ✗ no DNS provider of the site covers every name, so nothing was written: set by hand what '$0 print ${VMNAME}' shows"; RC=1 ;;
         *) error "  ✗ ca-manager record put failed (exit ${rc})"; RC=1 ;;
     esac
+    # The mail name's A record: ca-manager knows the site's own public IPv4, which is
+    # the server's only where the mail ports are on the site's WAN. Through a satellite
+    # the address is the satellite's, and that record is set by hand.
+    rc=0
+    if [[ "$(get_config_value 'natVia' 'satellite')" == wan ]]; then
+        pf_mail_address "${VMNAME}" "mail.${DOMAIN}" || rc=$?
+        case "${rc}" in
+            0) info "  ${GN}✓${CL} mail A at the site's public IPv4, no AAAA (ca-manager record converge --owner ${VMNAME}-mx --ipv4-only)" ;;
+            3) error "  ✗ ca-manager has no provider or no public IPv4 for mail.${DOMAIN}: set 'mail A $(public_ip)' by hand, and no AAAA"; RC=1 ;;
+            *) error "  ✗ ca-manager record converge failed for mail.${DOMAIN} (exit ${rc})"; RC=1 ;;
+        esac
+    else
+        warn "  the mail ports arrive through a satellite: set 'mail A $(public_ip)' at the DNS host by hand, and no AAAA"
+    fi
 }
 
 # Publishing is what makes the server send and receive real mail: not from a

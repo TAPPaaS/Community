@@ -90,7 +90,7 @@ _dns="$(dirname "${BASH_SOURCE[0]}")/lib/dns-records.sh"
 # already carries the DANE record of the real key (see the certificate step below).
 CERT_SOURCE="$(get_config_value 'certificateSource' 'vm')"
 if [[ -n "${MAIL_DOMAIN}" && "${CERT_SOURCE}" == platform ]]; then
-    pf_mail_cert "mail.${MAIL_DOMAIN}" "${MAIL_HOST}" \
+    pf_mail_cert "${VMNAME}" "mail.${MAIL_DOMAIN}" "${MAIL_HOST}" \
         || warn "  mail.${MAIL_DOMAIN} keeps its placeholder certificate until this works; the next update tries again"
     # The VM holds no DNS credential in this mode: one left from the other is removed.
     on_vm "sudo rm -f /etc/secrets/acme-dns-credentials.env" || true

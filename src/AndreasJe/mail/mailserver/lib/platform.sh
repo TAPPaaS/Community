@@ -4,7 +4,9 @@
 # Sourced by update.sh, pre-update.sh and lib/dns-records.sh. Where the mothership's
 # ca-manager can do it, and a DNS provider is registered there for the domain, the
 # module needs no DNS or certificate credential of its own:
-#   - DNS records: `ca-manager record put --owner <instance> --file <records.json>`
+#   - DNS records: `ca-manager record put --owner <instance> --file <records.json>`;
+#     the mail name's A record (never an AAAA) by
+#     `ca-manager record converge --owner <instance>-mx mail.<mailDomain> --ipv4-only`
 #   - certificate: `ca-manager acme-cert issue`, then `cert deliver` to the VM;
 #     ca-manager's `cert renew` (run on every mothership update) renews and redelivers
 # Without that (an older ca-manager, no provider, or the module's own credential files
@@ -16,13 +18,13 @@ PF_CA="${MAILSERVER_CA_MANAGER:-ca-manager}"
 PF_CERT_DIR="/var/lib/mail-cert"
 PF_CERT_AS="mail"
 PF_CERT_GROUP="keys"
-PF_CERT_RELOAD="postfix.service,dovecot.service"
+PF_CERT_RELOAD="postfix,dovecot"
 
 # pf_can <capability>: the mothership's ca-manager offers it. This module asks for
 # record-put and acme-cert. An older ca-manager has no `capabilities` verb: no.
 pf_can() {
     command -v "${PF_CA}" >/dev/null 2>&1 || return 1
-    "${PF_CA}" capabilities 2>/dev/null | tr -d '\r' | grep -qx -- "$1"
+    "${PF_CA}" capabilities --json 2>/dev/null | jq -e --arg c "$1" '.capabilities // [] | index($c)' >/dev/null 2>&1
 }
 
 # pf_provider <domain>: a DNS provider is registered for it.
@@ -31,12 +33,23 @@ pf_provider() {
 }
 
 # pf_records_json: reads "<fqdn> TAB <type> TAB <value>" lines on stdin and prints the
-# list record put takes: {name, type, value, priority?, ttl}. MX carries its priority
-# apart; every other value stays in its zone-file form.
+# list record put takes: {name, type, value, priority?, ttl}. MX and SRV carry their
+# priority apart (SRV's value is then "<weight> <port> <target>"); every other value
+# stays in its zone-file form. Address records are not record put's: see pf_mail_address.
 pf_records_json() {
     jq -R -s -c '[split("\n")[] | select(length > 0) | split("\t") | {name: .[0], type: .[1], value: .[2]}
-        | if .type == "MX" then (.value | split(" ")) as $p | {name, type, priority: ($p[0] | tonumber), value: $p[1]} else . end
+        | select(.type != "A" and .type != "AAAA")
+        | if .type == "MX" or .type == "SRV" then (.value | split(" ")) as $p
+            | {name, type, priority: ($p[0] | tonumber), value: ($p[1:] | join(" "))} else . end
         | . + {ttl: 300}]'
+}
+
+# pf_mail_address <instance> <name>: the A record of the mail name at the site's public
+# IPv4, and no AAAA: the server is IPv4 only. An owner of its own, because the flag
+# covers every name of an owner and network:proxy converges the module's other names
+# without it. Exit 3: no provider, or no public IPv4 known.
+pf_mail_address() {
+    "${PF_CA}" record converge --owner "$1-mx" "$2" --ipv4-only
 }
 
 # pf_records_put <owner> <file>: makes the owner's records exactly the file. Exit 3: no
@@ -45,19 +58,25 @@ pf_records_put() {
     "${PF_CA}" record put --owner "$1" --file "$2"
 }
 
-# pf_mail_cert <name> <host>: the certificate for <name>, issued once by ca-manager
-# through the domain's provider with a key kept across renewals (the published TLSA
-# record stays true), then put on the VM with Postfix and Dovecot reloaded when it
-# changed. Returns 1 with a message when it could not.
+# pf_mail_cert <certificate> <fqdn> <host>: the certificate <certificate> (ca-manager's
+# name for it: the instance) for <fqdn>, issued once through the domain's provider with
+# a key kept across renewals (the published TLSA record stays true), then put on the VM
+# with Postfix and Dovecot reloaded when it changed. Returns 1 with a message when it
+# could not.
 pf_mail_cert() {
-    local name="$1" host="$2"
+    local name="$1" fqdn="$2" host="$3" rc=0
     if ! "${PF_CA}" status --json 2>/dev/null | jq -e --arg n "${name}" '.certificates[$n] // empty' >/dev/null; then
-        info "  ordering the certificate for ${name} through the site's DNS provider"
-        "${PF_CA}" acme-cert issue "${name}" --dns "${name}" --reuse-key \
-            || { warn "  the certificate order for ${name} failed (ca-manager acme-cert issue ${name} --dns ${name} --reuse-key)"; return 1; }
+        info "  ordering the certificate for ${fqdn} through the site's DNS provider"
+        "${PF_CA}" acme-cert issue "${name}" --dns "${fqdn}" --reuse-key || rc=$?
+        if [[ ${rc} -eq 3 ]]; then
+            warn "  ca-manager has no usable DNS provider for ${fqdn}: set certificateSource vm, with acmeDnsProvider and ~/secrets/mailserver-acme-dns.env"
+            return 1
+        elif [[ ${rc} -ne 0 ]]; then
+            warn "  the certificate order for ${fqdn} failed (ca-manager acme-cert issue ${name} --dns ${fqdn} --reuse-key)"; return 1
+        fi
     fi
     "${PF_CA}" cert deliver "${name}" --host "${host}" --dir "${PF_CERT_DIR}" --as "${PF_CERT_AS}" \
         --group "${PF_CERT_GROUP}" --reload "${PF_CERT_RELOAD}" >/dev/null \
-        || { warn "  could not put the certificate on ${host} (ca-manager cert deliver ${name})"; return 1; }
+        || { warn "  could not put the certificate for ${fqdn} on ${host} (ca-manager cert deliver ${name})"; return 1; }
     return 0
 }

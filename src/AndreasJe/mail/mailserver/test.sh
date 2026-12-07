@@ -164,7 +164,7 @@ CERT_SOURCE="$(get_config_value 'certificateSource' 'vm')"
 if [[ "${DOMAIN}" != invalid.example && "${CERT_SOURCE}" == platform ]]; then
     # shellcheck source=lib/platform.sh
     . "$(dirname "${BASH_SOURCE[0]}")/lib/platform.sh"
-    "${PF_CA}" status --json 2>/dev/null | jq -e --arg n "mail.${DOMAIN}" --arg h "${MAIL_HOST}" \
+    "${PF_CA}" status --json 2>/dev/null | jq -e --arg n "${VMNAME}" --arg h "${MAIL_HOST}" \
         '.certificates[$n].deliveries // [] | any(.host == $h)' >/dev/null \
         && pass "F25 ca-manager holds the certificate of mail.${DOMAIN} and delivers its renewals to ${MAIL_HOST}" \
         || fail "F25 ca-manager has no certificate of mail.${DOMAIN} delivered to ${MAIL_HOST} (module-manager update ${VMNAME})"

@@ -46,7 +46,7 @@ case "${WHAT}" in
             # key (kept from then on) and delivers it; the VM serves the old one until then.
             # shellcheck source=lib/platform.sh
             . "${HERE}/lib/platform.sh"
-            "${PF_CA}" cert remove "${fqdn}" || die "ca-manager could not forget ${fqdn}"
+            "${PF_CA}" cert remove "${VMNAME}" || die "ca-manager could not forget the certificate ${VMNAME} (${fqdn})"
         else
             # Without its key lego orders anew instead of renewing; the served copy stays until then.
             on_vm "sudo find '/var/lib/acme/.lego/${fqdn}' -name '${fqdn}.key' -delete && sudo systemctl start 'acme-order-renew-${fqdn}.service'" \
