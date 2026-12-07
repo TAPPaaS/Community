@@ -75,6 +75,7 @@ Each item waits for a change in the TAPPaaS platform. The table says what the pl
 |---|---|
 | Webmail sign-in with each user's own Authentik token | Removes the webmail's login (SPEC.md, section 6.5) and risk R28. Needs a Mail app and a Dovecot that both support it |
 | Device certificates for mail programs | See below |
+| An alias for one domain only | `mail-alias-<name>` is the address at every domain of the server. A group naming its domain (for example an attribute on the group) would let `info@` of two domains go to different people |
 | A small webmail module for sites without Nextcloud | A separate module (a classic webmail) named in `clientModules`: it gets the same pinhole, ManageSieve included. Users sign in with their own app password, so it needs no login that opens every mailbox |
 | Filters and vacation replies for mail programs | An option that opens ManageSieve to the client zones, for mail programs that can edit Sieve scripts. Today only a module of the site reaches it |
 | Certificate-transparency watch | Keep a ledger of the serials the module's own ACME account was issued, and compare them with the public log for `mail.<mailDomain>`. Raises an alert on a certificate that is not in the ledger |
@@ -112,7 +113,8 @@ To find out first: which mail programs handle a required client certificate well
 
 | Point | What is unverified |
 |---|---|
-| MTA-STS for a mail domain that is not the site's domain | The name `mta-sts.<mailDomain>` needs its own public record and a certificate through the proxy (`proxyTls`). Not run |
+| MTA-STS for a mail domain that is not the environment's domain | Worked out from network:proxy's code: under `dnsMode` `per-service`, with a ca-manager provider for the domain, the name gets its public record from ca-manager and its certificate by HTTP-01, as other modules' names outside their environment's domain already do on a site. Not yet run for this module |
+| Aliases (`mailAliases`) and throwaway addresses | Built and evaluated (tests/s3-eval.sh, tests/alias-stub.sh); delivery and sending as an alias or a `+` address not yet run on a live server (tests D16, D17) |
 | The drills | The restore drill, the incident exercise and the satellite replacement are procedures in `docs/runbooks.md` that have not been run yet |
 | The setup without a satellite | Built, not run end to end |
 | DNS and certificate through ca-manager | Built against the interface agreed for ca-manager (`capabilities --json`, `record put`, `record converge --ipv4-only`, `acme-cert issue`), tested against stubs (tests/platform-stub.sh). Not yet run with a released ca-manager; the capability names may still change |

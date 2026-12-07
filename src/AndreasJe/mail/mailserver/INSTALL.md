@@ -223,6 +223,42 @@ network-manager modify <mail-zone> --set pinhole-allowed-from=<current list>,<zo
 module-manager update mailserver
 ```
 
+## Shared and throwaway addresses
+
+**Shared addresses (aliases)** such as `security@` or `info@` are Authentik
+groups. Turn them on once:
+
+```bash
+./set-field.sh mailAliases true
+module-manager update mailserver
+```
+
+Then each alias is one command, or a group made in Authentik's admin interface
+(Directory, Groups) named `mail-alias-<name>`:
+
+```bash
+./mail-alias.sh add security lars erik      # security@ every domain of the server, to lars and erik
+./mail-alias.sh list
+./mail-alias.sh remove security erik
+./mail-alias.sh delete security             # the address stops existing
+```
+
+- The alias exists at every domain of the server (`security@tappaas.org` and
+  `security@tappaas.biz`).
+- Members receive the mail in their own mailbox and may send as the alias: add
+  it as an identity in the mail program. A member must also be in `mail-users`.
+- A change reaches the mail server within about five minutes (the outpost's
+  refresh). No update is needed.
+- Keep an alias in one place: Authentik or `mail-alias.sh`. Not
+  `identity-manager group add`: its reconcile would take out members added in
+  Authentik.
+- `postmaster@` and `abuse@` are not aliases: they go to `postmasterTarget`.
+
+**Throwaway addresses** need nothing: `jane+shop@<mailDomain>` reaches jane,
+filed in a folder `shop`, and she may send as it. For sites whose forms refuse a
+`+`, `./set-field.sh recipientDelimiter '+-'` makes `jane-shop@` work too (then
+every `jane-…@` address reaches jane).
+
 ## Webmail: Nextcloud
 
 Where the site has a `nextcloud` module, the update opens a pinhole from that
@@ -367,6 +403,9 @@ step:
 can. A site with `~/secrets/mailserver-dns.env`, `acmeDnsProvider` or
 `~/secrets/mailserver-acme-dns.env` keeps working as before; so does any site
 whose ca-manager does not offer these verbs.
+
+1.3.0 adds shared addresses (`mailAliases`) and `recipientDelimiter`. Both
+off or at their default, the server builds exactly as before.
 
 To stay as before, set `clientZones` and `clientModules` to `[]` first.
 

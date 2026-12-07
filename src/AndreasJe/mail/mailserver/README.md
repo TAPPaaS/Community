@@ -71,6 +71,19 @@ Authentik e-mail. With `extraDomains`, the same mailbox also has
 the outpost keeps a cached view of the directory and refreshes it that often.
 `./revoke-sessions.sh <address>` ends a removed user's open sessions.
 
+**Shared addresses.** With `mailAliases: true`, an Authentik group
+`mail-alias-<name>` is the address `<name>@` every domain of the server. Its
+members receive the mail and may send as it. Make one in Authentik's admin
+interface (Directory, Groups) or with:
+
+```bash
+./mail-alias.sh add security lars erik
+```
+
+**Throwaway addresses.** `jane+shop@<mailDomain>` reaches jane and lands in a
+folder `shop`, with nothing to set up. To burn it, she deletes or filters that
+folder.
+
 ## Operating it
 
 | Script | What |
@@ -80,6 +93,7 @@ the outpost keeps a cached view of the directory and refreshes it that often.
 | `delete-mailbox.sh <address>` | Delete a mailbox for good, in two steps |
 | `rotate-credentials.sh lookup-password\|outpost-token\|certificate-key\|webmail-login` | Rotate one credential |
 | `audit-log.sh <user> [days]` | A user's logins, with client addresses |
+| `mail-alias.sh list\|add\|remove\|delete` | Shared addresses (aliases) as Authentik groups |
 | `site-relay.sh <node>...` | Send the site's own notices through the mail server; the update runs it for every node when `relaySiteNotices` is on |
 | `lib/dns-records.sh print\|publish\|check [--domain <domain>]` | The mail domains' DNS records |
 | `lib/preflight.sh <domain> <address> [--server <name>]` | Is a domain and address fit for mail |

@@ -83,6 +83,7 @@ For an operator or reviewer deciding whether to run the `mailserver` module. The
 - The outpost reaches Authentik at its public name, `identity.<site domain>`, through the site's proxy, with the certificate verified.
 - `lib/authentik-ldap.sh` creates the objects listed under "What the update changes outside the mail VM", named after the instance. Each instance has its own set.
 - `postmaster@` and `abuse@` of every domain forward to `postmasterTarget`.
+- With `mailAliases`, an Authentik group `mail-alias-<name>` is the shared address `<name>@<every domain>`: a Postfix LDAP map finds the group's members that are also in the mail group, for delivery and as the owners allowed to send as it. No member with a mailbox, no address. `<user>+<anything>` reaches `<user>` (recipient delimiter); `recipientDelimiter: "+-"` adds `<user>-<anything>`.
 - The site's Nextcloud can have a login of its own (`webmailLogin: true`; off by default). It signs its users in through Authentik and holds no password of theirs, so it opens their mailboxes only with a master user `webmail-<module>` that opens any mailbox of the mail group, for IMAP, sending and filters. The mail server accepts it from the Nextcloud VM's address only and keeps a hash of its password. `update.sh` makes the password, hands it to both sides and keeps no copy; every update checks that they still match. Without it, users add their account in Nextcloud by hand, with an app password.
 - Nextcloud makes the account for a user whose e-mail address is at the mail domain. A member of the mail group with no address in Authentik gets `<username>@<mailDomain>` from `update.sh`; a member with an address elsewhere is named by the update and left alone.
 
@@ -284,7 +285,7 @@ Set fields with `./set-field.sh <field> <value>` (INSTALL.md), then `module-mana
 
 ### Tests
 
-`test.sh` runs in one pass: F (services, ports, certificate, DNS, public path, hardening), N (N1 ManageSieve, N2 the webmail's login) and D (login and mail flow with test accounts). With `ldap` it creates three temporary Authentik users with short-lived app passwords, their mailboxes and test mail, and removes them. The public-path checks (F5 to F9, F20, F21) need the public address: a satellite that carries the module, or `MAILSERVER_PUBLIC_IP`. `tests/s3-eval.sh` evaluates `mailserver.nix` with sample settings. `module-manager validate --blueprint .` checks the module files. `tests/load.py` repeats the load figures in [docs/performance.md](docs/performance.md).
+`test.sh` runs in one pass: F (services, ports, certificate, DNS, public path, hardening), N (N1 ManageSieve, N2 the webmail's login) and D (login and mail flow with test accounts). With `ldap` it creates three temporary Authentik users with short-lived app passwords, their mailboxes and test mail (and, with `mailAliases`, a temporary alias group), and removes them. The public-path checks (F5 to F9, F20, F21) need the public address: a satellite that carries the module, or `MAILSERVER_PUBLIC_IP`. `tests/s3-eval.sh` evaluates `mailserver.nix` with sample settings. `module-manager validate --blueprint .` checks the module files. `tests/load.py` repeats the load figures in [docs/performance.md](docs/performance.md).
 
 ## Limits
 

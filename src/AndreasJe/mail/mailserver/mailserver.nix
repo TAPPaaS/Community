@@ -73,6 +73,46 @@ let
   mailUsers = "(memberOf=cn=mail-users${instSuffix},ou=groups,${ldapBase})";
   loginCache = cfg.loginCacheSeconds or 0;
 
+  # Shared addresses (SPEC.md, Aliases). With mailAliases, an Authentik group
+  # mail[-<environment>]-alias-<name> is the address <name>@<every domain of the server>:
+  # mail to it goes to those of its members who have a mailbox here, and they may send
+  # as it. Groups are made and edited in Authentik (or ./mail-alias.sh); the outpost
+  # shows them to Postfix without a module update. An alias without such a member does
+  # not exist. Unset or false, nothing changes.
+  mailAliases = isLdap && (cfg.mailAliases or false) == true;
+  aliasGroup = "mail${instSuffix}-alias-";
+  aliasMap = "/run/postfix/ldap-mail-aliases.cf";
+  aliasMapSetup = pkgs.writeShellScript "mail-aliases-map" ''
+    set -euo pipefail
+    umask 077
+    install -d -m 0755 /run/postfix
+    {
+      cat <<'MAP'
+    server_host = ldap://127.0.0.1:3389
+    start_tls = no
+    version = 3
+    search_base = ou=users,${ldapBase}
+    scope = sub
+    bind = yes
+    bind_dn = cn=${vmname}-bind,ou=users,${ldapBase}
+    query_filter = (&(memberOf=cn=${aliasGroup}%u,ou=groups,${ldapBase})${mailUsers})
+    domain = ${lib.concatStringsSep ", " allDomains}
+    result_attribute = cn
+    result_format = %s@${mailDomain}
+    MAP
+      printf 'bind_pw = '; tr -d '\n' < ${ldapBindPw}
+    } > ${aliasMap}.new
+    mv ${aliasMap}.new ${aliasMap}
+  '';
+  # The submission ports' owner check (reject_sender_login_mismatch): the mailbox map of
+  # simple-nixos-mailserver, then the alias map (an alias's owners are its members).
+  senderLoginMaps = "hash:/etc/postfix/vaccounts,ldap:/run/postfix/ldap-sender-login-map.cf,ldap:${aliasMap}";
+
+  # Throwaway addresses: <user>+<anything>@<domain> reaches <user>'s mailbox (Postfix and
+  # Dovecot's recipient delimiter). recipientDelimiter "+-" also takes <user>-<anything>,
+  # for forms that refuse a "+".
+  recipientDelimiter = cfg.recipientDelimiter or "+";
+
   # MTA-STS (RFC 8461): senders that honour it deliver to this domain only over TLS
   # with a certificate for the named MX. "testing" only reports; "none" publishes nothing.
   mtaStsMode = cfg.mtaStsMode or "enforce";
@@ -150,6 +190,9 @@ in
   assertions = [{
     assertion = lib.all (d: builtins.match domainPattern d != null) extraDomains;
     message = "extraDomains: each entry must be a domain name such as example.net";
+  } {
+    assertion = builtins.match "[+-]{1,2}" recipientDelimiter != null;
+    message = "recipientDelimiter: \"+\", \"-\" or \"+-\"";
   }];
   services.openssh.settings = { PasswordAuthentication = false; PermitRootLogin = "no"; AllowTcpForwarding = "no"; };
 
@@ -161,6 +204,8 @@ in
     bounce_queue_lifetime = "2d";
     mime_header_checks = "pcre:${blockedAttachments}";
     smtpd_helo_required = true;
+    # mailAliases: after simple-nixos-mailserver's own alias tables.
+    virtual_alias_maps = lib.mkIf mailAliases (lib.mkAfter [ "ldap:${aliasMap}" ]);
   } // lib.optionalAttrs smtpLimits {
     # Per client address and minute: slows guessing and floods without
     # touching a normal sender. smtpLimits = false lifts them.
@@ -208,6 +253,9 @@ in
     inherit virusScanning;
     dkim = { enable = true; defaults.selector = cfg.dkimSelector or "mail"; };
     quota.defaults.perUser = cfg.mailQuota or "5G";
+  } // lib.optionalAttrs (recipientDelimiter != "+") {
+    inherit recipientDelimiter;
+  } // {
 
     # postmaster@ and abuse@ of every domain: an alias to a local account, a forward
     # to an Authentik user's mailbox (aliases take declared accounts only).
@@ -336,6 +384,15 @@ in
   systemd.services."acme-order-renew-${fqdn}" = lib.mkIf (!isPlaceholder && !platformCert) {
     unitConfig.ConditionPathExists = "/etc/secrets/acme-dns-credentials.env";
   };
+
+  # mailAliases: the alias map, with the bind password added as for simple-nixos-mailserver's
+  # own LDAP maps; looked up for delivery and, on the submission ports, for sending.
+  systemd.services.postfix-setup = lib.mkIf mailAliases {
+    preStart = lib.mkAfter "${aliasMapSetup}";
+    restartTriggers = [ aliasMapSetup ];
+  };
+  services.postfix.submissionOptions.smtpd_sender_login_maps = lib.mkIf mailAliases (lib.mkForce senderLoginMaps);
+  services.postfix.submissionsOptions.smtpd_sender_login_maps = lib.mkIf mailAliases (lib.mkForce senderLoginMaps);
 
   # Self-signed certificate while the domain is the placeholder.
   systemd.services.mail-selfsigned-cert = lib.mkIf isPlaceholder {

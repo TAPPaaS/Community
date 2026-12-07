@@ -69,6 +69,16 @@ eval_refused() {
     if grep -q -- "$3" <<<"${out}"; then echo "  ✓ ${name}"; else echo "  ✗ ${name}: refused for another reason"; tail -5 <<<"${out}" | sed 's/^/    /'; return 1; fi
 }
 
+# eval_contains <name> <json> <nix expression over c (the config)> <text>: the string the
+# expression gives contains <text>
+eval_contains() {
+    local name="$1" got
+    prepare "${name}" "$2"
+    got="$(nix-instantiate --eval --strict --json -I "nixpkgs=${NIXPKGS}" -I "nixos-config=${WORK}/${name}/mailserver.nix" \
+        -E "let c = (import <nixpkgs/nixos> { }).config; in $3" 2>&1)" || { echo "  ✗ ${name}"; tail -5 <<<"${got}" | sed 's/^/    /'; return 1; }
+    if grep -qF -- "$4" <<<"$(jq -r . <<<"${got}")"; then echo "  ✓ ${name}"; else echo "  ✗ ${name}: no '$4' in"; jq -r . <<<"${got}" | sed 's/^/    /' | tail -20; return 1; fi
+}
+
 rc=0
 eval_case defaults '{"vmname":"mailserver"}' || rc=1
 eval_case placeholder-local '{"vmname":"mailserver","authBackend":"local","virusScanning":false}' || rc=1
@@ -111,4 +121,29 @@ eval_value platform-certificate-file "${PF}" config.mailserver.x509.certificateF
 eval_value platform-certificate-key "${PF}" config.mailserver.x509.privateKeyFile '"/var/lib/mail-cert/mail.key"' || rc=1
 eval_value platform-no-acme-on-vm "${PF}" config.security.acme.certs '{}' || rc=1
 eval_value platform-stand-in-certificate "${PF}" 'config.systemd.services.mail-platform-cert-placeholder.requiredBy' '["postfix.service","dovecot.service"]' || rc=1
+# Aliases (mailAliases): Authentik groups mail-alias-<name>. Unset, false, or without
+# Authentik logins, the system is the same.
+AL='{"vmname":"mailserver","mailDomain":"example.org","extraDomains":["example.net"],"postmasterTarget":"jane@example.org","mailAliases":true}'
+ALIAS_SCRIPT='builtins.concatStringsSep "" (map (d: d.text or "") c.systemd.services.postfix-setup.restartTriggers)'
+eval_case aliases "${AL}" || rc=1
+eval_same aliases-unset-is-false "${TWO}" "${TWO%\}},\"mailAliases\":false}" || rc=1
+eval_same aliases-ignored-without-authentik '{"vmname":"mailserver","mailDomain":"example.org","authBackend":"local","virusScanning":false}' \
+    '{"vmname":"mailserver","mailDomain":"example.org","authBackend":"local","virusScanning":false,"mailAliases":true}' || rc=1
+eval_value aliases-delivery "${AL}" config.services.postfix.settings.main.virtual_alias_maps \
+    '["hash:/etc/postfix/virtual","ldap:/run/postfix/ldap-mail-aliases.cf"]' || rc=1
+eval_value aliases-send-as "${AL}" config.services.postfix.submissionOptions.smtpd_sender_login_maps \
+    '"hash:/etc/postfix/vaccounts,ldap:/run/postfix/ldap-sender-login-map.cf,ldap:/run/postfix/ldap-mail-aliases.cf"' || rc=1
+eval_value aliases-send-as-465 "${AL}" config.services.postfix.submissionsOptions.smtpd_sender_login_maps \
+    '"hash:/etc/postfix/vaccounts,ldap:/run/postfix/ldap-sender-login-map.cf,ldap:/run/postfix/ldap-mail-aliases.cf"' || rc=1
+eval_contains aliases-group-filter "${AL}" "${ALIAS_SCRIPT}" \
+    'query_filter = (&(memberOf=cn=mail-alias-%u,ou=groups,dc=mail,dc=tappaas)(memberOf=cn=mail-users,ou=groups,dc=mail,dc=tappaas))' || rc=1
+eval_contains aliases-every-domain "${AL}" "${ALIAS_SCRIPT}" 'domain = example.org, example.net' || rc=1
+eval_contains aliases-env-instance '{"vmname":"mailserver-acme","mailDomain":"acme.example","mailAliases":true}' "${ALIAS_SCRIPT}" \
+    'memberOf=cn=mail-acme-alias-%u,ou=groups,dc=mail,dc=tappaas)(memberOf=cn=mail-users-acme,' || rc=1
+# Throwaway addresses: <user>+<anything> by default; recipientDelimiter "+-" adds <user>-<anything>.
+eval_value plus-addressing "${TWO}" config.services.postfix.settings.main.recipient_delimiter '"+"' || rc=1
+eval_value plus-addressing-dovecot "${TWO}" config.services.dovecot2.settings.recipient_delimiter '"+"' || rc=1
+eval_same recipient-delimiter-plus-is-default "${TWO}" "${TWO%\}},\"recipientDelimiter\":\"+\"}" || rc=1
+eval_value recipient-delimiter-dash "${TWO%\}},\"recipientDelimiter\":\"+-\"}" config.services.postfix.settings.main.recipient_delimiter '"+-"' || rc=1
+eval_refused recipient-delimiter-malformed "${TWO%\}},\"recipientDelimiter\":\".\"}" 'recipientDelimiter:' || rc=1
 exit ${rc}

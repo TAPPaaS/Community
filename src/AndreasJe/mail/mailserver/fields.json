@@ -16,6 +16,18 @@
         "example.net"
       ]
     },
+    "mailAliases": {
+      "description": "Shared addresses as Authentik groups. true: the group mail-alias-<name> (mail-<environment>-alias-<name> for an environment's instance) is the address <name>@ every domain of the server; its members who have a mailbox receive the mail and may send as it. Make and edit the groups in Authentik's admin interface or with ./mail-alias.sh; no update is needed for a change. A group without such a member is no address. Needs authBackend ldap. false (default) changes nothing.",
+      "type": "boolean",
+      "default": false,
+      "example": true
+    },
+    "recipientDelimiter": {
+      "description": "What separates a throwaway suffix from the username: '+' (default) delivers jane+shop@<domain> to jane, filed in a folder 'shop'. '+-' also delivers jane-shop@<domain>, for forms that refuse a '+'; then every jane-...@ address reaches jane.",
+      "type": "string",
+      "default": "+",
+      "example": "+-"
+    },
     "authBackend": {
       "description": "Where logins are checked. Leave it at ldap; local loosens it for a bring-up.",
       "type": "string",

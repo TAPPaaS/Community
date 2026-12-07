@@ -1,6 +1,6 @@
 # TAPPaaS mail module: specification
 
-Describes module version 1.2.0 as built. Planned work is in [ROADMAP.md](ROADMAP.md).
+Describes module version 1.3.0 as built. Planned work is in [ROADMAP.md](ROADMAP.md).
 
 ## 1. Summary
 
@@ -183,6 +183,8 @@ Settings that follow from nixos-mailserver 26.05 and Dovecot 2.4:
 | Mailbox address and login name | `<Authentik username>@<mailDomain>` of that instance. The address is never taken from the user's Authentik e-mail, so one user has a mailbox in every environment whose group they belong to. Dovecot rewrites every login name to `<local part>@<mailDomain>`: the bare username works, another domain does not exist. The mailbox directory follows Authentik's stable `uid`, so a rename keeps it. With `extraDomains`, `<Authentik username>@<extra domain>` is the same mailbox: mail to it lands there, and its owner may send as it (section 9.1) |
 | Service account | `<instance>-bind`, used by Postfix and Dovecot for lookups. Its secret is a non-expiring app password |
 | Role addresses | `postmaster@<mailDomain>` and `abuse@<mailDomain>`, and the same two in each extra domain, exist when `postmasterTarget` is set and forward to it. Set it: DMARC and TLS-RPT reports and the certificate authority's notices go to `postmaster@<mailDomain>` |
+| Shared addresses | With `mailAliases`, an Authentik group `mail-alias-<name>` is the address `<name>@<every domain>`: its members receive the mail and may send as it (section 6.6) |
+| Throwaway addresses | `<username>+<anything>@<domain>` reaches the user's mailbox, filed in a folder `<anything>`; no admin step (section 6.6) |
 | Bring-up only | `authBackend: local` gives two generated test accounts, `test1@` and `test2@`. It is never the default, and publishing the DNS records refuses it |
 
 ### 6.2 Provisioning
@@ -196,6 +198,7 @@ Settings that follow from nixos-mailserver 26.05 and Dovecot 2.4:
 | Join | `identity-manager user modify <username> --add-groups mail-users --email <username>@<mailDomain>` (the group is `mail-users-<environment>` for an environment's instance). The mailbox appears at first delivery. The user creates an app password in Authentik for a mail program. Webmail needs none (section 6.5) |
 | Lost device | The user or an admin revokes that one app password |
 | Suspend or leave | `identity-manager` changes the user's state or group. Login and delivery stop within the search refresh. `revoke-sessions.sh <mail-address>` ends open IMAP sessions and clears the cached login |
+| Shared address | `./mail-alias.sh add <name> <username>...`, or a group `mail-alias-<name>` made in Authentik's admin interface (section 6.6) |
 | Deletion | After the user has left the group, `delete-mailbox.sh <mail-address>` prints the mailbox directory, and `delete-mailbox.sh <mail-address> --delete <directory>` removes it. Backups and snapshots hold the mailbox until they expire. How long a leaver's mailbox is kept is the operator's rule |
 
 ### 6.4 Limits
@@ -223,6 +226,25 @@ Nextcloud signs its users in through Authentik and never sees a password, so its
 
 What it costs: whoever controls the Nextcloud VM can read and send as every mailbox of the mail group, including those of people who never use webmail (R28). A copy of Nextcloud's database alone does not give that: the login is refused from every other address.
 
+### 6.6 Shared and throwaway addresses
+
+**Shared addresses (aliases).** `mailAliases: true` turns them on. An alias is an Authentik group, so it is made and edited where the users already are, and no module update is needed for a change: the outpost shows it to Postfix within its search refresh (about five minutes).
+
+| Topic | Specification |
+|---|---|
+| Name | The group `mail-alias-<name>` is the address `<name>@`; for the instance `mailserver-<environment>` the group is `mail-<environment>-alias-<name>`. `<name>` in lower case |
+| Domains | Every domain of the server: `mail-alias-security` is `security@<mailDomain>` and `security@` each of `extraDomains`. An alias for one domain only is not offered (ROADMAP.md) |
+| Who receives | The group's members who are also in the mail group, each in their own mailbox. A member outside the mail group receives nothing |
+| Sending as it | Its members may send with it as sender (`reject_sender_login_mismatch` takes the alias's members as its owners), signed with the domain's DKIM key. Others may not (test D17) |
+| No member with a mailbox | The address does not exist: mail to it is refused during SMTP, as for any unknown address |
+| Precedence | `postmaster@` and `abuse@` go to `postmasterTarget` whatever group exists. A group named like a user takes that user's mail; `mail-alias.sh` refuses to make one |
+| Where it is edited | Authentik's admin interface (Directory, Groups) or `./mail-alias.sh`, which uses Authentik's API. Both make a group `identity-manager` does not manage, so its `reconcile` never changes the members. A group made with `identity-manager group add` works too, but its members are then the model's: one added in Authentik is taken out again at the next reconcile. Keep each alias in one place |
+| How | A Postfix LDAP map (`/run/postfix/ldap-mail-aliases.cf`) finds the users that are members of `mail-alias-<local part>` and of the mail group; it is a virtual alias map and, on the submission ports, a sender-login map. Its bind password is added at start, as for simple-nixos-mailserver's own maps |
+
+Unset or `false`, the system is built exactly as before (tests/s3-eval.sh compares it), and groups of that name do nothing.
+
+**Throwaway addresses.** `<username>+<anything>@<any domain of the server>` reaches the user's mailbox without an admin step, and is filed in a folder `<anything>` that appears by itself (simple-nixos-mailserver's recipient delimiter and Dovecot's detail mailbox). The user may also send as it. To burn one, the user deletes or filters that folder, or sets a filter that rejects it. `recipientDelimiter: "+-"` also takes `<username>-<anything>`, for forms that refuse a `+`; it is off by default because then every `<username>-…` address reaches the user. A self-service list of disposable aliases per user is not built: plus-addressing does the job with nothing to manage (test D16).
+
 ## 7. User-facing features
 
 | Need | Provided by |
@@ -241,7 +263,7 @@ Nextcloud reaches the mail server by the mail name through a pinhole from its ow
 | Field | Value |
 |---|---|
 | `kind`, `stack` | `vm`, `collaboration` (environment-scoped) |
-| `version`, `status` | 1.2.0, Development |
+| `version`, `status` | 1.3.0, Development |
 | `vmname`, `vmid` | `mailserver`, 330 |
 | `zone0` | `dmz` |
 | `dependsOn` | `backup:vm`, `cluster:ha`, `cluster:vm`, `network:nat`, `network:proxy`, `network:rules`, `templates:nixos` |
@@ -280,6 +302,8 @@ Fields are in `fields.json`, module tier. Defaults are the strict choice. Each l
 | `acmeChallengeAlias` | none | A name in another zone that takes the certificate challenge. `_acme-challenge.mail` is published as a CNAME to it, `acmeDnsProvider`'s credential belongs to that zone, and the VM holds no credential for the mail domain's own DNS |
 | `outpostImage` | `ghcr.io/goauthentik/ldap:2026.8.5` | The outpost image. `pre-update.sh` sets it to Authentik's version, pinned by digest (test F12) |
 | `dnsHost` | none | Where the mail domain's DNS is hosted, for `lib/dns-records.sh publish` with the module's own token. `cloudflare` is the only value `publish` writes to. Its token stays on the mothership. Not needed where `publish` goes through the site's ca-manager (section 9.2). With another DNS host, set by hand what `lib/dns-records.sh print` shows |
+| `mailAliases` | `false` | `true`: Authentik groups `mail-alias-<name>` are shared addresses `<name>@<every domain>` (section 6.6). Needs `authBackend: ldap` |
+| `recipientDelimiter` | `+` | What separates a throwaway suffix: `+` (`jane+shop@`), or `+-` to take `jane-shop@` as well (section 6.6) |
 | `loginCacheSeconds` | `0` | How long Dovecot remembers a successful login before asking Authentik again. `0` asks every time. A revoked app password keeps working for up to that long |
 | `dmarcPolicy` | `quarantine` | The published DMARC policy: `none`, `quarantine` or `reject` |
 | `smtpLimits` | `true` | Per-client limits per minute: 60 connections, 120 messages, 20 login attempts |
@@ -297,13 +321,13 @@ Fields are in `fields.json`, module tier. Defaults are the strict choice. Each l
 | `update.sh` | Secrets, Authentik objects, DNS records, certificate order, backup retention, webmail login, node relay (section 11.1). No Nix push and no rebuild: `templates:nixos` does both |
 | `test.sh` | The scripted checks (section 16) |
 | `set-field.sh` | Sets one of the module's own fields in the installed config, keeping the file's owner and mode |
-| `rotate-credentials.sh`, `revoke-sessions.sh`, `delete-mailbox.sh`, `audit-log.sh`, `site-relay.sh` | Operating tools (section 12) |
+| `rotate-credentials.sh`, `revoke-sessions.sh`, `delete-mailbox.sh`, `audit-log.sh`, `site-relay.sh`, `mail-alias.sh` | Operating tools (section 12) |
 | `lib/authentik-ldap.sh` | The Authentik objects (section 6.2) |
 | `lib/dns-records.sh` | The DNS records (section 9) |
 | `lib/blocklists.sh`, `lib/preflight.sh` | Blocklist lookups; the check of a domain and address before installing |
 | `lib/platform.sh` | The calls to the mothership's ca-manager: whether it can, DNS records, the certificate (section 9.2) |
 | `lib/webmail-login.sh`, `lib/webmail-nextcloud.sh` | Section 6.5: the mothership's part, and the part it runs on the Nextcloud VM |
-| `tests/s3-eval.sh`, `tests/platform-stub.sh`, `tests/load.py` | Evaluation of the Nix file with sample settings; the use of ca-manager against stubs; a load benchmark |
+| `tests/s3-eval.sh`, `tests/platform-stub.sh`, `tests/alias-stub.sh`, `tests/load.py` | Evaluation of the Nix file with sample settings; the use of ca-manager against stubs; `mail-alias.sh` against a stub Authentik; a load benchmark |
 | `README.md`, `INSTALL.md`, `DESIGN.md`, `COMPLIANCE.md`, `ROADMAP.md`, `AUTHORS.md`, `LICENSE` | Overview, install steps, design for reviewers, compliance settings, planned work, authors, licence |
 | `docs/` | `runbooks.md`, `user-notice.md`, `security-review.md`, `trust-scores.md`, `performance.md` |
 
@@ -347,7 +371,7 @@ The site's own DNS credential is never copied to the mail VM.
 
 Why CAA matters here: the A record points at the public address, so whoever controls it (the satellite's provider, or the site's WAN) could otherwise pass an HTTP challenge and obtain a valid certificate for `mail.<mailDomain>`. Restricting issuance to DNS-01 closes that.
 
-The MTA-STS policy file is served from the site through Caddy, never from the satellite. The mail VM serves the one file on port 8080, and `network:proxy` publishes it as `mta-sts.<mailDomain>` with the site's certificate. `pre-update.sh` sets that name from `mailDomain`. For a mail domain outside the site's domain the name needs its own public record and certificate (`proxyTls`); that case is not verified.
+The MTA-STS policy file is served from the site through Caddy, never from the satellite. The mail VM serves the one file on port 8080, and `network:proxy` publishes it as `mta-sts.<mailDomain>` with the site's certificate. `pre-update.sh` sets that name from `mailDomain`. A mail domain outside the environment's domain works the same way where the environment's `dnsMode` is `per-service` and ca-manager has a provider for the mail domain: `network:proxy` has ca-manager write the name's public A (and AAAA) record under the owner `<instance>`, and Caddy gets its certificate by HTTP-01. That is how other modules publish names outside their environment's domain on a site today. Under `dnsMode` `wildcard`, or without a provider, set `mta-sts.<domain> A <the site's public address>` by hand; Caddy then gets the certificate by HTTP-01 too.
 
 The operator sets, at the provider of the public address, the reverse DNS. In a satellite setup the satellite's provider may also block outbound port 25 by a default firewall rule; the operator removes it.
 
@@ -363,7 +387,7 @@ The operator sets, at the provider of the public address, the reverse DNS. In a 
 | Records | `@` MX `10 mail.<mailDomain>`; SPF `v=spf1 mx -all`; `<dkimSelector>._domainkey`; `_dmarc` with reports to `postmaster@<extra domain>`; `_smtp._tls` likewise; the three SRV records pointing at `mail.<mailDomain>`; `_mta-sts` once its policy is served |
 | Not in its zone | The A record, the HELO SPF, CAA, the challenge alias and the TLSA record: all belong to the name `mail.<mailDomain>`, which lives in the primary's zone. Reverse DNS names `mail.<mailDomain>` |
 | DANE | Looked up at the MX host's name, so the primary's TLSA record serves every domain. A sender uses it for an extra domain only when that domain's own zone is signed too |
-| MTA-STS | The same policy (`mx: mail.<mailDomain>`) under `https://mta-sts.<extra domain>/`. `pre-update.sh` gives the site's proxy a route for that name. It needs a public A record for `mta-sts.<extra domain>` pointing at the site's proxy; the proxy gets its certificate by HTTP-01 |
+| MTA-STS | The same policy (`mx: mail.<mailDomain>`) under `https://mta-sts.<extra domain>/`. `pre-update.sh` gives the site's proxy a route for that name (a `proxyRoutes` entry with its own `domain`). Its public A record comes from ca-manager as for the primary's name (section 9), or by hand; the proxy gets its certificate by HTTP-01 |
 | DNS host | `publish` finds each domain's zone with the same token, so the token needs both zones |
 
 `lib/dns-records.sh print|publish|check` works through every domain, the primary first; `--domain <domain>` limits it to one. `update.sh` publishes and corrects each domain on its own, so a domain added later goes public at the next update, as the first one did. `lib/preflight.sh <extra domain> <address> --server mail.<mailDomain>` checks one before it is added.
@@ -489,6 +513,7 @@ All run on the mothership.
 | `./delete-mailbox.sh <mail-address> [vmname] [--delete <directory>]` | Prints a mailbox's directory; with `--delete` removes it once the address has left the mail group |
 | `./audit-log.sh <username> [days] [vmname]` | Prints Authentik's events for the user and the mail server's login lines, with client addresses. `auth=<webmail-...>` marks a login by the webmail |
 | `./site-relay.sh [--new-password] <node>...` | Makes the named Proxmox nodes relay the site's own alerts through the mail server: submission with login over TLS, every sender rewritten to `site-notify@<mailDomain>`. It creates the Authentik service account `site-notify` in the mail group with a non-expiring app password. Without the inside mail name the nodes relay to `<vmname>.<zone>.internal`, encrypted but without certificate verification. Setting `relaySiteNotices` back to `false` undoes nothing on the nodes |
+| `./mail-alias.sh list\|add <name> <username>...\|remove <name> <username>...\|delete <name> [--instance <vmname>]` | Shared addresses as Authentik groups (section 6.6). Warns about a member without a mailbox; refuses a name that is a user, `postmaster` or `abuse` |
 | `lib/preflight.sh <mail-domain> <public-ipv4> [--via <ssh-host>] [--server <name>]` | Before installing: blocklists, shared suffix, reverse DNS, outbound port 25. `--server mail.<mailDomain>` for an extra domain. Changes nothing |
 | `lib/dns-records.sh print\|publish\|check [vmname] [--domain <domain>]` | Section 9 |
 
@@ -593,10 +618,15 @@ A run changes the site and calls outside:
 | D14 | End sessions | `revoke-sessions.sh` ends a user's open IMAP session |
 | D15 | Extra domains | For each of `extraDomains`: mail to `<test user>@<domain>` lands in that user's mailbox; an unknown recipient and a user outside the mail group are refused; `postmaster@` takes mail (where set); a logged-in user may send as the own name at that domain, DKIM-signed for it, and not as another user's |
 
+| D16 | Throwaway addresses | Mail to `<test user>+<suffix>@<mailDomain>` (and `-<suffix>` with `recipientDelimiter: "+-"`) lands in that user's mailbox; the user may send as it |
+| D17 | Aliases (`mailAliases`) | A temporary group `mail-alias-<tag>` with one test user in the mail group and one outside it: mail to `<tag>@` each domain is accepted and reaches the member; the member may send as it, a user outside the group may not; a name without a group is refused |
+
 ### 16.3 Static evaluation and load
 
 - `tests/s3-eval.sh [nixpkgs-path]` evaluates `mailserver.nix` the way the platform builds it, against stub baseline files, with 13 sample settings: defaults, placeholder with local accounts, loosened limits, local accounts with ClamAV, placeholder with LDAP, a real domain with another DNS provider, an environment instance, a postmaster target, the login cache, MTA-STS `testing` and `none`, and the webmail login on and off. For `extraDomains` it builds two domains with LDAP and with local accounts, checks that unset and `[]` build the same system and that the field is ignored without `mailDomain`, compares the domains, role addresses, the LDAP lookup, the local accounts' aliases, the MTA-STS name and IPv4-only sending with what they should be, and checks that a malformed domain is refused.
 - `tests/s3-eval.sh` also builds `certificateSource: platform` (the delivered files, no ACME client on the VM, the stand-in before Postfix and Dovecot) and checks that `vm` is the default and that the field is ignored without `mailDomain`.
+- `tests/s3-eval.sh` builds `mailAliases` and checks that unset, `false` and `authBackend: local` build the same system as without it; it compares the alias map's lookup (group name, mail group, every domain, an environment's instance), the virtual alias maps and the sender-login maps on 587 and 465. It checks the recipient delimiter `+` in Postfix and Dovecot, that `+` set explicitly builds the same system, `+-`, and that another value is refused.
+- `tests/alias-stub.sh` runs `mail-alias.sh` against a stub Authentik: the group names, one group per alias, members with and without a mailbox, list, remove, delete, and the names it refuses.
 - `tests/platform-stub.sh` runs `lib/dns-records.sh`, `pre-update.sh` and `lib/platform.sh` against a stub ca-manager, offline: `record put` with one file for every domain and no address record, the mail A record by `record converge --owner <instance>-mx --ipv4-only` with `natVia` `wan` and by hand through a satellite, the old path with the module's token file, with an older ca-manager and without a provider for every domain; `certificateSource` chosen only where it is safe; the certificate issued once with its key kept and delivered with the reloads.
 - `tests/load.py` is a benchmark: `smtp` delivers messages over parallel sessions on port 25, `imap` loops logins and fetches. Results are in `docs/trust-scores.md` and `docs/performance.md`.
 

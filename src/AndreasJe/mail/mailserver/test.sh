@@ -285,7 +285,7 @@ fi
 # local: the VM's generated test1@/test2@. ldap: two temporary Authentik users in
 # mail-users and one outside it, each with a 25-minute app password; every object
 # is recorded by pk and deleted on exit (never by name: see lib/authentik-ldap.sh).
-T1=""; T2=""; P1=""
+T1=""; T2=""; P1=""; P2=""; U3_PK=""
 if [[ "${AUTH_BACKEND}" == local ]]; then
     T1="test1@${DOMAIN}"; T2="test2@${DOMAIN}"
     on_vm "sudo cat /etc/secrets/mail-test1.pw" > "${WORK}/t1"
@@ -324,8 +324,8 @@ elif [[ "${AUTH_BACKEND}" == ldap ]]; then
         AU_PK="${pk}"; AU_MAIL="${name}@${DOMAIN}"; AU_PW="${pw}"; AU_ACCT="${acct}"
     }
     ak_user a yes && { U1_PK="${AU_PK}"; T1="${AU_MAIL}"; P1="${AU_PW}"; A1="${AU_ACCT}"; }
-    ak_user b yes && T2="${AU_MAIL}"
-    ak_user c no && { T3="${AU_MAIL}"; P3="${AU_PW}"; }
+    ak_user b yes && { T2="${AU_MAIL}"; P2="${AU_PW}"; }
+    ak_user c no && { T3="${AU_MAIL}"; P3="${AU_PW}"; U3_PK="${AU_PK}"; }
     [[ -n "${P1}" && -n "${T2}" && -n "${P3}" ]] || { fail "could not create the temporary Authentik test users"; }
     info "  waiting for the outpost's cached search to see the new users (up to 6 minutes)"
     for _i in $(seq 1 36); do
@@ -482,6 +482,16 @@ else
     [[ "${q}" =~ ^[0-9]+$ && "${q}" -gt 0 ]] && pass "D12 quota enforced for ${T2} (limit ${q} KiB)" || fail "D12 no storage quota on ${T2}"
 fi
 
+# in_mailbox <subject>: the file of the delivered message, after up to a minute
+in_mailbox() {
+    local f="" _i
+    for _i in $(seq 1 12); do
+        f="$(on_vm "sudo find /var/vmail/ -type f \\( -path '*/cur/*' -o -path '*/new/*' \\) -exec grep -ls 'Subject: $1' {} + 2>/dev/null | head -1")"
+        [[ -n "${f}" ]] && break; sleep 5
+    done
+    echo "${f}"
+}
+
 # ── D15: the extra domains (extraDomains) ────────────────────────────────────
 # Each member has the same mailbox under every domain: mail to <user>@<extra> lands
 # in it, the owner may send as that address, signed with the extra domain's own
@@ -489,15 +499,6 @@ fi
 if [[ ${#EXTRA[@]} -gt 0 && -n "${P1}" ]]; then
     info "  D: the extra domains ${EXTRA[*]}"
     auth1=(--auth LOGIN --auth-user "${T1}" --auth-password "${P1}")
-    # in_mailbox <subject>: the file of the delivered message, after up to a minute
-    in_mailbox() {
-        local f="" _i
-        for _i in $(seq 1 12); do
-            f="$(on_vm "sudo find /var/vmail/ -type f \\( -path '*/cur/*' -o -path '*/new/*' \\) -exec grep -ls 'Subject: $1' {} + 2>/dev/null | head -1")"
-            [[ -n "${f}" ]] && break; sleep 5
-        done
-        echo "${f}"
-    }
     for X in "${EXTRA[@]}"; do
         X1="${T1%@*}@${X}"; X2="${T2%@*}@${X}"
         subj="d15-in-$$-$(date +%s)"
@@ -529,6 +530,67 @@ if [[ ${#EXTRA[@]} -gt 0 && -n "${P1}" ]]; then
             else fail "D15 message from ${X1} delivered without a DKIM signature for ${X}"; fi
         else fail "D15 ${T1} may not send as ${X1}: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"; fi
     done
+fi
+
+# ── D16: throwaway addresses (recipient delimiter) ───────────────────────────
+# <user>+<anything> reaches <user>'s mailbox (filed in the folder <anything>), and the
+# owner may send as it; with recipientDelimiter "+-", <user>-<anything> as well.
+if [[ -n "${P1}" ]]; then
+    info "  D: throwaway addresses"
+    auth1=(--auth LOGIN --auth-user "${T1}" --auth-password "${P1}")
+    DELIMS="$(get_config_value 'recipientDelimiter' '+')"
+    for (( i=0; i<${#DELIMS}; i++ )); do
+        c="${DELIMS:i:1}"; sub_addr="${T2%@*}${c}d16shop@${DOMAIN}"; subj="d16-$$-${i}-$(date +%s)"
+        out="$(swaks --port 25 --from "outside@example.com" --to "${sub_addr}" --header "Subject: ${subj}" --body "throwaway")"
+        if grep -qE "^<[-~] +250 .*queued" <<<"${out}"; then
+            [[ -n "$(in_mailbox "${subj}")" ]] && pass "D16 mail to ${sub_addr} lands in the mailbox of ${T2}" \
+                || fail "D16 mail to ${sub_addr} accepted, but not delivered within a minute"
+        else fail "D16 mail to ${sub_addr} refused: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"; fi
+        out="$(swaks --port 587 -tls "${auth1[@]}" --from "${T1%@*}${c}d16shop@${DOMAIN}" --to "${T2}" --quit-after RCPT)"
+        grep -qE "^<[-~] +250 " <<<"$(grep -A1 'RCPT TO' <<<"${out}")" && pass "D16 ${T1} may send as ${T1%@*}${c}d16shop@${DOMAIN}" \
+            || fail "D16 ${T1} may not send as its own throwaway address: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"
+    done
+fi
+
+# ── D17: aliases (mailAliases) ───────────────────────────────────────────────
+# A temporary Authentik group mail-alias-<tag> with the first test user and the one
+# outside mail-users: mail to <tag>@<each domain> reaches the first, its member may
+# send as it, a user outside the group may not. Deleted on exit with the users.
+if [[ "${AUTH_BACKEND}" == ldap && "$(get_config_value 'mailAliases' 'false')" == true && -n "${P1}" && -n "${P2}" ]]; then
+    info "  D: aliases"
+    ALIAS="${tag}x"; ALIAS_ADDR="${ALIAS}@${DOMAIN}"
+    apk="$(_ak POST /core/groups/ -d "{\"name\":\"mail${AK_LDAP_GROUP#mail-users}-alias-${ALIAS}\"}" | jq -r .pk)"
+    if [[ -z "${apk}" || "${apk}" == null ]]; then fail "D17 could not make the temporary alias group"
+    else
+        AK_CREATED=("/core/groups/${apk}/" "${AK_CREATED[@]}")
+        _ak POST "/core/groups/${apk}/add_user/" -d "{\"pk\":${U1_PK}}" >/dev/null
+        [[ -n "${U3_PK}" ]] && _ak POST "/core/groups/${apk}/add_user/" -d "{\"pk\":${U3_PK}}" >/dev/null
+        info "  waiting for the outpost's cached search to see the new group (up to 6 minutes)"
+        for _i in $(seq 1 36); do
+            out="$(swaks --port 25 --from "outside@example.com" --to "${ALIAS_ADDR}" --quit-after RCPT)"
+            grep -qE "^<[-~] +250 " <<<"$(grep -A1 'RCPT TO' <<<"${out}")" && break
+            sleep 10
+        done
+        subj="d17-in-$$-$(date +%s)"
+        out="$(swaks --port 25 --from "outside@example.com" --to "${ALIAS_ADDR}" --header "Subject: ${subj}" --body "to the alias")"
+        if grep -qE "^<[-~] +250 .*queued" <<<"${out}"; then
+            [[ -n "$(in_mailbox "${subj}")" ]] && pass "D17 mail to the alias ${ALIAS_ADDR} reaches its member ${T1}" \
+                || fail "D17 mail to ${ALIAS_ADDR} accepted, but not delivered within a minute"
+        else fail "D17 mail to the alias ${ALIAS_ADDR} refused: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"; fi
+        for X in "${EXTRA[@]}"; do
+            out="$(swaks --port 25 --from "outside@example.com" --to "${ALIAS}@${X}" --quit-after RCPT)"
+            grep -qE "^<[-~] +250 " <<<"$(grep -A1 'RCPT TO' <<<"${out}")" && pass "D17 the alias exists at ${X} too" || fail "D17 ${ALIAS}@${X} refused"
+        done
+        out="$(swaks --port 587 -tls "${auth1[@]}" --from "${ALIAS_ADDR}" --to "${T2}" --quit-after RCPT)"
+        grep -qE "^<[-~] +250 " <<<"$(grep -A1 'RCPT TO' <<<"${out}")" && pass "D17 the member ${T1} may send as ${ALIAS_ADDR}" \
+            || fail "D17 the member may not send as the alias: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"
+        out="$(swaks --port 587 -tls --auth LOGIN --auth-user "${T2}" --auth-password "${P2}" --from "${ALIAS_ADDR}" --to "${T1}" --quit-after RCPT)"
+        grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D17 ${T2}, not a member, may not send as the alias" || fail "D17 a non-member could send as ${ALIAS_ADDR}"
+        out="$(swaks --port 25 --from "outside@example.com" --to "${tag}-noalias@${DOMAIN}" --quit-after RCPT)"
+        grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D17 an alias without a group does not exist" || fail "D17 ${tag}-noalias@${DOMAIN} accepted"
+    fi
+elif [[ "$(get_config_value 'mailAliases' 'false')" == true ]]; then
+    skip "D17 aliases need Authentik test users"
 fi
 
 # D13: TLS 1.0 and 1.1 are refused; 1.2 is accepted.
