@@ -70,13 +70,26 @@ bl_domain() {
 }
 
 # mail_public_ip <instance>: the address mail comes from — the mail-relay satellite's
-# that carries the instance, else MAILSERVER_PUBLIC_IP. Empty when neither is known.
+# that carries the instance, else the site's WAN address when its ports are on the WAN
+# (natVia wan), else MAILSERVER_PUBLIC_IP. Empty when none is known.
 mail_public_ip() {
     local f ip=""
     for f in "${CONFIG_DIR:-/home/tappaas/config}"/*.json; do
         ip="$(jq -r --arg m "$1" 'select((.roles // []) | index("mail-relay")) | select((.mailRelay.modules // []) | index($m)) | .address // empty' "${f}" 2>/dev/null)"
         [[ -n "${ip}" ]] && break
     done
+    # Ports straight on the site's WAN (natVia wan): the site's own public IPv4,
+    # site.json network.publicIp, or with "auto" what the firewall's WAN holds.
+    if [[ -z "${ip}" ]]; then
+        local cfgdir="${CONFIG_DIR:-/home/tappaas/config}" via pub
+        via="$(jq -r '.config["network:nat"].natVia // .natVia // empty' "${cfgdir}/$1.json" 2>/dev/null)"
+        if [[ "${via}" == wan ]]; then
+            pub="$(jq -r '.network.publicIp // empty' "${cfgdir}/site.json" 2>/dev/null)"
+            [[ "${pub}" =~ ^[0-9]+(\.[0-9]+){3}$ ]] && ip="${pub}"
+            [[ -n "${ip}" ]] || ip="$(jq -r 'select(.private != true) | .ipv4 // empty' \
+                "${TAPPAAS_WAN_ADDRESS_FILE:-/var/lib/tappaas/wan-address.json}" 2>/dev/null)"
+        fi
+    fi
     ip="${ip:-${MAILSERVER_PUBLIC_IP:-}}"
     [[ "${ip}" =~ ^[0-9]+(\.[0-9]+){3}$ ]] && echo "${ip}"
     return 0
