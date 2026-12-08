@@ -370,20 +370,31 @@ ck "neighbors: no client list from the controller is []" "0" "$(plugin_interroga
 echo "── vlan-retire ──"
 RLOG="$(mktemp)"
 _unifi_login() { :; }
-_unifi_send() { echo "$1 $2" >> "${RLOG}"; echo '{"meta":{"rc":"ok"}}'; }
+_unifi_send() { echo "$1 $2" >> "${RLOG}"; [[ "$1" == PUT ]] && echo "BODY $3" >> "${RLOG}"; echo '{"meta":{"rc":"ok"}}'; }
 _unifi_get() {
     case "$1" in
         /rest/networkconf) echo '{"data":[{"_id":"n297","name":"tappaas-vlan-297","purpose":"vlan-only","vlan":297},
                                           {"_id":"n298","name":"tappaas-vlan-298","purpose":"vlan-only","vlan":298},
                                           {"_id":"n50","name":"Office","purpose":"corporate","vlan":"50"},
                                           {"_id":"n60","name":"tappaas-vlan-60","purpose":"vlan-only","vlan":60}]}' ;;
-        /stat/device) echo '{"data":[{"_id":"d1","name":"usw","port_overrides":[{"port_idx":4,"native_networkconf_id":"n60"}]}]}' ;;
+        /stat/device) echo '{"data":[{"_id":"d1","name":"usw","port_overrides":[{"port_idx":4,"native_networkconf_id":"n60"}]},
+                                     {"_id":"d2","name":"usw2","port_overrides":[{"port_idx":2,"native_networkconf_id":"nd","excluded_networkconf_ids":["n297","n298"]},
+                                                                                {"port_idx":3,"native_networkconf_id":"nd","excluded_networkconf_ids":["n297"]},
+                                                                                {"port_idx":5,"native_networkconf_id":"nd","excluded_networkconf_ids":["n298"]}]}]}' ;;
     esac
 }
 RC="$(echo '{"changes":[{"action":"trunk-vlans","port":"11"},{"action":"vlan-retire","vlans":[297]}]}')"
 : > "${RLOG}"; _unifi_retire_vlans "${RC}" 2>/dev/null; r=$?
-ck "retire 297: its network is deleted"            "DELETE /rest/networkconf/n297" "$(cat "${RLOG}")"
+ck "retire 297: out of the exclusions, then deleted" "PUT /rest/device/d2|DELETE /rest/networkconf/n297" "$(grep -v '^BODY' "${RLOG}" | paste -sd'|' -)"
 ck "…and the result is 0"                          "0" "${r}"
+ck "the exclusions lose 297 and keep 298"          '[["n298"],[],["n298"]]' "$(grep '^BODY' "${RLOG}" | head -1 | cut -d' ' -f2- | jq -c '[.port_overrides[].excluded_networkconf_ids]')"
+ck "only the device that excludes it is written"    "1" "$(grep -c '^PUT' "${RLOG}")"
+: > "${RLOG}"; _unifi_retire_vlans '{"changes":[{"action":"vlan-retire","vlans":[297,298]}]}' 2>/dev/null
+ck "two VLANs: the second PUT does not bring the first back" '[[],[],[]]' "$(grep '^BODY' "${RLOG}" | tail -1 | cut -d' ' -f2- | jq -c '[.port_overrides[].excluded_networkconf_ids]')"
+_unifi_send() { echo "$1 $2" >> "${RLOG}"; case "$1" in PUT) echo '{"meta":{"rc":"error","msg":"busy"}}' ;; *) echo '{"meta":{"rc":"ok"}}' ;; esac; }
+: > "${RLOG}"; _unifi_retire_vlans "${RC}" 2>/dev/null; r=$?
+ck "an exclusion that cannot be lifted: the network stays" "1:PUT /rest/device/d2" "${r}:$(paste -sd'|' "${RLOG}")"
+_unifi_send() { echo "$1 $2" >> "${RLOG}"; [[ "$1" == PUT ]] && echo "BODY $3" >> "${RLOG}"; echo '{"meta":{"rc":"ok"}}'; }
 : > "${RLOG}"; _unifi_retire_vlans '{"changes":[{"action":"vlan-retire","vlans":[50]}]}' 2>/dev/null; r=$?
 ck "a network TAPPaaS did not make stays"          "" "$(cat "${RLOG}")"
 ck "…and the result is non-zero"                   "1" "${r}"

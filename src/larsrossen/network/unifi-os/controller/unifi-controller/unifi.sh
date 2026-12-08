@@ -286,6 +286,23 @@ plugin_controller_interrogate() {
 # the VLAN on it. A network TAPPaaS did not make, or one a port has as its
 # native VLAN, is left and named, and the result is non-zero so the switch is
 # not recorded as done.
+# Take network <id> out of every port override's excluded_networkconf_ids, one
+# PUT per device that has it; updates the caller's devs. Non-zero if a PUT fails.
+_unifi_unexclude() {
+    local id="$1" nname="$2" did po resp n
+    for did in $(jq -r --arg id "${id}" '.data[]? | select([(.port_overrides // [])[] | (.excluded_networkconf_ids // [])[] | select(. == $id)] | length > 0) | ._id' <<<"${devs}"); do
+        po=$(jq -c --arg d "${did}" --arg id "${id}" '.data[] | select(._id == $d) | (.port_overrides // []) | map(if has("excluded_networkconf_ids") then .excluded_networkconf_ids -= [$id] else . end)' <<<"${devs}")
+        n=$(jq -r --arg d "${did}" --arg id "${id}" '[.data[] | select(._id == $d) | (.port_overrides // [])[] | select((.excluded_networkconf_ids // []) | index($id))] | length' <<<"${devs}")
+        resp=$(_unifi_send PUT "/rest/device/${did}" "$(jq -nc --argjson po "${po}" '{port_overrides:$po}')")
+        if [[ "$(jq -r '.meta.rc // empty' <<<"${resp}" 2>/dev/null)" != ok ]]; then
+            _unifi_warn "could not take ${nname} out of ${n} port exclusion(s) on device ${did}: $(jq -rc '.meta.msg // .' <<<"${resp}" 2>/dev/null | head -c 200) — not removed"
+            return 1
+        fi
+        _unifi_log_ok "${nname}: taken out of ${n} port exclusion(s)"
+        devs=$(jq -c --arg d "${did}" --argjson po "${po}" '.data |= map(if ._id == $d then .port_overrides = $po else . end)' <<<"${devs}")
+    done
+}
+
 _unifi_retire_vlans() {
     local changes="$1" vlans nets devs v id nname purpose used resp rc=0
     [[ -n "${changes}" ]] || return 0
@@ -306,6 +323,10 @@ _unifi_retire_vlans() {
                 _unifi_warn "VLAN ${v} is in no zone, but ${used} port(s) have it as their native VLAN — not removed"
                 rc=1; continue
             fi
+            # Ports whose override excludes the network name it by id: take it
+            # out of each list first, so no override is left pointing at a
+            # network that is gone. devs keeps up, for the next VLAN.
+            _unifi_unexclude "${id}" "${nname}" || { rc=1; continue; }
             resp=$(_unifi_send DELETE "/rest/networkconf/${id}" '{}')
             if [[ "$(jq -r '.meta.rc // empty' <<<"${resp}" 2>/dev/null)" == ok ]]; then
                 _unifi_log_ok "VLAN ${v} retired: network ${nname} removed"
