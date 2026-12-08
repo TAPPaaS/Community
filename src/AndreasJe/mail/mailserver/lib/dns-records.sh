@@ -265,7 +265,8 @@ platform_dns() {
 }
 
 # Before a domain's first publication: records at the DNS host that would contradict
-# ours. ca-manager changes only the records it made, so these must go by hand.
+# ours. ca-manager changes only the records it keeps for the server, so the others
+# must go by hand; one taken over with `ca-manager record adopt` is replaced.
 platform_contradictions() {
     local mx spf dmarc_seen bad=0
     [[ -n "${DIG}" ]] || return 0
@@ -274,8 +275,12 @@ platform_contradictions() {
     spf="$("${DIG}" +short TXT "${D}" @1.1.1.1 | sed -e 's/" "//g' -e 's/"//g' | grep '^v=spf1' || true)"
     dmarc_seen="$("${DIG}" +short TXT "_dmarc.${D}" @1.1.1.1 | sed -e 's/" "//g' -e 's/"//g' | grep '^v=DMARC1' || true)"
     [[ -z "${mx}" ]] || { warn "  contradicts ours: MX ${D}  $(tr '\n' ' ' <<<"${mx}")"; bad=1; }
-    [[ -z "${spf}" || "${spf}" == "${SPF}" ]] || { warn "  contradicts ours: SPF ${D}  ${spf:0:90}"; bad=1; }
-    [[ -z "${dmarc_seen}" || "${dmarc_seen}" == "$(dmarc)" ]] || { warn "  contradicts ours: DMARC _dmarc.${D}  ${dmarc_seen:0:90}"; bad=1; }
+    if [[ -n "${spf}" && "${spf}" != "${SPF}" ]] && ! pf_owned "${VMNAME}" TXT "${D}" | grep -qxF "${spf}"; then
+        warn "  contradicts ours: SPF ${D}  ${spf:0:90}"; bad=1
+    fi
+    if [[ -n "${dmarc_seen}" && "${dmarc_seen}" != "$(dmarc)" ]] && ! pf_owned "${VMNAME}" TXT "_dmarc.${D}" | grep -qxF "${dmarc_seen}"; then
+        warn "  contradicts ours: DMARC _dmarc.${D}  ${dmarc_seen:0:90}"; bad=1
+    fi
     [[ ${bad} -eq 0 ]] || die "the records above would break SPF, DMARC or delivery next to ours — remove them at the DNS host, then publish again"
 }
 

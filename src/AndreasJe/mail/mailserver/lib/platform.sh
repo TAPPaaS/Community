@@ -32,6 +32,14 @@ pf_provider() {
     "${PF_CA}" provider for "$1" >/dev/null 2>&1
 }
 
+# pf_owned <instance> <type> <name>: the values of the records of that type and name
+# that ca-manager keeps for the instance (made by it, or taken over with
+# `record adopt`). record put replaces them, so they never stand in its way.
+pf_owned() {
+    "${PF_CA}" record list --owner "$1" --json 2>/dev/null \
+        | jq -r --arg t "$2" --arg n "$3" '.[] | select(.type == $t and .name == $n) | .data // empty' 2>/dev/null || true
+}
+
 # pf_records_json: reads "<fqdn> TAB <type> TAB <value>" lines on stdin and prints the
 # list record put takes: {name, type, value, priority?, ttl}. MX and SRV carry their
 # priority apart (SRV's value is then "<weight> <port> <target>"); every other value

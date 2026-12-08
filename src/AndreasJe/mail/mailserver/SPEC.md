@@ -1,6 +1,6 @@
 # TAPPaaS mail module: specification
 
-Describes module version 1.3.5 as built. Planned work is in [ROADMAP.md](ROADMAP.md).
+Describes module version 1.3.6 as built. Planned work is in [ROADMAP.md](ROADMAP.md).
 
 ## 1. Summary
 
@@ -263,7 +263,7 @@ Nextcloud reaches the mail server by the mail name through a pinhole from its ow
 | Field | Value |
 |---|---|
 | `kind`, `stack` | `vm`, `collaboration` (environment-scoped) |
-| `version`, `status` | 1.3.5, Development |
+| `version`, `status` | 1.3.6, Development |
 | `vmname`, `vmid` | `mailserver`, 330 |
 | `zone0` | `dmz` |
 | `dependsOn` | `backup:vm`, `cluster:ha`, `cluster:vm`, `network:nat`, `network:proxy`, `network:rules`, `templates:nixos` |
