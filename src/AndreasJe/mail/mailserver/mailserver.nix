@@ -154,8 +154,10 @@ let
       ${pkgs.coreutils}/bin/sleep 1
     done
     if [ -n "$addr" ]; then
-      { echo "$addr"; ${pkgs.gnused}/bin/sed -n 's|^AUTHENTIK_HOST=https\?://\([^/:]*\).*|\1|p' ${ldapEnv} 2>/dev/null; } > /run/knot-resolver/site-resolver
+      { echo "$addr"; ${pkgs.gnused}/bin/sed -n 's|^AUTHENTIK_HOST=https\?://\([^/:]*\).*|\1|p' ${ldapEnv} 2>/dev/null || true; } > /run/knot-resolver/site-resolver
     else ${pkgs.coreutils}/bin/rm -f /run/knot-resolver/site-resolver; fi
+    # On a first install the LDAP file is not there yet: kresd still starts.
+    exit 0
   '';
 
   # The TLSA "3 1 1" value of the certificate's key, for lib/dns-records.sh. With
