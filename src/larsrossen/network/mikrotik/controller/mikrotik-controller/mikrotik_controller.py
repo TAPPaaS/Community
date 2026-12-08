@@ -340,10 +340,14 @@ def managed(ports):
     return {k: v for k, v in out.items() if k not in followers}, followers
 
 
-def plan(raw, desired_ports, bridge="bridge", mlag_ids=None):
+def plan(raw, desired_ports, bridge="bridge", mlag_ids=None, retire=None):
     """The operations that bring the managed ports to desired, in the order they
     must run, and what changes ({port, from, to}). Ports the desired file does not
-    manage are not touched; neither are VLAN memberships of other interfaces."""
+    manage are not touched; neither are VLAN memberships of other interfaces —
+    except for a VLAN in `retire`: one no zone declares any more (a deleted
+    zone's), which leaves every interface, the MLAG peer link included, and whose
+    entry goes once nothing is left in it. VLAN 1 and a VLAN a managed port
+    wants are never retired."""
     m = model(raw, bridge)
     if m["bridge"] is None:
         raise Refused(f"no bridge '{bridge}' on the switch")
@@ -464,6 +468,7 @@ def plan(raw, desired_ports, bridge="bridge", mlag_ids=None):
         for port, d in leads.items():
             nv = int(d.get("nativeVlan") or 0)
             peer_pvids.add(nv if nv > 0 else bpvid)
+    gone = {int(v) for v in (retire or [])} - set(want) - peer_pvids - {1}
     seen = set()
     for vl in m["vlans"]:
         ids = vlan_ids(vl.get("vlan-ids"))
@@ -473,8 +478,13 @@ def plan(raw, desired_ports, bridge="bridge", mlag_ids=None):
         # Across an MLAG pair every VLAN a managed interface carries is on the
         # peer link too, or the two halves of an aggregate cannot meet.
         peer = [m["peer"]] if m["peer"] else []
-        new_by_id = {v: join_list(keep + sorted(want.get(v, set())) + (peer if (want.get(v) or v in peer_pvids) else [])) for v in ids}
+        new_by_id = {v: ("" if v in gone else
+                         join_list(keep + sorted(want.get(v, set())) + (peer if (want.get(v) or v in peer_pvids) else []))) for v in ids}
         old_tag, old_untag = join_list(split_list(vl.get("tagged"))), join_list(split_list(vl.get("untagged")))
+        if ids and set(ids) <= gone and not untag:
+            # Every VLAN of the entry is retired and nothing keeps it untagged.
+            ops.append({"op": "remove", "path": "interface bridge vlan", "id": vl[".id"]})
+            continue
         if len(set(new_by_id.values())) <= 1:
             nt = next(iter(new_by_id.values()), "")
             if nt != old_tag or join_list(untag) != old_untag:
@@ -483,6 +493,8 @@ def plan(raw, desired_ports, bridge="bridge", mlag_ids=None):
         else:
             ops.append({"op": "remove", "path": "interface bridge vlan", "id": vl[".id"]})
             for v in ids:
+                if v in gone and not untag:
+                    continue
                 ops.append({"op": "add", "path": "interface bridge vlan",
                             "args": f"bridge={bridge} vlan-ids={v} tagged={new_by_id[v]}" + (f" untagged={join_list(untag)}" if untag else "")})
     for v in sorted((set(want) | peer_pvids) - seen):
@@ -595,6 +607,17 @@ def desired_for(a):
     return sw
 
 
+def retire_of(changes_json):
+    """The VLANs switch-manager asks to retire (`vlan-retire` changes): ones no zone
+    declares any more. Anything unreadable retires nothing."""
+    try:
+        changes = (json.loads(changes_json or "{}") or {}).get("changes") or []
+    except (ValueError, AttributeError):
+        return []
+    return sorted({int(v) for c in changes if isinstance(c, dict) and c.get("action") == "vlan-retire"
+                   for v in (c.get("vlans") or []) if str(v).isdigit()})
+
+
 def cmd_apply(a):
     need(a, "switch")
     sw = desired_for(a)
@@ -603,7 +626,7 @@ def cmd_apply(a):
         raise Refused(f"{a.switch}: no managementIp in desired, and no --ip")
     cred = credentials(a.switch, a.credentials)
     raw = read_raw(ip, cred, a.debug)
-    ops, changed, lags = plan(raw, sw.get("ports") or {}, a.bridge, mlag_ids_for(a.switch, sw))
+    ops, changed, lags = plan(raw, sw.get("ports") or {}, a.bridge, mlag_ids_for(a.switch, sw), retire_of(a.changes_json))
     ops = fix_empty(ops)
     result = {"switch": a.switch, "changed": changed, "unchanged": len(managed(sw.get("ports") or {})[0]) - len(changed),
               "lags": lags, "operations": ops, "check": bool(a.check)}

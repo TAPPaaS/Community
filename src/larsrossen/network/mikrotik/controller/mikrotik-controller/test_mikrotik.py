@@ -256,6 +256,60 @@ class Mlag(unittest.TestCase):
         self.assertTrue(all("peer-link" in a for a in upd if "*50" in a), f"the peer link stays tagged where it was ({upd})")
 
 
+def retired_raw(vlan_ids="297", tagged="peer-link"):
+    """crs-a after a zone was deleted: its VLAN is left on the peer link alone."""
+    r = mlag_raw()
+    r["interface bridge vlan"].append({".id": "*54", "bridge": "bridge", "vlan-ids": vlan_ids, "tagged": tagged, "untagged": "", "dynamic": False})
+    return r
+
+
+NODE = {"sfp-sfpplus1": {"type": "node", "mode": "trunk", "nativeVlan": 0, "taggedVlans": [200, 310, 410]}}
+
+
+class Retire(unittest.TestCase):
+    def test_left_on_the_peer_link_without_retire(self):
+        ops, _, _ = mc.plan(retired_raw(), NODE)
+        self.assertNotIn({"op": "remove", "path": "interface bridge vlan", "id": "*54"}, ops,
+                         "without a retire the peer link keeps what it has (how 297 was left behind)")
+
+    def test_retired_vlan_leaves_the_peer_link(self):
+        ops, changed, _ = mc.plan(retired_raw(), NODE, retire=[297])
+        self.assertIn({"op": "remove", "path": "interface bridge vlan", "id": "*54"}, ops)
+        self.assertEqual([o for o in ops if o.get("id") != "*54" and o["path"] == "interface bridge vlan" and "*50" in o.get("args", "")], [],
+                         "the VLANs zones still declare keep the peer link")
+        self.assertEqual(changed, [], "no managed port changes")
+
+    def test_retired_vlan_leaves_unmanaged_ports_too(self):
+        ops, _, _ = mc.plan(retired_raw(tagged="peer-link,sfp-sfpplus9,bridge"), NODE, retire=[297])
+        self.assertIn({"op": "remove", "path": "interface bridge vlan", "id": "*54"}, ops)
+
+    def test_shared_entry_keeps_the_declared_vlan(self):
+        ops, _, _ = mc.plan(retired_raw("297,298", "peer-link,sfp-sfpplus1"),
+                           {"sfp-sfpplus1": {"type": "node", "mode": "trunk", "nativeVlan": 0, "taggedVlans": [200, 298, 310, 410]}}, retire=[297])
+        self.assertIn({"op": "remove", "path": "interface bridge vlan", "id": "*54"}, ops)
+        adds = [o["args"] for o in ops_of(ops, "add", "interface bridge vlan")]
+        self.assertIn("bridge=bridge vlan-ids=298 tagged=peer-link,sfp-sfpplus1", adds)
+        self.assertFalse(any("vlan-ids=297" in a for a in adds), f"297 is not added back ({adds})")
+
+    def test_a_wanted_vlan_is_never_retired(self):
+        ops, _, _ = mc.plan(mlag_raw(), NODE, retire=[200, 310])
+        self.assertNotIn({"op": "remove", "path": "interface bridge vlan", "id": "*50"}, ops)
+        self.assertFalse(any("*50" in o.get("args", "") for o in ops), "200/310 stay as they are")
+
+    def test_vlan_1_is_never_retired(self):
+        self.assertEqual(mc.plan(mlag_raw(), NODE, retire=[1])[0], mc.plan(mlag_raw(), NODE)[0])
+
+    def test_an_untagged_member_keeps_the_entry(self):
+        r = retired_raw(); r["interface bridge vlan"][-1]["untagged"] = "sfp-sfpplus9"
+        ops, _, _ = mc.plan(r, NODE, retire=[297])
+        self.assertIn({"op": "update", "path": "interface bridge vlan", "args": ".id=*54 tagged= untagged=sfp-sfpplus9"}, ops)
+
+    def test_retire_of(self):
+        cj = json.dumps({"changes": [{"action": "trunk-vlans", "port": "x"}, {"action": "vlan-retire", "vlans": [297, 296]}]})
+        self.assertEqual(mc.retire_of(cj), [296, 297])
+        self.assertEqual((mc.retire_of(None), mc.retire_of("not json"), mc.retire_of('{"changes": [{"action": "vlan-retire", "vlans": ["x"]}]}')), ([], [], []))
+
+
 class Values(unittest.TestCase):
     def test_vlan_ranges(self):
         self.assertEqual(mc.vlan_ids("200,310-312"), [200, 310, 311, 312])

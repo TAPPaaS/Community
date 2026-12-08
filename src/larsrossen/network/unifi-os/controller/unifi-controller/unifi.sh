@@ -279,9 +279,49 @@ plugin_controller_interrogate() {
 # tagged_vlan_mgmt is REQUIRED on 10.x: without it the controller silently
 # normalizes forward:customize back to forward:all and ignores the exclusions
 # (the PUT still returns rc:ok), so the trunk never actually prunes.
+# A VLAN no zone declares any more (switch-manager's `vlan-retire` change: a
+# deleted zone's). Its VLAN-only network goes, the one apply made for it
+# (tappaas-vlan-<v>): a port with no override of its own, such as a LAG member,
+# carries every VLAN network the controller has, so that network is what keeps
+# the VLAN on it. A network TAPPaaS did not make, or one a port has as its
+# native VLAN, is left and named, and the result is non-zero so the switch is
+# not recorded as done.
+_unifi_retire_vlans() {
+    local changes="$1" vlans nets devs v id nname purpose used resp rc=0
+    [[ -n "${changes}" ]] || return 0
+    vlans=$(jq -r '[.changes[]? | select(.action == "vlan-retire") | .vlans[]? | numbers | select(. > 1)] | unique | .[]' <<<"${changes}" 2>/dev/null)
+    [[ -n "${vlans}" ]] || return 0
+    nets=$(_unifi_get /rest/networkconf)
+    [[ -n "${nets}" ]] || { _unifi_warn "could not read networks — VLAN $(tr '\n' ' ' <<<"${vlans}")not retired"; return 1; }
+    devs=$(_unifi_get /stat/device); [[ -n "${devs}" ]] || devs='{}'
+    for v in ${vlans}; do
+        while IFS=$'\t' read -r id nname purpose; do
+            [[ -n "${id}" ]] || continue
+            if [[ "${nname}" != "tappaas-vlan-${v}" || "${purpose}" != vlan-only ]]; then
+                _unifi_warn "VLAN ${v} is in no zone, but it is the network '${nname}' (${purpose:-?}), which TAPPaaS did not make — not removed; remove it by hand if nothing needs it"
+                rc=1; continue
+            fi
+            used=$(jq -r --arg id "${id}" '[.data[]? | (.port_overrides // [])[] | select(.native_networkconf_id == $id)] | length' <<<"${devs}")
+            if [[ "${used:-0}" != 0 ]]; then
+                _unifi_warn "VLAN ${v} is in no zone, but ${used} port(s) have it as their native VLAN — not removed"
+                rc=1; continue
+            fi
+            resp=$(_unifi_send DELETE "/rest/networkconf/${id}" '{}')
+            if [[ "$(jq -r '.meta.rc // empty' <<<"${resp}" 2>/dev/null)" == ok ]]; then
+                _unifi_log_ok "VLAN ${v} retired: network ${nname} removed"
+            else
+                _unifi_warn "could not remove network ${nname}: $(jq -rc '.meta.msg // .' <<<"${resp}" 2>/dev/null | head -c 200)"
+                rc=1
+            fi
+        done < <(jq -r --arg v "${v}" '.data[]? | select((.vlan // "" | tostring) == $v) | [._id, (.name // ""), (.purpose // "")] | @tsv' <<<"${nets}")
+    done
+    return "${rc}"
+}
+
 plugin_apply() {
-    local name="$1"  # $2 = delta json (unused; we converge to desired)
+    local name="$1" changes="${2:-}" rrc=0  # $2 = the delta: ports converge to desired; a vlan-retire is done here
     _unifi_login || return 1
+    _unifi_retire_vlans "${changes}" || rrc=1
     # SWITCH_DESIRED: a desired holding only the ports to set now (switch-manager
     # parks one port that way, #853); ports it does not name keep their override.
     local dfile="${SWITCH_DESIRED:-${CONFIG_DIR:-/home/tappaas/config}/switch-configuration-desired.json}"
@@ -290,7 +330,7 @@ plugin_apply() {
     local desired mip
     desired=$(jq -c --arg n "${name}" '.switches[$n].ports // {}' "${dfile}" 2>/dev/null)
     mip=$(jq -r --arg n "${name}" '.switches[$n].managementIp // ""' "${dfile}" 2>/dev/null)
-    [[ -n "${desired}" && "${desired}" != "{}" && "${desired}" != "null" ]] || { _unifi_warn "${name}: no desired ports — nothing to apply"; return 0; }
+    [[ -n "${desired}" && "${desired}" != "{}" && "${desired}" != "null" ]] || { _unifi_warn "${name}: no desired ports — nothing to apply"; return "${rrc}"; }
 
     local nets devs devid
     nets=$(_unifi_get /rest/networkconf); [[ -n "${nets}" ]] || { _unifi_warn "could not read networks"; return 1; }
@@ -302,7 +342,7 @@ plugin_apply() {
     # update-port, or the auto-detected AP port) or PARKED (#853). Discovered
     # ports with neither are left exactly as the switch has them.
     desired=$(echo "${desired}" | jq -c 'with_entries(select(.value.type != null or .value.parked == true))')
-    [[ "${desired}" != "{}" ]] || { _unifi_warn "${name}: no TAPPaaS-managed ports — nothing to apply"; return 0; }
+    [[ "${desired}" != "{}" ]] || { _unifi_warn "${name}: no TAPPaaS-managed ports — nothing to apply"; return "${rrc}"; }
 
     # Ensure a VLAN-only network for each VLAN id used by the managed ports.
     local needed v id resp
@@ -360,7 +400,7 @@ plugin_apply() {
     if [[ "$(echo "${resp}" | jq -r '.meta.rc // empty')" == "ok" ]]; then
         _unifi_log_ok "${name}: applied $(echo "${desired}" | jq 'length') port(s) to UniFi"
         _unifi_lag_settled "${devid}" "${desired}" || return 1
-        return 0
+        return "${rrc}"
     fi
     _unifi_warn "${name}: device PUT failed: $(echo "${resp}" | jq -rc '.meta.msg // .' 2>/dev/null | head -c 200)"
     return 1

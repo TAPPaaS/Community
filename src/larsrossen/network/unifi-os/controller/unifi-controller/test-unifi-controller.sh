@@ -364,6 +364,42 @@ ck "neighbors: the controller upload carries them too" "2" "$(jq -r '.switches.s
 _unifi_get() { case "$1" in /stat/device) echo '{"data":[{"name":"sw1","ip":"1.2.3.4","type":"usw","mac":"m","port_table":[{"port_idx":1}]}]}' ;; *) echo "" ;; esac; }
 ck "neighbors: no client list from the controller is []" "0" "$(plugin_interrogate sw1 1.2.3.4 | jq -r '.ports["1"].neighbors | length')"
 
+# A VLAN no zone declares (switch-manager's vlan-retire): the VLAN-only network
+# TAPPaaS made for it goes; any other network on it, or one a port has as its
+# native VLAN, stays and is named, and the result is non-zero.
+echo "── vlan-retire ──"
+RLOG="$(mktemp)"
+_unifi_login() { :; }
+_unifi_send() { echo "$1 $2" >> "${RLOG}"; echo '{"meta":{"rc":"ok"}}'; }
+_unifi_get() {
+    case "$1" in
+        /rest/networkconf) echo '{"data":[{"_id":"n297","name":"tappaas-vlan-297","purpose":"vlan-only","vlan":297},
+                                          {"_id":"n298","name":"tappaas-vlan-298","purpose":"vlan-only","vlan":298},
+                                          {"_id":"n50","name":"Office","purpose":"corporate","vlan":"50"},
+                                          {"_id":"n60","name":"tappaas-vlan-60","purpose":"vlan-only","vlan":60}]}' ;;
+        /stat/device) echo '{"data":[{"_id":"d1","name":"usw","port_overrides":[{"port_idx":4,"native_networkconf_id":"n60"}]}]}' ;;
+    esac
+}
+RC="$(echo '{"changes":[{"action":"trunk-vlans","port":"11"},{"action":"vlan-retire","vlans":[297]}]}')"
+: > "${RLOG}"; _unifi_retire_vlans "${RC}" 2>/dev/null; r=$?
+ck "retire 297: its network is deleted"            "DELETE /rest/networkconf/n297" "$(cat "${RLOG}")"
+ck "…and the result is 0"                          "0" "${r}"
+: > "${RLOG}"; _unifi_retire_vlans '{"changes":[{"action":"vlan-retire","vlans":[50]}]}' 2>/dev/null; r=$?
+ck "a network TAPPaaS did not make stays"          "" "$(cat "${RLOG}")"
+ck "…and the result is non-zero"                   "1" "${r}"
+ROUT="$(_unifi_retire_vlans '{"changes":[{"action":"vlan-retire","vlans":[50]}]}' 2>&1)"
+ck "…and it is named"                              "yes" "$(grep -q "'Office'" <<<"${ROUT}" && echo yes || echo no)"
+: > "${RLOG}"; _unifi_retire_vlans '{"changes":[{"action":"vlan-retire","vlans":[60]}]}' 2>/dev/null; r=$?
+ck "a network a port has as native stays"          "" "$(cat "${RLOG}")"
+ck "…non-zero"                                     "1" "${r}"
+: > "${RLOG}"; _unifi_retire_vlans '{"changes":[{"action":"trunk-vlans","port":"11"}]}'; r=$?
+ck "no vlan-retire: nothing asked, nothing deleted" "0:" "${r}:$(cat "${RLOG}")"
+: > "${RLOG}"; _unifi_retire_vlans '{"changes":[{"action":"vlan-retire","vlans":[1]}]}'; r=$?
+ck "VLAN 1 is never retired"                       "0:" "${r}:$(cat "${RLOG}")"
+: > "${RLOG}"; _unifi_retire_vlans ""; r=$?
+ck "an empty delta retires nothing"                "0:" "${r}:$(cat "${RLOG}")"
+rm -f "${RLOG}"
+
 echo ""
 echo "test-unifi-controller: ${PASS} passed, ${FAIL} failed"
 [[ "${FAIL}" -eq 0 ]]
