@@ -314,6 +314,14 @@ in
   '';
   systemd.services."kresd@".serviceConfig.ExecStartPre = "+${siteResolver}";
 
+  # A new server has no virus database until freshclam's first download. clamd
+  # without one exits and fails the switch, so it waits (skipped, not failed) and
+  # freshclam starts it after each download. test.sh F1 fails until clamd runs.
+  systemd.services.clamav-daemon.unitConfig.ConditionPathExistsGlob =
+    lib.mkIf virusScanning "/var/lib/clamav/main.c[vl]d";
+  systemd.services.clamav-freshclam.serviceConfig.ExecStartPost =
+    lib.mkIf virusScanning "+${pkgs.systemd}/bin/systemctl --no-block start clamav-daemon.service";
+
   # Every login name becomes <local part>@<mailDomain>: "jane", "jane@<mailDomain>"
   # and "jane@<an extra domain>" are the same account. Lookups for delivery go the
   # same way, which is how mail to an extra domain reaches the one mailbox.
