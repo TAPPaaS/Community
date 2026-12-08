@@ -53,7 +53,7 @@ Members of the Authentik group `mail-users` have the mailbox
 password, never their account password:
 
 ```bash
-identity-manager user modify jane --add-groups mail-users --email jane@<mailDomain>
+authentik-controller user-add-to-groups jane --group mail-users
 authentik-controller app-password-issue jane --label mail-phone
 ```
 

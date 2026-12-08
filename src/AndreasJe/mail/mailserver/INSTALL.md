@@ -318,7 +318,7 @@ mail domain:
   account by hand.
 - A member added after the last update: give the address when adding the user,
   and the account is there at the first sign-in:
-  `identity-manager user modify <name> --add-groups mail-users --email <name>@<mailDomain>`.
+  `authentik-controller user-add-to-groups <name> --group mail-users`.
   Otherwise the next update fills it in.
 
 Turning the login off again (`./set-field.sh webmailLogin false`, then the

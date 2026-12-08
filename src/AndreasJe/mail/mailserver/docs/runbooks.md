@@ -176,7 +176,7 @@ Forms and contact points differ by country. Fill in the contact table above befo
 3. Revoke every app password: `app-password-list <user>`, then `app-password-revoke <identifier>` for each (as above). Verify: the list is empty. If the user used Nextcloud's Mail app with an account added by hand, that app password was one of them.
 4. Remove the user from the mail group. Login stops at once; delivery stops within about five minutes (the outpost's search cache).
    ```bash
-   identity-manager user modify <user> --remove-groups mail-users
+   authentik-controller user-remove-from-groups <user> --group mail-users
    ```
    Verify: login on port 993 fails. If the person leaves the organisation, also suspend the account:
    ```bash
@@ -209,14 +209,14 @@ A restore brings the deleted mailbox back. Delete it again afterwards. `backup-m
 
 ### Steps
 1. Confirm the requester is entitled. Write down date and request.
-2. Print the mailbox directory. This changes nothing, and works only while the user is still in the group. If the user is already out of the group (runbook 2), use the path you recorded there, or add the user back to the group first (`identity-manager user modify <user> --add-groups mail-users`), print it, and go on.
+2. Print the mailbox directory. This changes nothing, and works only while the user is still in the group. If the user is already out of the group (runbook 2), use the path you recorded there, or add the user back to the group first (`authentik-controller user-add-to-groups <user> --group mail-users`), print it, and go on.
    ```bash
    ./delete-mailbox.sh <user>@<mailDomain>
    ```
    Verify: it prints the directory (under `/var/vmail/ldap/`) and its size. Note the path.
 3. Take the address out of service. Revoke the user's app passwords (runbook 2), remove the user from the group, then end open sessions.
    ```bash
-   identity-manager user modify <user> --remove-groups mail-users
+   authentik-controller user-remove-from-groups <user> --group mail-users
    ./revoke-sessions.sh <user>@<mailDomain>
    ```
    Verify: login fails.
@@ -522,7 +522,7 @@ Renewal starts with 30 days left, so you normally have weeks. Do not wait: once 
 
 1. Put the user in the mail group, with an e-mail address at the mail domain. The mailbox appears at the first delivery.
    ```bash
-   identity-manager user modify <user> --add-groups mail-users --email <user>@<mailDomain>
+   authentik-controller user-add-to-groups <user> --group mail-users
    ```
    Verify: `identity-manager user show <user>` lists the group and the address. Without `--email`, the next update fills an empty address with `<user>@<mailDomain>`; an address at another domain is left alone and named by the update.
 2. Issue an app password for each mail program. The password is shown once.

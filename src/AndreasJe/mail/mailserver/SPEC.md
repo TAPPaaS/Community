@@ -195,7 +195,7 @@ Settings that follow from nixos-mailserver 26.05 and Dovecot 2.4:
 
 | Event | What happens |
 |---|---|
-| Join | `identity-manager user modify <username> --add-groups mail-users --email <username>@<mailDomain>` (the group is `mail-users-<environment>` for an environment's instance). The mailbox appears at first delivery. The user creates an app password in Authentik for a mail program. Webmail needs none (section 6.5) |
+| Join | `authentik-controller user-add-to-groups <username> --group mail-users` (the group is `mail-users-<environment>` for an environment's instance). The mailbox appears at first delivery. The user creates an app password in Authentik for a mail program. Webmail needs none (section 6.5) |
 | Lost device | The user or an admin revokes that one app password |
 | Suspend or leave | `identity-manager` changes the user's state or group. Login and delivery stop within the search refresh. `revoke-sessions.sh <mail-address>` ends open IMAP sessions and clears the cached login |
 | Shared address | `./mail-alias.sh add <name> <username>...`, or a group `mail-alias-<name>` made in Authentik's admin interface (section 6.6) |
