@@ -101,6 +101,27 @@ if [[ "${DOMAIN}" != invalid.example ]]; then
     [[ ${listed} -eq 0 ]] && pass "F14 ${DOMAIN}${EXTRA[*]:+ ${EXTRA[*]}}${PUBLIC_IP:+ and ${PUBLIC_IP}} are on no blocklist"
 fi
 
+# The public address is the site's own WAN address, and this machine sits behind that
+# same firewall: a probe to it from here never reaches the mail server, because the
+# firewall does not loop its own WAN address back inside (no hairpin NAT). The checks
+# that probe the public address skip then, or use the server's own log instead.
+ME=""; OWN_WAN=""; OWN_WAN_WHY=""
+if [[ -n "${PUBLIC_IP:-}" ]]; then
+    ME="$(curl -fsS --max-time 8 https://api.ipify.org 2>/dev/null || true)"
+    [[ "${ME}" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || ME=""
+    if [[ -n "${ME}" && "${ME}" == "${PUBLIC_IP}" ]]; then
+        OWN_WAN=1; OWN_WAN_WHY="${PUBLIC_IP} is this site's own WAN address, and the firewall does not loop it back inside, so it cannot be probed from here"
+    elif [[ -z "${ME}" && "$(jq -r '.config["network:nat"].natVia // .natVia // empty' "${CONFIG_DIR:-/home/tappaas/config}/${VMNAME}.json" 2>/dev/null)" == wan ]]; then
+        OWN_WAN=1; OWN_WAN_WHY="${PUBLIC_IP} is this site's own WAN address (natVia wan), and the firewall does not loop it back inside, so it cannot be probed from here"
+    fi
+fi
+# seen_from_internet: connections to Postfix from public addresses in the last day.
+# They show both that the internet reaches port 25 and that the client address
+# arrives unchanged (were it rewritten, every client would be an inside address).
+seen_from_internet() {
+    on_vm "sudo journalctl -u postfix --since '-24 hours' --no-pager 2>/dev/null | grep -E 'postfix/smtpd\[[0-9]+\]: connect from ' | grep -vcE '\[(10\.|127\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)'" 2>/dev/null || true
+}
+
 # F12: the outpost is the site's Authentik version (ldap only).
 if [[ "${AUTH_BACKEND}" == ldap ]]; then
     ak_ver="$(curl -fsS --max-time 15 -H "Authorization: Bearer $(grep '^token=' "${HOME}/.authentik-credentials.txt" | cut -d= -f2-)" \
@@ -208,7 +229,9 @@ if jq -e '[.config["network:rules"].ingress[]?.ports[]?] | index(4190)' "${CONFI
     grep -q 'STARTTLS' <<<"${greeting}" \
         && pass "N1 ManageSieve answers and offers STARTTLS (filters and vacation replies for the site's webmail)" \
         || fail "N1 ManageSieve does not answer on port 4190 although a module has an opening for it"
-    if [[ -n "${PUBLIC_IP:-}" ]]; then
+    if [[ -n "${OWN_WAN}" ]]; then
+        skip "N1 ManageSieve on the public address: ${OWN_WAN_WHY}"
+    elif [[ -n "${PUBLIC_IP:-}" ]]; then
         timeout 5 bash -c "</dev/tcp/${PUBLIC_IP}/4190" 2>/dev/null \
             && fail "N1 ManageSieve is reachable on the public address" \
             || pass "N1 ManageSieve is not reachable on the public address"
@@ -223,23 +246,37 @@ fi
 if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
     info "  F: the public path through ${PUBLIC_IP}"
     open_port() { timeout 8 bash -c "</dev/tcp/$1/$2" 2>/dev/null; }
-    for p in 465 587 993; do open_port "${PUBLIC_IP}" "${p}" && pass "F5 ${p} answers on the public address" || fail "F5 ${p} does not answer on ${PUBLIC_IP}"; done
-    if open_port "${PUBLIC_IP}" 25; then pass "F5 25 answers on the public address"
-    elif open_port gmail-smtp-in.l.google.com 25; then fail "F5 25 does not answer on ${PUBLIC_IP}"
+    if [[ -n "${OWN_WAN}" ]]; then
+        # From inside, the server's own log is the only view of the public path.
+        for p in 465 587 993; do skip "F5 ${p} on the public address: ${OWN_WAN_WHY}"; done
+        seen25="$(seen_from_internet)"
+        if [[ "${seen25:-0}" -gt 0 ]]; then pass "F5 25 is reached from the internet (${seen25} connections in the last day; ${PUBLIC_IP} cannot be probed from inside the site)"
+        else skip "F5 port 25: ${OWN_WAN_WHY}, and the log shows no connection from outside in the last day"; fi
+        skip "F8 the closed ports on the public address: ${OWN_WAN_WHY}"
     else
-        # Outbound port 25 is blocked from this site, so the port cannot be probed from
-        # here. The server's own log shows whether the internet reaches it.
-        seen25="$(on_vm "sudo journalctl -u postfix --since '-24 hours' --no-pager 2>/dev/null | grep -E 'postfix/smtpd\[[0-9]+\]: connect from ' | grep -vcE '\[(10\.|127\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)'" 2>/dev/null || true)"
-        if [[ "${seen25:-0}" -gt 0 ]]; then pass "F5 25 is reached from the internet (${seen25} connections in the last day; it cannot be probed from this site)"
-        else skip "F5 port 25: outbound port 25 is blocked from here, and the log shows no connection from outside in the last day"; fi
+        for p in 465 587 993; do open_port "${PUBLIC_IP}" "${p}" && pass "F5 ${p} answers on the public address" || fail "F5 ${p} does not answer on ${PUBLIC_IP}"; done
+        if open_port "${PUBLIC_IP}" 25; then pass "F5 25 answers on the public address"
+        elif open_port gmail-smtp-in.l.google.com 25; then fail "F5 25 does not answer on ${PUBLIC_IP}"
+        else
+            # Outbound port 25 is blocked from this site, so the port cannot be probed from
+            # here. The server's own log shows whether the internet reaches it.
+            seen25="$(seen_from_internet)"
+            if [[ "${seen25:-0}" -gt 0 ]]; then pass "F5 25 is reached from the internet (${seen25} connections in the last day; it cannot be probed from this site)"
+            else skip "F5 port 25: outbound port 25 is blocked from here, and the log shows no connection from outside in the last day"; fi
+        fi
+        for p in 110 143 995 4190 80 443; do open_port "${PUBLIC_IP}" "${p}" && fail "F8 ${p} is reachable on ${PUBLIC_IP}" || pass "F8 ${p} closed on the public address"; done
     fi
-    for p in 110 143 995 4190 80 443; do open_port "${PUBLIC_IP}" "${p}" && fail "F8 ${p} is reachable on ${PUBLIC_IP}" || pass "F8 ${p} closed on the public address"; done
 
-    me="$(curl -fsS --max-time 8 https://api.ipify.org 2>/dev/null || true)"
-    if [[ "${me}" =~ ^[0-9.]+$ ]]; then
+    if [[ -n "${OWN_WAN}" ]]; then
+        # A probe from here does not arrive, so read the log: clients from public
+        # addresses there mean the address is not rewritten on the way in.
+        seen="$(seen_from_internet)"
+        if [[ "${seen:-0}" -gt 0 ]]; then pass "F6 the server logs the real client address (${seen} connections from public addresses in the last day)"
+        else skip "F6 the client address: ${OWN_WAN_WHY}, and the log shows no connection from outside in the last day"; fi
+    elif [[ -n "${ME}" ]]; then
         open_port "${PUBLIC_IP}" 587; sleep 2
-        on_vm "sudo journalctl -u postfix --since '-1 min' --no-pager | grep -q 'connect from .*\\[${me}\\]'" \
-            && pass "F6 the server logs the real client address" || fail "F6 no connection from ${me} in the server's log — the client address is being rewritten"
+        on_vm "sudo journalctl -u postfix --since '-1 min' --no-pager | grep -q 'connect from .*\\[${ME}\\]'" \
+            && pass "F6 the server logs the real client address" || fail "F6 no connection from ${ME} in the server's log — the client address is being rewritten"
     else skip "F6 cannot tell the public address this machine leaves from"; fi
 
     seen="$(on_vm 'timeout 20 bash -c "exec 3<>/dev/tcp/gmail-smtp-in.l.google.com/25; head -1 <&3 >/dev/null; printf \"EHLO probe.invalid\r\n\" >&3; head -1 <&3; printf \"QUIT\r\n\" >&3"' 2>/dev/null | grep -oE '\[[0-9.]+\]' | tr -d '[]')"
@@ -333,6 +370,57 @@ elif [[ "${AUTH_BACKEND}" == ldap ]]; then
         [[ -n "${P1}" ]] && curl -s --max-time 15 -k --user "${T1}:${P1}" "imaps://${IP}/" -o /dev/null 2>/dev/null && [[ "$(on_vm "sudo doveadm user -u ${T2} >/dev/null 2>&1 && echo ok")" == ok ]] && break
         sleep 10
     done
+fi
+
+# deliver25 <to> <subject> <body>: an inbound message on port 25, as a stranger's server
+# sends it. Its sender's domain publishes no SPF or DMARC that it could fail, and it
+# carries its own Message-ID and charset, so it is scored as plain unknown mail. That
+# is still greylisted here (no reverse DNS for this machine), as all first mail from an
+# unknown server is: then the 451 must be the greylist's, as Rspamd's log names it,
+# and the same message, sent again once the greylist time is over, must be taken.
+# d25_prime sends a first message to each recipient early, so that the greylist time
+# runs while the other checks do and the message proper is taken at once.
+# Returns 0 when it is queued; D25_OUT holds the last answer, D25_GREY=1 after a greylist.
+PROBE_FROM="probe@mailtest.invalid"
+declare -A D25_T0=()
+_d25() {   # <to> <message-id> <subject> <body>
+    swaks --port 25 --from "${PROBE_FROM}" --to "$1" --header "Message-Id: <$2>" \
+        --header "Content-Type: text/plain; charset=us-ascii" --header "Subject: $3" --body "$4"
+}
+d25_prime() {
+    local to; for to in "$@"; do
+        _d25 "${to}" "prime-$$-$(date +%s%N)@mailtest.invalid" "greylist prime" "first contact" >/dev/null
+        D25_T0["${to}"]=$(date +%s)
+    done
+}
+deliver25() {
+    local to="$1" subj="$2" body="$3" mid t0 wait_s
+    mid="${subj}.$$@mailtest.invalid"; D25_GREY=""
+    t0="${D25_T0[${to}]:-$(date +%s)}"; D25_OUT="$(_d25 "${to}" "${mid}" "${subj}" "${body}")"
+    grep -qE "^<[-~] +250 .*queued" <<<"${D25_OUT}" && return 0
+    grep -qE "^<(\*\*|~\*) 451 " <<<"${D25_OUT}" || return 1
+    on_vm "sudo journalctl -u rspamd --since '-5 min' --no-pager 2>/dev/null | grep -F '<${mid}>: set pre-result to ' | grep -q 'from greylist'" || return 1
+    D25_GREY=1
+    wait_s="$(on_vm "sudo rspamadm configdump greylist 2>/dev/null | sed -n 's/^timeout = \\([0-9]*\\).*/\\1/p'" 2>/dev/null)"
+    [[ "${wait_s}" =~ ^[0-9]+$ ]] || wait_s=300
+    wait_s=$(( t0 + wait_s + 20 - $(date +%s) ))
+    [[ ${wait_s} -gt 0 ]] || wait_s=20
+    info "    greylisted, as first mail from an unknown server is: sending it again in ${wait_s} s"
+    sleep "${wait_s}"
+    D25_OUT="$(_d25 "${to}" "${mid}" "${subj}" "${body}")"
+    grep -qE "^<[-~] +250 .*queued" <<<"${D25_OUT}"
+}
+# d25_refusal: the answer that refused the message, for a fail line
+d25_refusal() { grep -E '^<(\*\*|~\*)' <<<"${D25_OUT}" | tail -1; }
+d25_note() { [[ -n "${D25_GREY}" ]] && echo " (taken on the second try, after the greylist)"; }
+
+# The recipients of D15 and D16 exist now: their greylist time starts here.
+if [[ -n "${P1}" && -n "${T2}" ]]; then
+    _prime=()
+    for X in "${EXTRA[@]}"; do _prime+=("${T2%@*}@${X}"); done
+    DELIMS="$(get_config_value 'recipientDelimiter' '+')"
+    for (( i=0; i<${#DELIMS}; i++ )); do _prime+=("${T2%@*}${DELIMS:i:1}d16shop@${DOMAIN}"); done
+    d25_prime "${_prime[@]}"
 fi
 
 # ── D1 to D5: login through Authentik (ldap) ─────────────────────────────────
@@ -503,11 +591,10 @@ if [[ ${#EXTRA[@]} -gt 0 && -n "${P1}" ]]; then
     for X in "${EXTRA[@]}"; do
         X1="${T1%@*}@${X}"; X2="${T2%@*}@${X}"
         subj="d15-in-$$-$(date +%s)"
-        out="$(swaks --port 25 --from "outside@example.com" --to "${X2}" --header "Subject: ${subj}" --body "to the extra domain")"
-        if grep -qE "^<[-~] +250 .*queued" <<<"${out}"; then
-            [[ -n "$(in_mailbox "${subj}")" ]] && pass "D15 mail to ${X2} lands in the mailbox of ${T2}" \
+        if deliver25 "${X2}" "${subj}" "to the extra domain"; then
+            [[ -n "$(in_mailbox "${subj}")" ]] && pass "D15 mail to ${X2} lands in the mailbox of ${T2}$(d25_note)" \
                 || fail "D15 mail to ${X2} accepted, but not delivered within a minute"
-        else fail "D15 mail to ${X2} refused: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"; fi
+        else fail "D15 mail to ${X2} refused: $(d25_refusal)"; fi
 
         out="$(swaks --port 25 --from "outside@example.com" --to "nobody-$$@${X}" --quit-after RCPT)"
         grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D15 unknown recipient at ${X} refused during SMTP" || fail "D15 unknown recipient at ${X} not refused"
@@ -542,11 +629,10 @@ if [[ -n "${P1}" ]]; then
     DELIMS="$(get_config_value 'recipientDelimiter' '+')"
     for (( i=0; i<${#DELIMS}; i++ )); do
         c="${DELIMS:i:1}"; sub_addr="${T2%@*}${c}d16shop@${DOMAIN}"; subj="d16-$$-${i}-$(date +%s)"
-        out="$(swaks --port 25 --from "outside@example.com" --to "${sub_addr}" --header "Subject: ${subj}" --body "throwaway")"
-        if grep -qE "^<[-~] +250 .*queued" <<<"${out}"; then
-            [[ -n "$(in_mailbox "${subj}")" ]] && pass "D16 mail to ${sub_addr} lands in the mailbox of ${T2}" \
+        if deliver25 "${sub_addr}" "${subj}" "throwaway"; then
+            [[ -n "$(in_mailbox "${subj}")" ]] && pass "D16 mail to ${sub_addr} lands in the mailbox of ${T2}$(d25_note)" \
                 || fail "D16 mail to ${sub_addr} accepted, but not delivered within a minute"
-        else fail "D16 mail to ${sub_addr} refused: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"; fi
+        else fail "D16 mail to ${sub_addr} refused: $(d25_refusal)"; fi
         out="$(swaks --port 587 -tls "${auth1[@]}" --from "${T1%@*}${c}d16shop@${DOMAIN}" --to "${T2}" --quit-after RCPT)"
         grep -qE "^<[-~] +250 " <<<"$(grep -A1 'RCPT TO' <<<"${out}")" && pass "D16 ${T1} may send as ${T1%@*}${c}d16shop@${DOMAIN}" \
             || fail "D16 ${T1} may not send as its own throwaway address: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"
@@ -572,12 +658,6 @@ if [[ "${AUTH_BACKEND}" == ldap && "$(get_config_value 'mailAliases' 'false')" =
             grep -qE "^<[-~] +250 " <<<"$(grep -A1 'RCPT TO' <<<"${out}")" && break
             sleep 10
         done
-        subj="d17-in-$$-$(date +%s)"
-        out="$(swaks --port 25 --from "outside@example.com" --to "${ALIAS_ADDR}" --header "Subject: ${subj}" --body "to the alias")"
-        if grep -qE "^<[-~] +250 .*queued" <<<"${out}"; then
-            [[ -n "$(in_mailbox "${subj}")" ]] && pass "D17 mail to the alias ${ALIAS_ADDR} reaches its member ${T1}" \
-                || fail "D17 mail to ${ALIAS_ADDR} accepted, but not delivered within a minute"
-        else fail "D17 mail to the alias ${ALIAS_ADDR} refused: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"; fi
         for X in "${EXTRA[@]}"; do
             out="$(swaks --port 25 --from "outside@example.com" --to "${ALIAS}@${X}" --quit-after RCPT)"
             grep -qE "^<[-~] +250 " <<<"$(grep -A1 'RCPT TO' <<<"${out}")" && pass "D17 the alias exists at ${X} too" || fail "D17 ${ALIAS}@${X} refused"
@@ -589,6 +669,12 @@ if [[ "${AUTH_BACKEND}" == ldap && "$(get_config_value 'mailAliases' 'false')" =
         grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D17 ${T2}, not a member, may not send as the alias" || fail "D17 a non-member could send as ${ALIAS_ADDR}"
         out="$(swaks --port 25 --from "outside@example.com" --to "${tag}-noalias@${DOMAIN}" --quit-after RCPT)"
         grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D17 an alias without a group does not exist" || fail "D17 ${tag}-noalias@${DOMAIN} accepted"
+        # Last, as it may wait out the greylist: the app passwords above are short-lived.
+        subj="d17-in-$$-$(date +%s)"
+        if deliver25 "${ALIAS_ADDR}" "${subj}" "to the alias"; then
+            [[ -n "$(in_mailbox "${subj}")" ]] && pass "D17 mail to the alias ${ALIAS_ADDR} reaches its member ${T1}$(d25_note)" \
+                || fail "D17 mail to ${ALIAS_ADDR} accepted, but not delivered within a minute"
+        else fail "D17 mail to the alias ${ALIAS_ADDR} refused: $(d25_refusal)"; fi
     fi
 elif [[ "$(get_config_value 'mailAliases' 'false')" == true ]]; then
     skip "D17 aliases need Authentik test users"
