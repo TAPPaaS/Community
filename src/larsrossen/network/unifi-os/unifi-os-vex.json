@@ -2036,6 +2036,19 @@
           "ref": "pkg:deb/debian/libgnutls30t64@3.8.9-3%2Bdeb13u4"
         }
       ]
+    },
+    {
+      "id": "CVE-2026-102268",
+      "analysis": {
+        "state": "not_affected",
+        "detail": "unifi-os/deb:pyjwt. Needs an application that mixes HMAC and asymmetric JWT algorithms on keys an attacker supplies. On the unifi-os host pyjwt is there only for cloud-init (through oauthlib), which runs at boot and verifies no JWTs.",
+        "justification": "code_not_reachable"
+      },
+      "affects": [
+        {
+          "ref": "pkg:deb/debian/python3-jwt@2.10.1-2%2Bdeb13u1"
+        }
+      ]
     }
   ]
 }
