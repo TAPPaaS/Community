@@ -1,0 +1,40 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "mailserver",
+      "description": "TAPPaaS module mailserver: triage of its own critical/high CVEs."
+    }
+  },
+  "vulnerabilities": [
+    {
+      "id": "CVE-2022-0543",
+      "analysis": {
+        "state": "not_affected",
+        "detail": "mailserver/nix:redis. A Debian/Ubuntu packaging flaw: their redis loads Lua as a shared library, which exposes package.loadlib. The mail server's redis is NixOS's, built with its own embedded Lua, so the flaw is not in the build.",
+        "justification": "code_not_present"
+      },
+      "affects": [
+        {
+          "ref": "pkg:nix/redis@8.8.4"
+        }
+      ]
+    },
+    {
+      "id": "CVE-2022-3734",
+      "analysis": {
+        "state": "not_affected",
+        "detail": "mailserver/nix:redis. Affects redis on Windows only; the mail server runs NixOS (Linux).",
+        "justification": "requires_environment"
+      },
+      "affects": [
+        {
+          "ref": "pkg:nix/redis@8.8.4"
+        }
+      ]
+    }
+  ]
+}
