@@ -28,6 +28,7 @@
   ],
   "dependsOn": [
     "network:rules",
-    "network:discovery"
+    "network:discovery",
+    "deconz:hue-bridge"
   ]
 }
