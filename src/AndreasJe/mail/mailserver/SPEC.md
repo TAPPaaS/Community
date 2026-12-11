@@ -434,7 +434,7 @@ A new address has no reputation. Mail to Microsoft mailboxes may be junked or re
 
 | Rule | Alert | Class | Fires when |
 |---|---|---|---|
-| `login-failed` | `MailLoginFailed` | Security, warning | More than 10 failed mail logins in 10 minutes. The client address is a label of the alert |
+| `login-failed` | `MailLoginFailed` | Security, warning | More than 10 failed mail logins in 10 minutes. The client address is a label of the alert. The test's own temporary users (`mailtest<n>a`, `b`, `c`) do not count |
 | `login-backend-down` | `MailLoginBackendDown` | Operational | More than 3 errors reaching the LDAP outpost in 5 minutes. Nobody can log in and incoming mail is deferred |
 | `webmail-refused` | `MailWebmailLoginRefused` | Security, critical | Any failed login as a `webmail-*` master user. From Nextcloud's address the two sides are out of step (update the module or run `rotate-credentials.sh webmail-login`); from any other address it is an incident |
 | `outbound-refused` | `MailOutboundRefused` | Operational | More than 5 messages refused by receiving servers in an hour |
