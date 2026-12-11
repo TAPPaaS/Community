@@ -2,7 +2,7 @@
   "description": "Mail server: Postfix, Dovecot and Rspamd (simple-nixos-mailserver), login with Authentik app passwords, public ports on the site's WAN or through a mail-relay satellite",
   "displayName": "Mail server",
   "kind": "vm",
-  "version": "1.3.7",
+  "version": "1.3.8",
   "stack": "collaboration",
   "releaseDate": "2026-12-11",
   "maintainer": "@AndreasJe",
@@ -29,8 +29,8 @@
       "{instance}-bind"
     ],
     "groups": [
-      "mail-users{env}",
-      "mail{env}-alias-*"
+      "mail-users{suffix}",
+      "mail{suffix}-alias-*"
     ]
   },
   "config": {
