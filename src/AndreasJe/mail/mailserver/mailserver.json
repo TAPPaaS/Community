@@ -24,6 +24,15 @@
     "logging:logs"
   ],
   "provides": [],
+  "authentikObjects": {
+    "users": [
+      "{instance}-bind"
+    ],
+    "groups": [
+      "mail-users{env}",
+      "mail{env}-alias-*"
+    ]
+  },
   "config": {
     "cluster:vm": {
       "cores": 2,
