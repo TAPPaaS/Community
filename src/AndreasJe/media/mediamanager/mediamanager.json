@@ -1,7 +1,7 @@
 {
   "description": "Media download stack: qBittorrent, Sonarr, Radarr, Lidarr, Prowlarr, Bazarr and Seerr behind Authentik (admin UIs for mediamanager-admins from the site's networks, Seerr for users), wired together automatically and downloading into the shared NFS share 'media'. Optional WireGuard VPN with kill switch for qBittorrent.",
   "kind": "vm",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "stack": "home",
   "releaseDate": "2026-10-18",
   "maintainer": "@AndreasJe",

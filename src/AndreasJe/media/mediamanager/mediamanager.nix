@@ -215,7 +215,7 @@ let
         seerr.environment.HOST = "127.0.0.1";
       })
 
-      (lib.mapAttrs (n: _: { serviceConfig = sandbox [ config.services.${n}.dataDir "/data" ]; })
+      (lib.mapAttrs (n: _: { serviceConfig = sandbox [ config.services.${n}.dataDir "-/data" ]; })
         (lib.filterAttrs (n: _: lib.elem n [ "sonarr" "radarr" "lidarr" "bazarr" ]) enabledApps))
     ];
   };
@@ -246,6 +246,13 @@ in
   services.openssh.settings = { PasswordAuthentication = false; PermitRootLogin = "no"; };
 
   users.groups.media = { };
+
+  # /data must exist before the apps start: their sandboxes bind it read-write,
+  # and systemd fails a unit whose ReadWritePaths is missing (226/NAMESPACE).
+  # Without the share (storage:nfs pending) it is a directory on this disk; the
+  # share later mounts over it (or migrates it in). "-" in ReadWritePaths below
+  # keeps a unit starting even if /data is briefly absent.
+  systemd.tmpfiles.rules = [ "d /data 2775 root media - -" ];
 
   # -- API keys: generated once on the guest, never in the repository ---------
   systemd.services.mediamanager-keys = {
@@ -295,7 +302,7 @@ in
     serviceConfig = {
       UMask = "0002";
       ProtectSystem = lib.mkForce "strict";
-      ReadWritePaths = [ config.services.qbittorrent.profileDir "/data" ];
+      ReadWritePaths = [ config.services.qbittorrent.profileDir "-/data" ];
       ExecStartPre = lib.mkAfter [
         "+${pkgs.coreutils}/bin/install -m 0600 -o qbittorrent -g media ${qbtCategoriesJson} ${qbtConfigDir}/categories.json"
         # A lock restored from a VM snapshot looks live from inside the sandbox
@@ -337,7 +344,7 @@ in
       "UN_${lib.toUpper n}_0_PROTOCOLS" = "torrent";
       "UN_${lib.toUpper n}_0_DELETE_ORIG" = "false";
     }) { } (lib.attrNames importers);
-    serviceConfig = sandbox [ "/data" ] // {
+    serviceConfig = sandbox [ "-/data" ] // {
       User = "unpackerr";
       Group = "media";
       UMask = "0002";
