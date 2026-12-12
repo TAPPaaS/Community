@@ -22,7 +22,7 @@ NODE="$(get_config_value 'node' "$(get_node_hostname 0)")"
 ZONE0NAME="$(get_config_value 'zone0' 'srvHome')"
 MM_HOST="${VMNAME}.${ZONE0NAME}.internal"
 SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=30 -o BatchMode=yes"
-DIRS="/data/downloads/incomplete /data/downloads/movies /data/downloads/tv /data/downloads/music /data/downloads/audiobooks /data/jellyfin/TV /data/jellyfin/Movies /data/jellyfin/Music"
+DIRS="/data/downloads/incomplete /data/downloads/movies /data/downloads/tv /data/downloads/music /data/downloads/audiobooks /data/downloads/games /data/jellyfin/TV /data/jellyfin/Movies /data/jellyfin/Music"
 JF_CFG="${TAPPAAS_CONFIG:-/home/tappaas/config}/jellyfin.json"
 
 mm() { ssh ${SSH_OPTS} "tappaas@${MM_HOST}" "$@"; }

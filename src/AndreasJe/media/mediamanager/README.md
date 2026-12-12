@@ -119,7 +119,7 @@ sign-in, Jellyfin's libraries.
 
 ```
 /data/                      the root of the NFS share 'media'
-  downloads/  incomplete/  movies/  tv/  music/  audiobooks/    qBittorrent
+  downloads/  incomplete/  movies/  tv/  music/  audiobooks/  games/    qBittorrent
   jellyfin/   TV/  Movies/  Music/                              the library (Jellyfin: /media)
 ```
 

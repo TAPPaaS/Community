@@ -88,7 +88,7 @@ let
   # The apps that import downloads: Unpackerr extracts packed releases for them.
   importers = lib.filterAttrs (n: _: lib.elem n [ "sonarr" "radarr" "lidarr" ]) enabledApps;
 
-  qbtCategories = lib.genAttrs [ "movies" "tv" "music" "audiobooks" ]
+  qbtCategories = lib.genAttrs [ "movies" "tv" "music" "audiobooks" "games" ]
     (c: { save_path = "/data/downloads/${c}"; });
   qbtCategoriesJson = pkgs.writeText "categories.json" (builtins.toJSON qbtCategories);
 
