@@ -252,7 +252,12 @@ in
   # Without the share (storage:nfs pending) it is a directory on this disk; the
   # share later mounts over it (or migrates it in). "-" in ReadWritePaths below
   # keeps a unit starting even if /data is briefly absent.
-  systemd.tmpfiles.rules = [ "d /data 2775 root media - -" ];
+  # NixOS's sonarr module (unlike radarr/lidarr) only sets StateDirectory=sonarr and
+  # never creates dataDir (/var/lib/sonarr/.config/NzbDrone); the sandbox below binds
+  # it read-write, so a missing dataDir fails the unit with 226/NAMESPACE.
+  systemd.tmpfiles.rules = [ "d /data 2775 root media - -" ]
+    ++ lib.optional (enabled "sonarr")
+      "d ${config.services.sonarr.dataDir} 0700 ${config.services.sonarr.user} ${config.services.sonarr.group} - -";
 
   # -- API keys: generated once on the guest, never in the repository ---------
   systemd.services.mediamanager-keys = {
