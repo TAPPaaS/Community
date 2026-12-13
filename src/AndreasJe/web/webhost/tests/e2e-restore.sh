@@ -15,7 +15,7 @@ LOGS="${1:-$(mktemp -d)}"
 mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
 M="${ROOT}/manager/webhost-manager/webhost-manager"
-BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
+BASE="$(jq -r '.domains.primary // empty' "${CFG}/environments/$(jq -r '.environment' "${CFG}/webhost.json").json")"
 S=rs-a
 PASS=0
 FAIL=0

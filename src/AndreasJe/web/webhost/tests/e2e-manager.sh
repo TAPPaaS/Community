@@ -18,7 +18,7 @@ mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
 DECL="${CFG}/declarations/webhost/webhost-manager.json"
 M="${ROOT}/manager/webhost-manager/webhost-manager"
-BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
+BASE="$(jq -r '.domains.primary // empty' "${CFG}/environments/$(jq -r '.environment' "${CFG}/webhost.json").json")"
 PASS=0
 FAIL=0
 

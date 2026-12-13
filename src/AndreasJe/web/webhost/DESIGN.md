@@ -4,7 +4,7 @@ How webhost is built. What it does and the rules it keeps are in [SPEC.md](./SPE
 
 ## Platform and sites
 
-- **Boundary.** Community code only; no core edits. Proxmox is touched only through `cluster:lxc`, `pct exec` on the node that hosts the container (resolved with `pvesh` across every node in `configuration.json`, `tappaas-nodes`), `pvesh` to read guest status and restore points, and `pvesm free` to delete a restore point.
+- **Boundary.** Community code only; no core edits. Proxmox is touched only through `cluster:lxc`, `pct exec` on the node that hosts the container (resolved with `pvesh` across the cluster's nodes, as core's node reader lists them), `pvesh` to read guest status and restore points, and `pvesm free` to delete a restore point.
 - **One LXC per site**, unprivileged, Debian 13 (`debian-13-standard_13.6-1_amd64.tar.zst`). `nesting=1` (the `cluster:lxc` default): with `nesting=0`, systemd 257 boots `degraded` (`tmp.mount`, `run-lock.mount`, `dev-mqueue.mount` fail).
 - **Declarations hold site settings**, not instance JSON (`config/declarations/<site>/website.json`).
   - Per-instance values the platform needs (domain, size, TLS) are passed to `install-module.sh` as `--field value` overrides.

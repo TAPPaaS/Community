@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Version** | 0.24 (module version 0.24.0) |
+| **Version** | 0.25 (module version 0.25.0) |
 | **Date** | 2026-11-27 |
 | **Status** | Production: in use on a TAPPaaS cluster, upgraded in place by the platform's update. The declaration follows ADR-038, which is still under review; a change to it comes with a conversion in the update. Unit tests, the platform's module tests and the end-to-end suites pass on a TAPPaaS cluster; the suites cover the site lifecycle, presets, manager, portal, administration, restore, analytics, crawlers and security (scan, SBOM, platform checklist, site state) |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |

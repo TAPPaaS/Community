@@ -2,6 +2,7 @@
 
 Versions of the specification; the module version follows it (0.24 is module 0.24.0).
 
+- **v0.25 (2026-12-13)**: the retired `configuration.json` is no longer read: the nodes come from core's node reader, the base domain from the environment's primary domain; without one no canary is created.
 - **v0.24 (2026-11-27)**: the mothership looks up who asks in Authentik instead of believing the request (11.1); the portal can no longer read deploy tokens; an advisory without a CVSS score is rated by its advisory or counted as high (8.2); sites believe a forwarded client address only from the platform proxy (9.3); OSV-Scanner is pinned (7.2); WordPress has its own section (7.5) and refuses code changes from wp-admin unless `options.wpFileMods` allows them; `prune` is now `archiveUnlisted`; crawler statistics and the checklist run on their own timer; two risks added (19).
 - **v0.23 (2026-11-25)**: a canary's backup policy says why it is off, so the platform's health report tells it as a decision (#982); the acknowledgement stays only for a platform without that; the fallbacks closed upstream are retired (#982, #983); wording corrections.
 - **v0.22 (2026-11-25)**: unused packages of the stock image are removed (wget, the DNS tools with lmdb); the module ships its CVE decisions for the platform's scan (18.4).

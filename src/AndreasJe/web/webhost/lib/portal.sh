@@ -19,7 +19,7 @@ portal_domain() {
     local cfg="${WEBHOST_CONFIG_DIR}/${INSTANCE}.json" d base
     d="$(jq -r '.proxyDomain // .config["network:proxy"].proxyDomain // empty' "${cfg}")"
     if [[ -z "${d}" ]]; then
-        base="$(jq -r '.tappaas.domain // empty' "${WEBHOST_CONFIG_DIR}/configuration.json")"
+        base="$(webhost_base_domain "$(jq -r '.environment // empty' "${cfg}")")"
         d="$(jq -r '.vmname' "${cfg}").${base}"
     fi
     printf '%s\n' "${d}"
@@ -118,7 +118,7 @@ portal_address() {
 portal_settings() {
     local fw base tj decl
     fw="$(jq -r '.dmz.ip // empty' "${WEBHOST_CONFIG_DIR}/zones.json" | sed 's#\.[0-9]*/.*#.1#')"
-    base="$(jq -r '.tappaas.domain // empty' "${WEBHOST_CONFIG_DIR}/configuration.json")"
+    base="$(webhost_base_domain "$(jq -r '.environment // empty' "${WEBHOST_CONFIG_DIR}/${INSTANCE}.json" 2>/dev/null)")"
     decl="$(jq -c --argjson lim "$(portal_site_limit)" --argjson mb "$(portal_max_upload)" \
         '{site_limit: $lim, max_upload_mb: $mb, snapshot_refresh: (.snapshotRefresh // 20),
           defaults: {analytics: (.siteDefaults.options.analytics // false), crawlers: (.siteDefaults.options.crawlers // "allow")},

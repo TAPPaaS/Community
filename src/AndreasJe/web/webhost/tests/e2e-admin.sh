@@ -18,7 +18,7 @@ CFG=/home/tappaas/config
 M="${ROOT}/manager/webhost-manager/webhost-manager"
 # shellcheck source=_identities.sh
 . "${ROOT}/tests/_identities.sh"
-BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
+BASE="$(jq -r '.domains.primary // empty' "${CFG}/environments/$(jq -r '.environment' "${CFG}/webhost.json").json")"
 PASS=0
 FAIL=0
 

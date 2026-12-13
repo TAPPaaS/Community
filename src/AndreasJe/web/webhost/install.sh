@@ -307,7 +307,8 @@ canary_ensure() {
     cur="$(jq -r '.template // empty' "${WEBHOST_DECL_DIR}/${site}/website.json" 2>/dev/null || true)"
     [[ -f "${WEBHOST_CONFIG_DIR}/${site}.json" && "${cur}" == "${tpl}" ]] && return 0
     [[ -f "${WEBHOST_CONFIG_DIR}/${site}.json" ]] && canary_remove "${site}"
-    base="$(jq -r '.tappaas.domain' "${WEBHOST_CONFIG_DIR}/configuration.json")"
+    base="$(webhost_base_domain)"
+    [[ -n "${base}" ]] || { warn "webhost: no environment domain — ${site} not created"; return 0; }
     fixture="${rt}"
     decl="$(mktemp)"
     jq -n --arg d "${site}.${base}" --arg t "${tpl}" --arg rt "${rt}" --arg f "${fixture}" '

@@ -31,8 +31,25 @@ warn_check() {
 
 # ── Nodes and pct ────────────────────────────────────────────────────
 
+# The node names, from core's node reader (their pvehost instances in config/;
+# configuration.json, which listed them before, is retired).
 webhost_nodes() {
-    jq -r '."tappaas-nodes"[]?.hostname' "${WEBHOST_CONFIG_DIR}/configuration.json"
+    if ! declare -F tappaas_cluster_nodes >/dev/null; then
+        # shellcheck source=/dev/null
+        . "${TAPPAAS_BIN:-/home/tappaas/bin}/cluster-nodes.sh" 2>/dev/null || return 0
+    fi
+    tappaas_cluster_nodes "${WEBHOST_CONFIG_DIR}"
+}
+
+# webhost_base_domain [environment] — the environment's primary domain; by
+# default the webhost instance's environment, else the site's default one.
+# Prints nothing when there is none.
+webhost_base_domain() {
+    local env="${1:-}"
+    [[ -n "${env}" ]] || env="$(jq -r '.environment // empty' "${WEBHOST_CONFIG_DIR}/${INSTANCE:-${NAME:-webhost}}.json" 2>/dev/null)"
+    [[ -n "${env}" ]] || env="$(jq -r '.defaultEnvironment // empty' "${WEBHOST_CONFIG_DIR}/site.json" 2>/dev/null)"
+    [[ -n "${env}" ]] || return 0
+    jq -r '.domains.primary // empty' "${WEBHOST_CONFIG_DIR}/environments/${env}.json" 2>/dev/null || true
 }
 
 # Prints the FQDN of the node webhost <vmid>, trying every configured node.
