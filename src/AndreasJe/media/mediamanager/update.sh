@@ -86,12 +86,19 @@ fi
 # this one through the pipe: never into a file here or into the log.
 if [[ -n "${JF_JSON}" ]]; then
     jf_host="$(jq -r '.host' <<<"${JF_JSON}")"
-    if mm 'sudo bash -s' <<EOS
+    # Replaced only when it is missing or Jellyfin refuses it: a key that
+    # cannot be checked right now (Jellyfin restarting) stays.
+    jf_key_state="$(mm 'sudo bash -s' <<EOS
 k=\$(cat /etc/secrets/jellyfin-api-key 2>/dev/null)
-[ -n "\$k" ] && curl -sf -o /dev/null --max-time 10 -H "Authorization: MediaBrowser Token=\\"\$k\\"" http://${jf_host}:8096/System/Info
+[ -n "\$k" ] || { echo missing; exit 0; }
+c=\$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H "Authorization: MediaBrowser Token=\\"\$k\\"" http://${jf_host}:8096/System/Info)
+case "\$c" in 2*) echo ok ;; 401|403) echo refused ;; *) echo "unreachable (HTTP \$c)" ;; esac
 EOS
-    then
+)" || jf_key_state="unreachable (no SSH to the VM)"
+    if [[ "${jf_key_state}" == ok ]]; then
         info "  ${GN}✓${CL} Jellyfin API key in place"
+    elif [[ "${jf_key_state}" != missing && "${jf_key_state}" != refused ]]; then
+        warn "  Jellyfin API key not checked: Jellyfin ${jf_key_state} from the VM -- left as it is"
     elif ssh ${SSH_OPTS} "tappaas@${jf_host}" 'sudo bash -s' <<'EOS' | mm 'sudo install -d -m 0700 /etc/secrets && k=$(cat) && [ -n "$k" ] && printf "%s\n" "$k" | sudo install -m 0600 /dev/stdin /etc/secrets/jellyfin-api-key'
 T=$(cat /var/lib/jellyfin-tappaas/api-key 2>/dev/null); [ -n "$T" ] || exit 1
 keys() { curl -sf --max-time 15 -H "Authorization: MediaBrowser Token=\"$T\"" "http://127.0.0.1:8096/Auth/Keys$1" "${@:2}"; }

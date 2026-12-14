@@ -109,7 +109,8 @@ module-manager update <module> --force --allow-disruption
 5. **Jellyfin API key:** nothing to do. Every update makes one named `mediamanager` with
    Jellyfin's own TAPPaaS key and copies it to the VM (Dashboard > API Keys shows it; delete
    it there and the next update makes a new one). A key already on the VM that Jellyfin
-   accepts is kept. By hand, if that fails: create a key in Jellyfin, from a device on a
+   accepts is kept, and so is one that cannot be checked at that moment (Jellyfin
+   restarting). By hand, if that fails: create a key in Jellyfin, from a device on a
    client zone or NetBird (Jellyfin's `proxyAccess` answers 403 on `/Auth/Keys` elsewhere),
    then
    ```bash

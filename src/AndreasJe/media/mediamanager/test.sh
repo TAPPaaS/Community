@@ -124,7 +124,8 @@ else
     for host in "${_DOMAIN}" $(for a in ${ROUTES}; do echo "${a}.${_SUFFIX}"; done); do
         if [[ "${host}" == seerr.* ]]; then
             # No Authentik gate: Seerr's own sign-in. From the internet only once set up.
-            ready=$(curl -s --max-time 10 -H "Host: ${host}" "http://${TARGET}:8080/api/v1/settings/public" 2>/dev/null | jq -r '.initialized // empty' 2>/dev/null || true)
+            # Asked on the VM itself: from here nginx may answer 403.
+            ready=$(remote "curl -s --max-time 10 http://127.0.0.1:5055/api/v1/settings/public" | jq -r '.initialized | tostring' 2>/dev/null || true)
             r=$(via "${host}" "${HOME_IP}"); { ! to_ak "$r" && [[ "$r" =~ ^[23] ]]; } \
                 && pass "${host} from home: Seerr itself, no Authentik (${r%% *})" || fail "${host} from home: '${r}'"
             r=$(via "${host}" "${NET_IP}")
@@ -133,8 +134,13 @@ else
             else
                 [[ "$r" == 403* ]] && pass "${host} from the internet: 403 until Seerr is set up" || fail "${host} from the internet before setup: '${r}' — must be 403"
             fi
-            [[ "${ready}" != false || "$(remote "test -f /etc/mediamanager/seerr-public.conf && echo yes")" != yes ]] \
-                && pass "${host}: not public while its setup wizard is open" || fail "${host}: public, but Seerr is not set up"
+            if [[ "${ready}" != true && "${ready}" != false ]]; then
+                fail "${host}: cannot tell whether Seerr is set up ('${ready}')"
+            elif [[ "${ready}" == false && "$(remote "test -f /etc/mediamanager/seerr-public.conf && echo yes")" == yes ]]; then
+                fail "${host}: public, but Seerr is not set up"
+            else
+                pass "${host}: not public while its setup wizard is open (set up: ${ready})"
+            fi
         else
             r=$(via "${host}" "${HOME_IP}"); to_ak "$r" && pass "${host} from home (${HOME_IP}): sent to Authentik" || fail "${host} from home: '${r}'"
             r=$(via "${host}" "${HOME_IP}" "${FORGED}"); to_ak "$r" && pass "${host} from home with forged identity headers: still sent to Authentik" || fail "${host} forged from home: '${r}'"

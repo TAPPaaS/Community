@@ -220,13 +220,25 @@ def wire_servarr(name, a, jellyfin, qbt_up):
 # never taken, even when mislabelled as WEB-DL.
 DV = r"\b(dv|dovi|dolby[ ._-]?vision)\b"
 HDR = r"\bhdr(?!ip)"
+# 3D and cam tags count only after the year, the episode or the resolution, so a
+# title such as "Piranha 3D" or "Cam" (2018) is still found. .NET regex, as the
+# apps run it: variable-length lookbehind.
+AFTER_TITLE = r"(?<=\b((19|20)\d{2}|s\d{1,2}(e\d{1,3})?|\d{3,4}p)\b.*)"
+THREE_D = AFTER_TITLE + r"\b(3d|sbs|half[ ._-]?ou|half[ ._-]?sbs)\b"
+CAM = AFTER_TITLE + r"\b(hd-?cam|cam(rip)?|hd-?ts|telesync|ts(rip)?|hd-?tc|telecine|tc|workprint|dvdscr|scr(eener)?)\b"
+# What earlier versions of this module wrote: replaced by the current pattern,
+# any other value is the operator's and stays.
+OLD_PATTERNS = {
+    r"\b(3d|sbs|half[ ._-]?ou|half[ ._-]?sbs)\b": THREE_D,
+    r"\b(hd-?cam|cam(rip)?|hd-?ts|telesync|ts(rip)?|hd-?tc|telecine|tc|workprint|dvdscr|scr(eener)?)\b": CAM,
+}
 CUSTOM_FORMATS = [
     ("DV (HDR10 fallback)", 1500, [("DV", DV, False), ("HDR", HDR, False)]),
     ("DV (no fallback)", 100, [("DV", DV, False), ("not HDR", HDR, True)]),
     ("HDR10+", 600, [("HDR10+", r"\bhdr10(\+|plus|p\b)", False)]),
     ("HDR", 500, [("HDR", HDR, False)]),
-    ("3D", -10000, [("3D", r"\b(3d|sbs|half[ ._-]?ou|half[ ._-]?sbs)\b", False)]),
-    ("CAM/TS/TC", -10000, [("cam", r"\b(hd-?cam|cam(rip)?|hd-?ts|telesync|ts(rip)?|hd-?tc|telecine|tc|workprint|dvdscr|scr(eener)?)\b", False)]),
+    ("3D", -10000, [("3D", THREE_D, False)]),
+    ("CAM/TS/TC", -10000, [("cam", CAM, False)]),
 ]
 PROFILE = "UHD DV"
 UHD = ["WEBRip-2160p", "WEBDL-2160p", "Bluray-2160p"]
@@ -240,6 +252,15 @@ def ensure_quality(name, base, k):
     created = []
     for cf, _, specs in CUSTOM_FORMATS:
         if cf in have:
+            old = have[cf]
+            moved = False
+            for sp in old.get("specifications", []):
+                for f in sp.get("fields", []):
+                    if f.get("name") == "value" and f.get("value") in OLD_PATTERNS:
+                        f["value"] = OLD_PATTERNS[f["value"]]
+                        moved = True
+            if moved:
+                post_or_put(base, "customformat", old, k, "custom format " + cf + " (pattern updated)")
             continue
         created.append(cf)
         body = {"name": cf, "includeCustomFormatWhenRenaming": False, "specifications": []}
@@ -282,8 +303,10 @@ def ensure_quality(name, base, k):
             + [{"name": "1080p (WEB/BluRay)", "id": 1101, "allowed": True, "items": [q(n) for n in FHD]},
                {"name": "UHD (WEB/BluRay)", "id": 1100, "allowed": True, "items": [q(n) for n in UHD]}],
             "minFormatScore": 0, "cutoffFormatScore": 2000, "minUpgradeFormatScore": 1,
-            "formatItems": [{"format": ids[cf], "name": cf, "score": score}
-                            for cf, score, _ in CUSTOM_FORMATS if cf in ids]}
+            # Every custom format of the app, or it refuses the profile ("All
+            # Custom Formats and no extra ones need to be present"); others score 0.
+            "formatItems": [{"format": i, "name": n, "score": next((sc for cf, sc, _ in CUSTOM_FORMATS if cf == n), 0)}
+                            for n, i in ids.items()]}
     if "language" in profiles[0]:
         body["language"] = profiles[0]["language"]
     post_or_put(base, "qualityprofile", body, k, "quality profile " + PROFILE)
@@ -384,12 +407,18 @@ def seerr_public(on):
     # up: before that, its setup wizard gives the owner account to anyone.
     if os.path.exists(SEERR_PUBLIC) == on:
         return
-    if on:
-        with open(SEERR_PUBLIC, "w") as f:
-            f.write("allow all;\n")
-    else:
-        os.remove(SEERR_PUBLIC)
-    subprocess.run(["systemctl", "reload", "nginx.service"], check=True)
+    def put(state):
+        if state:
+            with open(SEERR_PUBLIC, "w") as f:
+                f.write("allow all;\n")
+        else:
+            os.remove(SEERR_PUBLIC)
+    # The file says what nginx serves: if the reload fails, the file goes back,
+    # so the next run sees the difference and tries again.
+    put(on)
+    if subprocess.run(["systemctl", "reload", "nginx.service"]).returncode != 0:
+        put(not on)
+        raise RuntimeError("nginx reload failed; Seerr's access is unchanged, the next run retries")
     log("  reachable from: " + ("anywhere the proxy accepts" if on else "the site's networks only"))
 
 
@@ -413,12 +442,17 @@ def wire_seerr(a):
     # Behind nginx: take the visitor's address from X-Forwarded-For, so Seerr's
     # log names who signed in (or failed to). Read at start, hence the restart.
     # (Seerr 3.x keeps it under "network"; "main" no longer has it.)
-    if not call("GET", base + "/settings/network", sk).get("trustProxy"):
-        call("POST", base + "/settings/network", sk, {"trustProxy": True})
-        subprocess.run(["systemctl", "restart", "seerr.service"], check=True)
-        log("  trust proxy: on (restarted)")
-        if not wait_for("seerr", base + "/status"):
-            return
+    try:
+        net = call("GET", base + "/settings/network", sk)
+        if not net.get("trustProxy"):
+            net["trustProxy"] = True
+            call("POST", base + "/settings/network", sk, net)
+            subprocess.run(["systemctl", "restart", "seerr.service"], check=True)
+            log("  trust proxy: on (restarted)")
+            if not wait_for("seerr", base + "/status"):
+                return
+    except (urllib.error.HTTPError, subprocess.CalledProcessError) as e:
+        warn("seerr trust proxy: " + str(e) + " -- its log shows 127.0.0.1 for every visitor")
     for name, extra in (("sonarr", {"activeDirectory": APPS.get("sonarr", {}).get("root"),
                                      "enableSeasonFolders": True, "seriesType": "standard",
                                      "animeSeriesType": "anime", "animeTags": []}),
@@ -476,7 +510,11 @@ def wire_jellyfin_libraries(jf):
     for app, name, ctype in JF_LIBRARIES:
         if app not in APPS:
             continue
-        path = jf["mapTo"].rstrip("/") + APPS[app]["root"][len(jf["mapFrom"].rstrip("/")):]
+        root, src = APPS[app]["root"].rstrip("/"), jf["mapFrom"].rstrip("/")
+        if not (root == src or root.startswith(src + "/")):
+            warn("jellyfin library for " + app + ": " + root + " is outside what Jellyfin mounts (" + src + ")")
+            continue
+        path = jf["mapTo"].rstrip("/") + root[len(src):]
         if path in paths:
             continue
         if name in names:

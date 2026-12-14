@@ -164,7 +164,8 @@ are no longer enabled:
   as fallback, WEB and BluRay only (no remuxes, no cams). Within a resolution Dolby Vision
   with an HDR10 fallback scores highest, then HDR10+, HDR, DV without fallback (wrong
   colours on players without DV), SDR. 3D and cam/telesync releases are never taken, even
-  when labelled WEB-DL. Upgrades continue until DV with HDR10. Created only when missing,
+  when labelled WEB-DL; the tags count only after the year or episode, so titles such as
+  "Piranha 3D" are still found. Upgrades continue until DV with HDR10. Created only when missing,
   by name: change scores or qualities in the apps freely. Seerr uses this profile.
 - Prowlarr: Sonarr, Radarr and Lidarr as applications, so indexers added in Prowlarr reach
   all of them; and qBittorrent as its own download client, with the indexer categories

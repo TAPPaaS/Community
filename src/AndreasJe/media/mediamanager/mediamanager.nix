@@ -89,6 +89,10 @@ let
   };
   enabledApps = lib.filterAttrs (n: _: enabled n) apps;
   appUnits = map (n: "${n}.service") (lib.attrNames enabledApps);
+  # What the wiring waits for: Seerr's first sign-in writes its settings, and the
+  # Jellyfin API key arrives.
+  wireWatched = [ "/etc/secrets/jellyfin-api-key" ]
+    ++ lib.optional (enabled "seerr") "${config.services.seerr.configDir}/settings.json";
   servarr = lib.filterAttrs (n: _: lib.elem n [ "sonarr" "radarr" "lidarr" "prowlarr" ]) enabledApps;
   # The apps that import downloads: Unpackerr extracts packed releases for them.
   importers = lib.filterAttrs (n: _: lib.elem n [ "sonarr" "radarr" "lidarr" ]) enabledApps;
@@ -200,6 +204,7 @@ let
       deny all;
       proxy_set_header Host $host;
       proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $remote_addr;
       proxy_set_header X-Forwarded-Proto https;
     '';
   };
@@ -290,7 +295,9 @@ in
   # NixOS's sonarr module (unlike radarr/lidarr) only sets StateDirectory=sonarr and
   # never creates dataDir (/var/lib/sonarr/.config/NzbDrone); the sandbox below binds
   # it read-write, so a missing dataDir fails the unit with 226/NAMESPACE.
-  systemd.tmpfiles.rules = [ "d /data 2775 root media - -" ]
+  # Created only ("-": an existing /data, or the share mounted on it, is left
+  # alone); mediamanager-keys gives a plain local /data its group below.
+  systemd.tmpfiles.rules = [ "d /data - - - - -" ]
     ++ lib.optional (enabled "sonarr")
       "d ${config.services.sonarr.dataDir} 0700 ${config.services.sonarr.user} ${config.services.sonarr.group} - -";
 
@@ -299,8 +306,13 @@ in
     description = "Generate the *arr API keys";
     wantedBy = [ "multi-user.target" ];
     serviceConfig = { Type = "oneshot"; RemainAfterExit = true; UMask = "0077"; };
-    path = [ pkgs.coreutils pkgs.gnugrep pkgs.openssl ];
+    path = [ pkgs.coreutils pkgs.gnugrep pkgs.openssl pkgs.util-linux ];
+    # Before the apps: they write into /data as group media.
+    before = appUnits ++ [ "qbittorrent.service" ];
     script = ''
+      # A plain directory until the share is mounted on it (findmnt only reads
+      # the mount table, so it does not trigger the automount).
+      if ! findmnt -n /data >/dev/null; then chgrp media /data && chmod 2775 /data; fi
       install -d -m 0700 /etc/secrets
       touch ${arrEnv}
       for app in SONARR RADARR LIDARR PROWLARR BAZARR; do
@@ -537,15 +549,24 @@ in
     wants = [ "qbittorrent.service" ] ++ appUnits;
     after = [ "qbittorrent.service" "mediamanager-keys.service" ] ++ appUnits;
     serviceConfig = { Type = "oneshot"; EnvironmentFile = [ arrEnv ]; TimeoutStartSec = "20min"; };
-    script = "${pkgs.python3}/bin/python3 ${pkgs.writeText "mediamanager-wire.py" (import ./wire.nix)} ${wireConf}";
+    # A watched file that changes while this runs would be lost (the path
+    # unit's start merges into the running job): compare before and after,
+    # and run again, at most three times.
+    script = ''
+      stamp() { stat -c '%n %Y %s' ${lib.concatStringsSep " " wireWatched} 2>/dev/null || true; }
+      for run in 1 2 3; do
+        before=$(stamp); rc=0
+        ${pkgs.python3}/bin/python3 ${pkgs.writeText "mediamanager-wire.py" (import ./wire.nix)} ${wireConf} || rc=$?
+        [ "$(stamp)" = "$before" ] && break
+        echo "a setup step changed during the run: wiring again"
+      done
+      exit $rc
+    '';
   };
   systemd.paths.mediamanager-wire = {
     description = "Rewire the media apps after Seerr's first sign-in or a new Jellyfin API key";
     wantedBy = [ "multi-user.target" ];
-    pathConfig = {
-      PathChanged = [ "/etc/secrets/jellyfin-api-key" ]
-        ++ lib.optional (enabled "seerr") "${config.services.seerr.configDir}/settings.json";
-    };
+    pathConfig.PathChanged = wireWatched;
   };
 
   system.stateVersion = "25.05";
