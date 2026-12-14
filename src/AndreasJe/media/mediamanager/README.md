@@ -61,6 +61,13 @@ Rules that keep the library tidy:
 - **Search for a release in Sonarr or Radarr (Interactive Search), not in Prowlarr.** A grab
   in Prowlarr does reach qBittorrent in the right category, but the app only imports what it
   knows it is waiting for.
+- **Seerr asks for a title, not a release.** It shows no releases; Sonarr or Radarr picks the
+  best one the profile accepts. An admin sees every release, the rejected ones with their
+  reason, in the app's Interactive Search, and can grab a rejected one there on purpose.
+- **Only UHD DV keeps cams out.** Radarr's own profiles "Any" and "SD" allow CAM, TELESYNC
+  and the like; delete them, or remove those qualities, if nobody should ever get one. In
+  Seerr, leave "Advanced Requests" off for the household: it lets a requester pick the
+  profile.
 - **Keep finished torrents seeding.** The library holds a hardlink, so seeding costs no
   space. On private trackers the seed ratio and time per indexer in Prowlarr decide when the
   *arr apps may remove a torrent.
@@ -167,6 +174,9 @@ are no longer enabled:
   when labelled WEB-DL; the tags count only after the year or episode, so titles such as
   "Piranha 3D" are still found. Upgrades continue until DV with HDR10. Created only when missing,
   by name: change scores or qualities in the apps freely. Seerr uses this profile.
+  To allow 3D (or cams), set that format's score to 0 in the profile (Settings > Profiles >
+  UHD DV); an update keeps it. Deleting the format does not work: the next update makes it
+  again, with its -10000.
 - Prowlarr: Sonarr, Radarr and Lidarr as applications, so indexers added in Prowlarr reach
   all of them; and qBittorrent as its own download client, with the indexer categories
   mapped to qBittorrent's (films to `movies`, series to `tv`, ...; anything else to
