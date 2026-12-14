@@ -22,7 +22,7 @@ NODE="$(get_config_value 'node' "$(get_node_hostname 0)")"
 ZONE0NAME="$(get_config_value 'zone0' 'srvHome')"
 MM_HOST="${VMNAME}.${ZONE0NAME}.internal"
 SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=30 -o BatchMode=yes"
-DIRS="/data/downloads/incomplete /data/downloads/movies /data/downloads/tv /data/downloads/music /data/downloads/audiobooks /data/jellyfin/TV /data/jellyfin/Movies /data/jellyfin/Music"
+DIRS="/data/downloads/incomplete /data/downloads/movies /data/downloads/tv /data/downloads/music /data/downloads/audiobooks /data/downloads/games /data/jellyfin/TV /data/jellyfin/Movies /data/jellyfin/Music"
 JF_CFG="${TAPPAAS_CONFIG:-/home/tappaas/config}/jellyfin.json"
 
 mm() { ssh ${SSH_OPTS} "tappaas@${MM_HOST}" "$@"; }
@@ -76,6 +76,44 @@ if [[ -n "${JF_JSON}" ]]; then
     printf '%s\n' "${JF_JSON}" | mm "sudo install -d -m 0755 /etc/mediamanager && sudo tee /etc/mediamanager/jellyfin.json >/dev/null"
 else
     mm "sudo rm -f /etc/mediamanager/jellyfin.json"
+fi
+
+# ── Jellyfin API key: made here, not by hand ──────────────────────────────────
+# A key the VM already has and Jellyfin accepts is kept, a hand-made one too.
+# Otherwise Jellyfin's own TAPPaaS key (root-only on its VM, kept by the jellyfin
+# module) makes one named "mediamanager" through Jellyfin's API -- visible and
+# revocable under Dashboard > API Keys -- and it goes straight from that VM to
+# this one through the pipe: never into a file here or into the log.
+if [[ -n "${JF_JSON}" ]]; then
+    jf_host="$(jq -r '.host' <<<"${JF_JSON}")"
+    # Replaced only when it is missing or Jellyfin refuses it: a key that
+    # cannot be checked right now (Jellyfin restarting) stays.
+    jf_key_state="$(mm 'sudo bash -s' <<EOS
+k=\$(cat /etc/secrets/jellyfin-api-key 2>/dev/null)
+[ -n "\$k" ] || { echo missing; exit 0; }
+c=\$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H "Authorization: MediaBrowser Token=\\"\$k\\"" http://${jf_host}:8096/System/Info)
+case "\$c" in 2*) echo ok ;; 401|403) echo refused ;; *) echo "unreachable (HTTP \$c)" ;; esac
+EOS
+)" || jf_key_state="unreachable (no SSH to the VM)"
+    if [[ "${jf_key_state}" == ok ]]; then
+        info "  ${GN}✓${CL} Jellyfin API key in place"
+    elif [[ "${jf_key_state}" != missing && "${jf_key_state}" != refused ]]; then
+        warn "  Jellyfin API key not checked: Jellyfin ${jf_key_state} from the VM -- left as it is"
+    elif ssh ${SSH_OPTS} "tappaas@${jf_host}" 'sudo bash -s' <<'EOS' | mm 'sudo install -d -m 0700 /etc/secrets && k=$(cat) && [ -n "$k" ] && printf "%s\n" "$k" | sudo install -m 0600 /dev/stdin /etc/secrets/jellyfin-api-key'
+T=$(cat /var/lib/jellyfin-tappaas/api-key 2>/dev/null); [ -n "$T" ] || exit 1
+keys() { curl -sf --max-time 15 -H "Authorization: MediaBrowser Token=\"$T\"" "http://127.0.0.1:8096/Auth/Keys$1" "${@:2}"; }
+tok=$(keys "" | jq -r '[.Items[] | select(.AppName == "mediamanager") | .AccessToken][0] // empty')
+if [ -z "$tok" ]; then
+    keys "?app=mediamanager" -X POST -o /dev/null || exit 1
+    tok=$(keys "" | jq -r '[.Items[] | select(.AppName == "mediamanager") | .AccessToken][0] // empty')
+fi
+[ -n "$tok" ] && printf '%s' "$tok"
+EOS
+    then
+        info "  ${GN}✓${CL} Jellyfin API key 'mediamanager' made and copied to the VM"
+    else
+        warn "  no Jellyfin API key: Jellyfin's TAPPaaS key is missing or refused -- make one by hand (INSTALL.md, step 5)"
+    fi
 fi
 
 # ── Who may open the admin UIs: the site's client and management zones, the VPN overlays ──

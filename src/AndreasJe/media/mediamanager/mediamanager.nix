@@ -21,9 +21,10 @@
 # the only open web port. nginx routes by Host (mediamanager.<domain> ->
 # qBittorrent, sonarr.<domain> -> Sonarr, ...) and asks oauth2-proxy on every
 # request for an OIDC session from Authentik's app "mediamanager"
-# (identity:identity). Seerr needs the group users; the admin UIs need the group
-# adminGroup and a client address from adminSources (the site's client zones,
-# written by update.sh). The client address is the one Caddy reports, trusted
+# (identity:identity). The admin UIs need the group adminGroup and a client
+# address from adminSources (the site's client zones, written by update.sh).
+# Seerr has no Authentik gate: its own Jellyfin sign-in decides, from the site's
+# networks until it is set up and from anywhere the proxy accepts after that. The client address is the one Caddy reports, trusted
 # from the zone gateway only (mediamanager-realip). Until identity:identity has
 # written the client, oauth2-proxy does not start and nothing is served.
 #
@@ -48,9 +49,17 @@ let
   mm = if builtins.pathExists ./mediamanager.json
        then builtins.fromJSON (builtins.readFile ./mediamanager.json) else { };
   routes = mm.proxyRoutes or (mm.config."network:proxy".proxyRoutes or [ ]);
+  # qBittorrent's peer port: the site's natRules forward (internalPort), so a
+  # site picks its own in its config; 12767 without one.
+  natRules = mm.natRules or (mm.config."network:nat".natRules or [ ]);
+  peerPort = (lib.findFirst (r: r ? internalPort) { internalPort = 12767; } natRules).internalPort;
   enabled = name: builtins.any (r: r.name == name) routes;
 
   vpn = mm.vpn or { };
+
+  # Opt-in (apiKeyAccess): Servarr apps whose /api skips Authentik for mobile
+  # apps; the app's own API key still decides. Default: none.
+  apiKeyApps = lib.filter (n: lib.elem n [ "sonarr" "radarr" "lidarr" "prowlarr" ]) (mm.apiKeyAccess or [ ]);
   vpnOn = (vpn.provider or null) != null;
 
   proxyDomain = mm.proxyDomain or null;
@@ -84,11 +93,16 @@ let
   };
   enabledApps = lib.filterAttrs (n: _: enabled n) apps;
   appUnits = map (n: "${n}.service") (lib.attrNames enabledApps);
+  # What the wiring waits for: Seerr's first sign-in writes its settings, and the
+  # Jellyfin API key arrives.
+  wireWatched = [ "/etc/secrets/jellyfin-api-key" ]
+    ++ lib.optional (enabled "seerr") "${config.services.seerr.configDir}/settings.json";
   servarr = lib.filterAttrs (n: _: lib.elem n [ "sonarr" "radarr" "lidarr" "prowlarr" ]) enabledApps;
   # The apps that import downloads: Unpackerr extracts packed releases for them.
   importers = lib.filterAttrs (n: _: lib.elem n [ "sonarr" "radarr" "lidarr" ]) enabledApps;
 
-  qbtCategories = lib.genAttrs [ "movies" "tv" "music" "audiobooks" ]
+  # "prowlarr": grabs from Prowlarr's own search that no category mapping matched.
+  qbtCategories = lib.genAttrs [ "movies" "tv" "music" "audiobooks" "games" "prowlarr" ]
     (c: { save_path = "/data/downloads/${c}"; });
   qbtCategoriesJson = pkgs.writeText "categories.json" (builtins.toJSON qbtCategories);
 
@@ -101,10 +115,14 @@ let
 
   # Admin UIs: Authentik group adminGroup only, and only from the sources
   # update.sh writes to adminSources (the site's client zones + NetBird), as
-  # reported by Caddy. No file: every admin UI answers 403. Seerr: group users,
-  # from anywhere the proxy accepts.
+  # reported by Caddy. No file: every admin UI answers 403.
   adminGroup = "mediamanager-admins";
   adminSources = "/etc/mediamanager/admin-sources*.conf";
+  # Seerr has no Authentik gate: its own Jellyfin sign-in decides who gets in.
+  # Until its first setup is finished, its setup wizard would hand the owner
+  # account to whoever reaches it first, so it answers the site's networks only;
+  # mediamanager-wire writes seerrPublic ("allow all;") once Seerr is set up.
+  seerrPublic = "/etc/mediamanager/seerr-public*.conf";
   realipConf = "/run/mediamanager/realip*.conf";
 
   # Systemd sandboxing; mkDefault, so a unit's own stricter settings win.
@@ -132,8 +150,14 @@ let
     SystemCallFilter = [ "@system-service" "~@privileged" "~@debug" "~@mount" ];
   };
 
-  # One vhost per app: every request is checked by oauth2-proxy first.
-  vhost = host: port: admin: extra: {
+  # One vhost per app: every request is checked by oauth2-proxy first, except
+  # Seerr's (access = "seerr"), which leaves sign-in to Seerr itself, and, for
+  # the apps the site lists in apiKeyAccess (access = "servarr"), /api: it
+  # answers without Authentik so mobile apps (Helmarr, ...) can use the app's
+  # API key, which the app itself demands on every /api call. The network check
+  # stays: site networks only. qBittorrent and Bazarr have no login of their
+  # own and can never be listed.
+  vhost = host: port: access: extra: lib.recursiveUpdate {
     serverName = host;
     listen = [ { addr = "0.0.0.0"; port = 8080; } ];
     locations."/oauth2/" = {
@@ -156,17 +180,37 @@ let
     locations."/" = {
       proxyPass = "http://127.0.0.1:${toString port}";
       proxyWebsockets = true;
-      extraConfig = lib.optionalString admin ''
+      extraConfig = (if access == "seerr" then ''
+        include ${adminSources};
+        include ${seerrPublic};
+        deny all;
+      '' else ''
         include ${adminSources};
         deny all;
-      '' + ''
-        auth_request ${if admin then "/oauth2/auth-admin" else "/oauth2/auth"};
+        auth_request /oauth2/auth-admin;
         error_page 401 = /oauth2/sign_in;
+      '') + ''
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
       '' + extra;
     };
+  } (lib.optionalAttrs (access == "servarr") {
+    locations."^~ /api/" = apiLocation port;
+    locations."= /api" = apiLocation port;
+  });
+
+  apiLocation = port: {
+    proxyPass = "http://127.0.0.1:${toString port}";
+    extraConfig = ''
+      include ${adminSources};
+      deny all;
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $remote_addr;
+      proxy_set_header X-Forwarded-Proto https;
+    '';
   };
 
   authHeaders = ''
@@ -215,7 +259,7 @@ let
         seerr.environment.HOST = "127.0.0.1";
       })
 
-      (lib.mapAttrs (n: _: { serviceConfig = sandbox [ config.services.${n}.dataDir "/data" ]; })
+      (lib.mapAttrs (n: _: { serviceConfig = sandbox [ config.services.${n}.dataDir "-/data" ]; })
         (lib.filterAttrs (n: _: lib.elem n [ "sonarr" "radarr" "lidarr" "bazarr" ]) enabledApps))
     ];
   };
@@ -234,12 +278,12 @@ in
   # -- Networking ------------------------------------------------------------
   networking.hostName = lib.mkDefault "mediamanager";
 
-  # 8080 nginx (Caddy's upstream for every route), 6881 peers (network:nat) --
+  # 8080 nginx (Caddy's upstream for every route), peerPort peers (network:nat) --
   # closed with the VPN on: peers then come in through the tunnel only.
   networking.firewall = {
     enable = true;
-    allowedTCPPorts = [ 22 8080 ] ++ lib.optional (!vpnOn) 6881;
-    allowedUDPPorts = lib.optional (!vpnOn) 6881;
+    allowedTCPPorts = [ 22 8080 ] ++ lib.optional (!vpnOn) peerPort;
+    allowedUDPPorts = lib.optional (!vpnOn) peerPort;
   };
 
   # -- SSH: keys only (the baseline's defaults allow passwords) ----------------
@@ -247,13 +291,32 @@ in
 
   users.groups.media = { };
 
+  # /data must exist before the apps start: their sandboxes bind it read-write,
+  # and systemd fails a unit whose ReadWritePaths is missing (226/NAMESPACE).
+  # Without the share (storage:nfs pending) it is a directory on this disk; the
+  # share later mounts over it (or migrates it in). "-" in ReadWritePaths below
+  # keeps a unit starting even if /data is briefly absent.
+  # NixOS's sonarr module (unlike radarr/lidarr) only sets StateDirectory=sonarr and
+  # never creates dataDir (/var/lib/sonarr/.config/NzbDrone); the sandbox below binds
+  # it read-write, so a missing dataDir fails the unit with 226/NAMESPACE.
+  # Created only ("-": an existing /data, or the share mounted on it, is left
+  # alone); mediamanager-keys gives a plain local /data its group below.
+  systemd.tmpfiles.rules = [ "d /data - - - - -" ]
+    ++ lib.optional (enabled "sonarr")
+      "d ${config.services.sonarr.dataDir} 0700 ${config.services.sonarr.user} ${config.services.sonarr.group} - -";
+
   # -- API keys: generated once on the guest, never in the repository ---------
   systemd.services.mediamanager-keys = {
     description = "Generate the *arr API keys";
     wantedBy = [ "multi-user.target" ];
     serviceConfig = { Type = "oneshot"; RemainAfterExit = true; UMask = "0077"; };
-    path = [ pkgs.coreutils pkgs.gnugrep pkgs.openssl ];
+    path = [ pkgs.coreutils pkgs.gnugrep pkgs.openssl pkgs.util-linux ];
+    # Before the apps: they write into /data as group media.
+    before = appUnits ++ [ "qbittorrent.service" ];
     script = ''
+      # A plain directory until the share is mounted on it (findmnt only reads
+      # the mount table, so it does not trigger the automount).
+      if ! findmnt -n /data >/dev/null; then chgrp media /data && chmod 2775 /data; fi
       install -d -m 0700 /etc/secrets
       touch ${arrEnv}
       for app in SONARR RADARR LIDARR PROWLARR BAZARR; do
@@ -271,7 +334,7 @@ in
     package = newest "qbittorrent-nox";
     group = "media";
     webuiPort = 8081;
-    torrentingPort = 6881;
+    torrentingPort = peerPort;
     openFirewall = false;
     serverConfig = {
       LegalNotice.Accepted = true;
@@ -295,7 +358,7 @@ in
     serviceConfig = {
       UMask = "0002";
       ProtectSystem = lib.mkForce "strict";
-      ReadWritePaths = [ config.services.qbittorrent.profileDir "/data" ];
+      ReadWritePaths = [ config.services.qbittorrent.profileDir "-/data" ];
       ExecStartPre = lib.mkAfter [
         "+${pkgs.coreutils}/bin/install -m 0600 -o qbittorrent -g media ${qbtCategoriesJson} ${qbtConfigDir}/categories.json"
         # A lock restored from a VM snapshot looks live from inside the sandbox
@@ -337,7 +400,7 @@ in
       "UN_${lib.toUpper n}_0_PROTOCOLS" = "torrent";
       "UN_${lib.toUpper n}_0_DELETE_ORIG" = "false";
     }) { } (lib.attrNames importers);
-    serviceConfig = sandbox [ "/data" ] // {
+    serviceConfig = sandbox [ "-/data" ] // {
       User = "unpackerr";
       Group = "media";
       UMask = "0002";
@@ -429,6 +492,12 @@ in
     commonHttpConfig = ''
       real_ip_header X-Forwarded-For;
       include ${realipConf};
+      # Requests go to the journal, and from there to the site's log store
+      # (logging:logs): visitor address (as Caddy reports it), name, method,
+      # path and status. The path only: a query string can carry an API key.
+      log_format mediamanager '$remote_addr $host "$request_method $uri" $status '
+                              '$body_bytes_sent $request_time "$http_user_agent"';
+      access_log syslog:server=unix:/run/systemd/journal/dev-log,tag=nginx_access,nohostname mediamanager;
       # oauth2-proxy's session cookie outgrows the default buffers
       proxy_buffer_size 32k;
       proxy_buffers 8 32k;
@@ -442,8 +511,8 @@ in
         locations."/".return = "404";
       };
     } // lib.optionalAttrs published (
-      { mediamanager = vhost proxyDomain 8081 true "client_max_body_size 100m;\n"; }
-      // lib.mapAttrs (n: a: vhost "${n}.${suffix}" a.port (n != "seerr") "") enabledApps
+      { mediamanager = vhost proxyDomain 8081 "admin" "client_max_body_size 100m;\n"; }
+      // lib.mapAttrs (n: a: vhost "${n}.${suffix}" a.port (if n == "seerr" then "seerr" else if lib.elem n apiKeyApps then "servarr" else "admin") "") enabledApps
     );
   };
 
@@ -473,14 +542,35 @@ in
   };
 
   # -- Wiring -----------------------------------------------------------------
-  # Started by update.sh only, never by activation: a warning here (an app not
-  # ready, Jellyfin unreachable) must not fail the NixOS switch.
+  # Started by update.sh, never by activation: a warning here (an app not
+  # ready, Jellyfin unreachable) must not fail the NixOS switch. Also started,
+  # without waiting for an update, when the operator does one of the two setup
+  # steps it depends on: Seerr's first sign-in (Seerr writes its settings) and
+  # copying in the Jellyfin API key. Rewiring is idempotent, so a rerun on an
+  # unrelated Seerr settings change does nothing.
   systemd.services.mediamanager-wire = {
     description = "Connect the media apps through their APIs";
     wants = [ "qbittorrent.service" ] ++ appUnits;
     after = [ "qbittorrent.service" "mediamanager-keys.service" ] ++ appUnits;
     serviceConfig = { Type = "oneshot"; EnvironmentFile = [ arrEnv ]; TimeoutStartSec = "20min"; };
-    script = "${pkgs.python3}/bin/python3 ${pkgs.writeText "mediamanager-wire.py" (import ./wire.nix)} ${wireConf}";
+    # A watched file that changes while this runs would be lost (the path
+    # unit's start merges into the running job): compare before and after,
+    # and run again, at most three times.
+    script = ''
+      stamp() { stat -c '%n %Y %s' ${lib.concatStringsSep " " wireWatched} 2>/dev/null || true; }
+      for run in 1 2 3; do
+        before=$(stamp); rc=0
+        ${pkgs.python3}/bin/python3 ${pkgs.writeText "mediamanager-wire.py" (import ./wire.nix)} ${wireConf} || rc=$?
+        [ "$(stamp)" = "$before" ] && break
+        echo "a setup step changed during the run: wiring again"
+      done
+      exit $rc
+    '';
+  };
+  systemd.paths.mediamanager-wire = {
+    description = "Rewire the media apps after Seerr's first sign-in or a new Jellyfin API key";
+    wantedBy = [ "multi-user.target" ];
+    pathConfig.PathChanged = wireWatched;
   };
 
   system.stateVersion = "25.05";

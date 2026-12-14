@@ -123,8 +123,24 @@ else
     to_ak() { [[ "$1" == 302*"/application/o/authorize"* ]]; }
     for host in "${_DOMAIN}" $(for a in ${ROUTES}; do echo "${a}.${_SUFFIX}"; done); do
         if [[ "${host}" == seerr.* ]]; then
-            r=$(via "${host}" "${NET_IP}"); to_ak "$r" && pass "${host} from the internet: sent to Authentik" || fail "${host} from the internet: '${r}'"
-            r=$(via "${host}" "${NET_IP}" "${FORGED}"); to_ak "$r" && pass "${host} with forged identity headers: still sent to Authentik" || fail "${host} forged: '${r}'"
+            # No Authentik gate: Seerr's own sign-in. From the internet only once set up.
+            # Asked on the VM itself: from here nginx may answer 403.
+            ready=$(remote "curl -s --max-time 10 http://127.0.0.1:5055/api/v1/settings/public" | jq -r '.initialized | tostring' 2>/dev/null || true)
+            r=$(via "${host}" "${HOME_IP}"); { ! to_ak "$r" && [[ "$r" =~ ^[23] ]]; } \
+                && pass "${host} from home: Seerr itself, no Authentik (${r%% *})" || fail "${host} from home: '${r}'"
+            r=$(via "${host}" "${NET_IP}")
+            if [[ "$(remote "test -f /etc/mediamanager/seerr-public.conf && echo yes")" == yes ]]; then
+                { ! to_ak "$r" && [[ "$r" =~ ^[23] ]]; } && pass "${host} from the internet: Seerr's own sign-in (${r%% *})" || fail "${host} from the internet: '${r}'"
+            else
+                [[ "$r" == 403* ]] && pass "${host} from the internet: 403 until Seerr is set up" || fail "${host} from the internet before setup: '${r}' — must be 403"
+            fi
+            if [[ "${ready}" != true && "${ready}" != false ]]; then
+                fail "${host}: cannot tell whether Seerr is set up ('${ready}')"
+            elif [[ "${ready}" == false && "$(remote "test -f /etc/mediamanager/seerr-public.conf && echo yes")" == yes ]]; then
+                fail "${host}: public, but Seerr is not set up"
+            else
+                pass "${host}: not public while its setup wizard is open (set up: ${ready})"
+            fi
         else
             r=$(via "${host}" "${HOME_IP}"); to_ak "$r" && pass "${host} from home (${HOME_IP}): sent to Authentik" || fail "${host} from home: '${r}'"
             r=$(via "${host}" "${HOME_IP}" "${FORGED}"); to_ak "$r" && pass "${host} from home with forged identity headers: still sent to Authentik" || fail "${host} forged from home: '${r}'"
@@ -136,6 +152,24 @@ else
             [[ "$r" == ${want}* ]] && pass "${host}: an address claimed from cicd is ignored (${r})" || fail "${host}: an address claimed from cicd was believed ('${r}')"
         fi
     done
+    # API of the Servarr apps: no Authentik (mobile apps use the API key, which
+    # the app checks), still only from the site's networks.
+    via_api() { $FW "sh -c 'curl -s -o /dev/null -w \"%{http_code}\" --max-time 10 -H \"Host: $1\" -H \"X-Forwarded-For: $2\" http://${TARGET}:8080$3'" 2>/dev/null || true; }
+    declare -A APIP=([sonarr]=/api/v3/system/status [radarr]=/api/v3/system/status [lidarr]=/api/v1/system/status [prowlarr]=/api/v1/system/status)
+    API_APPS=" $(jq -r '(.apiKeyAccess // []) | join(" ")' <<<"${JSON:-{\}}" 2>/dev/null || true) "
+    for a in sonarr radarr lidarr prowlarr; do
+        enabled "$a" || continue
+        r=$(via_api "${a}.${_SUFFIX}" "${HOME_IP}" "${APIP[$a]}")
+        if [[ "${API_APPS}" != *" ${a} "* ]]; then
+            [[ "$r" == 302 ]] && pass "${a}.${_SUFFIX}/api from home: behind Authentik (not in apiKeyAccess)" || fail "${a} /api from home: '${r}' — not opted in, must be sent to Authentik"
+            continue
+        fi
+        [[ "$r" == 401 ]] && pass "${a}.${_SUFFIX}/api from home: the app's own key check (401 without key, apiKeyAccess)" || fail "${a} /api from home: '${r}' — want 401 from the app"
+        r=$(via_api "${a}.${_SUFFIX}" "${NET_IP}" "${APIP[$a]}")
+        [[ "$r" == 403 ]] && pass "${a}.${_SUFFIX}/api from the internet: 403" || fail "${a} /api from the internet: '${r}'"
+    done
+    r=$(via_api "${_DOMAIN}" "${HOME_IP}" "/api/v2/app/version")
+    [[ "$r" == 302 ]] && pass "qBittorrent /api from home: still sent to Authentik" || fail "qBittorrent /api from home: '${r}' — must stay behind Authentik"
     r=$(via "unknown.${_SUFFIX}" "${HOME_IP}"); [[ "$r" == 404* ]] && pass "an unknown name gets 404" || fail "an unknown name got '${r}'"
 fi
 
@@ -180,6 +214,9 @@ if enabled prowlarr; then
     have=$(api 9696 /api/v1/applications PROWLARR__AUTH__APIKEY | jq -r '.[].implementation' | sort | tr '\n' ' ')
     want=$(for a in sonarr radarr lidarr; do enabled $a && echo "${a^}"; done | sort | tr '\n' ' ')
     check "prowlarr syncs to exactly the enabled apps (${want% })" '[[ "${have}" == "${want}" ]]' "has '${have% }'"
+    PDL=$(api 9696 /api/v1/downloadclient PROWLARR__AUTH__APIKEY)
+    check "prowlarr: qBittorrent download client, categories mapped to tv and movies" \
+        '[[ "$(jq "any(.[]; .implementation == \"QBittorrent\" and ([.categories[].clientCategory] | contains([\"tv\", \"movies\"])))" <<<"${PDL}")" == true ]]'
 fi
 if enabled bazarr; then
     BZ=$(api 6767 /api/system/settings BAZARR__AUTH__APIKEY X-API-KEY)
@@ -194,8 +231,60 @@ if [[ -n "$(remote "test -f /etc/mediamanager/jellyfin.json && sudo test -s /etc
         check "${a}: Jellyfin library refresh" \
             '[[ "$(api ${PORT[$a]} /api/${APIV[$a]}/notification ${ENVKEY[$a]} | jq "any(.[]; .implementation == \"MediaBrowser\")")" == true ]]'
     done
+    JLIB=$($SSH_CMD 'sudo bash -s' 2>/dev/null <<'EOS'
+K=$(cat /etc/secrets/jellyfin-api-key)
+H=$(sed -n 's/.*"host":"\([^"]*\)".*/\1/p' /etc/mediamanager/jellyfin.json)
+curl -s --max-time 15 -H "Authorization: MediaBrowser Token=\"$K\"" "http://$H:8096/Library/VirtualFolders"
+EOS
+)
+    declare -A JPATH=([sonarr]=/media/TV [radarr]=/media/Movies [lidarr]=/media/Music)
+    for a in sonarr radarr lidarr; do
+        enabled "$a" || continue
+        check "jellyfin has a library on ${JPATH[$a]} (${a})" \
+            '[[ "$(jq --arg p "${JPATH[$a]}" "any(.[]; any(.Locations[]; rtrimstr(\"/\") == \$p))" <<<"${JLIB:-[]}" 2>/dev/null)" == true ]]'
+    done
 else
-    skip "Jellyfin library refresh: Jellyfin not on the share, or no API key"
+    skip "Jellyfin library refresh and libraries: Jellyfin not on the share, or no API key"
+fi
+
+# ── Quality: DV/HDR preferred, cams never ───────────────────────────────────────
+for a in sonarr radarr; do
+    enabled "$a" || continue
+    CFS=$(api ${PORT[$a]} /api/v3/customformat ${ENVKEY[$a]})
+    PROFS=$(api ${PORT[$a]} /api/v3/qualityprofile ${ENVKEY[$a]})
+    check "${a}: quality profile 'UHD DV'" '[[ "$(jq "any(.[]; .name == \"UHD DV\")" <<<"${PROFS}")" == true ]]'
+    check "${a}: cam/telesync releases scored -10000 in 'UHD DV'" \
+        '[[ "$(jq "[.[] | select(.name == \"UHD DV\") | .formatItems[] | select(.name == \"CAM/TS/TC\") | .score][0]" <<<"${PROFS}")" == -10000 ]]'
+done
+
+# ── Request log: in the journal (and so in Loki), never with an API key ────────────
+curl -s -o /dev/null --max-time 10 -H "Host: unknown.${_DOMAIN#*.}" "http://${TARGET}:8080/?apikey=must-not-be-logged" || true
+sleep 2
+ACC=$(remote "sudo journalctl -t nginx_access --since '-10min' -o cat --no-pager | tail -200")
+check "nginx requests reach the journal (tag nginx_access)" '[[ -n "${ACC}" ]]'
+check "the request log holds no API keys" '! grep -qi "apikey" <<<"${ACC}"'
+
+# ── Seerr behind the proxy ──────────────────────────────────────────────────────
+if enabled seerr; then
+    TP=$($SSH_CMD 'sudo bash -s' 2>/dev/null <<'EOS'
+K=$(grep -o '"apiKey": *"[^"]*"' /var/lib/jellyseerr/config/settings.json | head -1 | cut -d'"' -f4)
+[ -n "$K" ] && curl -s --max-time 10 -H "X-Api-Key: $K" http://127.0.0.1:5055/api/v1/settings/network
+EOS
+)
+    if [[ -n "${TP}" ]]; then
+        check "seerr trusts the proxy (logs the visitor's address)" '[[ "$(jq -r ".trustProxy // false" <<<"${TP}" 2>/dev/null)" == true ]]'
+    else
+        skip "seerr trust proxy: not set up yet"
+    fi
+    # Seerr's login is public: the firewall's CrowdSec should ban password guessing on it.
+    CS=$($FW "cat /usr/local/etc/crowdsec/scenarios/tappaas-http-login-bf.yaml" 2>/dev/null || true)
+    if [[ -z "${CS}" ]]; then
+        skip "crowdsec: tappaas/http-login-bf not found on the firewall"
+    elif grep -q 'api/v1/auth' <<<"${CS}"; then
+        pass "crowdsec bans repeated failed Seerr sign-ins"
+    else
+        skip "crowdsec does not watch Seerr's sign-in (api/v1/auth) — a platform gap: Seerr passwords and the Jellyfin ones behind it can be guessed without a ban"
+    fi
 fi
 
 # ── Test 5: Authentik tiles ───────────────────────────────────────────────────
@@ -233,7 +322,8 @@ else
     check "kill switch: the only default route is the tunnel" '[[ -n "${ROUTES_NS}" ]] && ! grep -qv "dev wg-vpn" <<<"${ROUTES_NS}"'
     check "DNS in the namespace is the provider's, not the site's" \
         '[[ -n "$(remote "cat /etc/netns/vpn/resolv.conf")" && "$(remote "cat /etc/netns/vpn/resolv.conf")" != "$(remote "cat /etc/resolv.conf")" ]]'
-    check "port 6881 closed on the VM (peers come through the tunnel only)" '! remote "sudo iptables -S nixos-fw 2>/dev/null | grep -q -- \"--dport 6881\""'
+    PEER=$(jq -r '[(.natRules // .config."network:nat".natRules // [])[] | .internalPort][0] // 12767' <<<"${JSON:-{\}}" 2>/dev/null || echo 12767)
+    check "peer port closed on the VM (peers come through the tunnel only)" '! remote "sudo iptables -S nixos-fw 2>/dev/null | grep -q -- \"--dport ${PEER}\""'
     AGE=$(remote "sudo ip netns exec vpn wg show wg-vpn latest-handshakes | awk '{print \$2}' | sort -n | tail -1")
     check "tunnel handshake within 5 minutes" '[[ -n "${AGE}" && "${AGE}" -gt 0 && $(( $(date +%s) - AGE )) -lt 300 ]]'
     SITE_IP=$(remote "curl -s --max-time 10 https://ifconfig.me" || true)
