@@ -18,7 +18,9 @@ CFG=/home/tappaas/config
 M="${ROOT}/manager/webhost-manager/webhost-manager"
 # shellcheck source=_identities.sh
 . "${ROOT}/tests/_identities.sh"
-BASE="$(jq -r '.domains.primary // empty' "${CFG}/environments/$(jq -r '.environment' "${CFG}/webhost.json").json")"
+# The same lookup as the module's own (lib/common.sh), so the tests use its names.
+BASE="$(WEBHOST_CONFIG_DIR="${CFG}" INSTANCE=webhost bash -c '. "$1/lib/common.sh" && webhost_base_domain' _ "${ROOT}")"
+[[ -n "${BASE}" ]] || { echo "no base domain: neither the webhost's environment nor the default one has domains.primary" >&2; exit 2; }
 S=an-a
 PASS=0
 FAIL=0

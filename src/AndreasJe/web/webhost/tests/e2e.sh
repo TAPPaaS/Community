@@ -20,7 +20,9 @@ LOGS="${2:-$(mktemp -d)}"
 mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
 # Sites have no SSH; core's pre-update readiness wait would otherwise take 300 s.
-BASE="$(jq -r '.domains.primary // empty' "${CFG}/environments/$(jq -r '.environment' "${CFG}/webhost.json").json")"
+# The same lookup as the module's own (lib/common.sh), so the tests use its names.
+BASE="$(WEBHOST_CONFIG_DIR="${CFG}" INSTANCE=webhost bash -c '. "$1/lib/common.sh" && webhost_base_domain' _ "${ROOT}")"
+[[ -n "${BASE}" ]] || { echo "no base domain: neither the webhost's environment nor the default one has domains.primary" >&2; exit 2; }
 PASS=0
 FAIL=0
 

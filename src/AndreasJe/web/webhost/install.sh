@@ -303,16 +303,19 @@ canary_no_backup() {
 }
 
 canary_ensure() {
-    local rt="$1" tpl="$2" site="canary-$1" base decl fixture cur
+    local rt="$1" tpl="$2" site="canary-$1" base env decl fixture cur
     cur="$(jq -r '.template // empty' "${WEBHOST_DECL_DIR}/${site}/website.json" 2>/dev/null || true)"
     [[ -f "${WEBHOST_CONFIG_DIR}/${site}.json" && "${cur}" == "${tpl}" ]] && return 0
+    # The name and the environment the canary is installed in come from the
+    # same place; and without one the existing canary is kept, not removed.
+    env="$(webhost_environment)"
+    base="$(webhost_base_domain "${env}")"
+    [[ -n "${env}" && -n "${base}" ]] || { warn "webhost: no environment with a public domain — ${site} left as it is"; return 0; }
     [[ -f "${WEBHOST_CONFIG_DIR}/${site}.json" ]] && canary_remove "${site}"
-    base="$(webhost_base_domain)"
-    [[ -n "${base}" ]] || { warn "webhost: no environment domain — ${site} not created"; return 0; }
     fixture="${rt}"
     decl="$(mktemp)"
-    jq -n --arg d "${site}.${base}" --arg t "${tpl}" --arg rt "${rt}" --arg f "${fixture}" '
-        {template: $t, runtime: $rt, public: {domain: $d}}
+    jq -n --arg d "${site}.${base}" --arg e "${env}" --arg t "${tpl}" --arg rt "${rt}" --arg f "${fixture}" '
+        {template: $t, runtime: $rt, environment: $e, public: {domain: $d}}
         + (if $t == "wordpress" then {} else {source: {fixture: $f, ref: "main"}} end)
         + (if $rt == "python" then {options: {start: "gunicorn app:app"}} else {} end)' >"${decl}"
     info "webhost: creating ${site} (${tpl})"

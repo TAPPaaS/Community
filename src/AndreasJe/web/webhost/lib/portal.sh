@@ -20,6 +20,7 @@ portal_domain() {
     d="$(jq -r '.proxyDomain // .config["network:proxy"].proxyDomain // empty' "${cfg}")"
     if [[ -z "${d}" ]]; then
         base="$(webhost_base_domain "$(jq -r '.environment // empty' "${cfg}")")"
+        [[ -n "${base}" ]] || { warn "portal: no proxyDomain and no environment with a public domain" >&2; return 1; }
         d="$(jq -r '.vmname' "${cfg}").${base}"
     fi
     printf '%s\n' "${d}"
@@ -32,7 +33,8 @@ portal_gate_key() {
     [[ -r "${cred}" ]] || { warn "portal: no ${cred}; the portal cannot verify logins"; return 1; }
     url="$(sed -n 's/^url=//p' "${cred}" | sed 's#/*$##')"
     token="$(sed -n 's/^token=//p' "${cred}")"
-    host="https://$(portal_domain)"
+    host="$(portal_domain)" || return 1
+    host="https://${host}"
     pk="$(curl -fsS --max-time 15 -H "Authorization: Bearer ${token}" "${url}/api/v3/providers/proxy/?page_size=500" \
         | jq -r --arg h "${host}" '.results[] | select((.external_host | rtrimstr("/") | ascii_downcase) == $h) | .pk' | head -1)" || return 1
     [[ -n "${pk}" ]] || { warn "portal: no Authentik gate for ${host} yet (identity:accessControl)"; return 1; }

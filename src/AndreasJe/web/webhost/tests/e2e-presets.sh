@@ -13,7 +13,9 @@ ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 LOGS="${1:-$(mktemp -d)}"; shift || true
 mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
-BASE="$(jq -r '.domains.primary // empty' "${CFG}/environments/$(jq -r '.environment' "${CFG}/webhost.json").json")"
+# The same lookup as the module's own (lib/common.sh), so the tests use its names.
+BASE="$(WEBHOST_CONFIG_DIR="${CFG}" INSTANCE=webhost bash -c '. "$1/lib/common.sh" && webhost_base_domain' _ "${ROOT}")"
+[[ -n "${BASE}" ]] || { echo "no base domain: neither the webhost's environment nor the default one has domains.primary" >&2; exit 2; }
 PASS=0
 FAIL=0
 res() { if [[ "$2" == 0 ]]; then printf '  PASS: %s\n' "$1"; PASS=$((PASS + 1)); else printf '  FAIL: %s%s\n' "$1" "${3:+ ($3)}"; FAIL=$((FAIL + 1)); fi; }

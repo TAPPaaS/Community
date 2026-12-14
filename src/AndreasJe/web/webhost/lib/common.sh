@@ -36,20 +36,38 @@ warn_check() {
 webhost_nodes() {
     if ! declare -F tappaas_cluster_nodes >/dev/null; then
         # shellcheck source=/dev/null
-        . "${TAPPAAS_BIN:-/home/tappaas/bin}/cluster-nodes.sh" 2>/dev/null || return 0
+        . "${TAPPAAS_BIN:-/home/tappaas/bin}/cluster-nodes.sh" 2>/dev/null || {
+            echo "webhost: cannot load core's node reader (${TAPPAAS_BIN:-/home/tappaas/bin}/cluster-nodes.sh)" >&2
+            return 1
+        }
     fi
     tappaas_cluster_nodes "${WEBHOST_CONFIG_DIR}"
 }
 
-# webhost_base_domain [environment] — the environment's primary domain; by
-# default the webhost instance's environment, else the site's default one.
-# Prints nothing when there is none.
+# _webhost_env_domain <environment> — its primary domain, or nothing.
+_webhost_env_domain() {
+    [[ -n "${1:-}" ]] || return 0
+    jq -r '.domains.primary // empty' "${WEBHOST_CONFIG_DIR}/environments/$1.json" 2>/dev/null || true
+}
+
+# webhost_environment — the environment the webhost's own names live in: the
+# instance's environment when it has a public domain, else the site's default
+# one when that has. Prints nothing when neither has.
+webhost_environment() {
+    local env
+    for env in "$(jq -r '.environment // empty' "${WEBHOST_CONFIG_DIR}/${INSTANCE:-${NAME:-webhost}}.json" 2>/dev/null)"                "$(jq -r '.defaultEnvironment // empty' "${WEBHOST_CONFIG_DIR}/site.json" 2>/dev/null)"; do
+        [[ -n "$(_webhost_env_domain "${env}")" ]] && { printf '%s\n' "${env}"; return 0; }
+    done
+    return 0
+}
+
+# webhost_base_domain [environment] — that environment's primary domain; when it
+# is not given or has none, webhost_environment's. Prints nothing when there is none.
 webhost_base_domain() {
-    local env="${1:-}"
-    [[ -n "${env}" ]] || env="$(jq -r '.environment // empty' "${WEBHOST_CONFIG_DIR}/${INSTANCE:-${NAME:-webhost}}.json" 2>/dev/null)"
-    [[ -n "${env}" ]] || env="$(jq -r '.defaultEnvironment // empty' "${WEBHOST_CONFIG_DIR}/site.json" 2>/dev/null)"
-    [[ -n "${env}" ]] || return 0
-    jq -r '.domains.primary // empty' "${WEBHOST_CONFIG_DIR}/environments/${env}.json" 2>/dev/null || true
+    local d
+    d="$(_webhost_env_domain "${1:-}")"
+    [[ -n "${d}" ]] || d="$(_webhost_env_domain "$(webhost_environment)")"
+    [[ -z "${d}" ]] || printf '%s\n' "${d}"
 }
 
 # Prints the FQDN of the node webhost <vmid>, trying every configured node.
