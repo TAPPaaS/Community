@@ -327,7 +327,7 @@ Fields are in `fields.json`, module tier. Defaults are the strict choice. Each l
 | `lib/blocklists.sh`, `lib/preflight.sh` | Blocklist lookups; the check of a domain and address before installing |
 | `lib/platform.sh` | The calls to the mothership's ca-manager: whether it can, DNS records, the certificate (section 9.2) |
 | `lib/webmail-login.sh`, `lib/webmail-nextcloud.sh` | Section 6.5: the mothership's part, and the part it runs on the Nextcloud VM |
-| `tests/s3-eval.sh`, `tests/platform-stub.sh`, `tests/alias-stub.sh`, `tests/load.py` | Evaluation of the Nix file with sample settings; the use of ca-manager against stubs; `mail-alias.sh` against a stub Authentik; a load benchmark |
+| `tests/s3-eval.sh`, `tests/platform-stub.sh`, `tests/alias-stub.sh`, `tests/test-sh-stub.sh`, `tests/load.py` | Evaluation of the Nix file with sample settings; the use of ca-manager against stubs; `mail-alias.sh` against a stub Authentik; `test.sh` against stubs; a load benchmark |
 | `README.md`, `INSTALL.md`, `DESIGN.md`, `COMPLIANCE.md`, `ROADMAP.md`, `AUTHORS.md`, `LICENSE` | Overview, install steps, design for reviewers, compliance settings, planned work, authors, licence |
 | `docs/` | `runbooks.md`, `user-notice.md`, `security-review.md`, `trust-scores.md`, `performance.md` |
 
@@ -551,11 +551,11 @@ In `docs/user-notice.md` and the enrolment message:
 
 ### 16.1 Running them
 
-`./test.sh [vmname]` runs every scripted check in one run, from the mothership. `module-manager test <module>` runs the same script. Exit 0: all passed. Exit 1: a check failed. Exit 2: the VM cannot be reached or a tool is missing. The ids below are the ones `test.sh` prints. A check that cannot run (no real domain, no public address, no module with the webmail opening) is skipped or not run.
+`./test.sh [--deep] [vmname]` runs the scripted checks from the mothership. `module-manager test <module>` runs the same script, and the update runs it before and after. Without `--deep` (or `TAPPAAS_TEST_DEEP=1`, which `module-manager test --deep` and the deep sweep set) it is quick: the F and N checks and D3, D6, D7, D9 and D13, which need no test account; it creates nothing and waits for nothing. With it, all D checks run. Exit 0: all passed. Exit 1: a check failed. Exit 2: the VM cannot be reached or a tool is missing. The ids below are the ones `test.sh` prints. A check that cannot run (no real domain, no public address, no module with the webmail opening) is skipped or not run.
 
 A run changes the site and calls outside:
 
-- With `authBackend: ldap` it creates three temporary Authentik users, two in the mail group and one outside it, each with a short-lived app password. It sends test mail and creates their mailboxes. It removes the users and the mailboxes at the end. It waits up to six minutes for the outpost's cached search to see them.
+- Deep, with `authBackend: ldap`, it creates three temporary Authentik users, two in the mail group and one outside it, each with a short-lived app password, and with `mailAliases` an alias group. It sends test mail and creates their mailboxes. It removes the users, the group and the mailboxes at the end, also after a failure, Ctrl-C or a TERM. It waits once, up to six minutes, for the outpost's cached search to see the users and the group; each test recipient's first message goes out as soon as the server knows the recipient, so the greylist time is waited out once for all inbound deliveries.
 - With `authBackend: local` it uses the generated test accounts.
 - It opens connections to the public address and to a large mail provider's MX on port 25, asks `api.ipify.org` for the address it leaves from, queries public DNS, the blocklists, Authentik's API and the site's backup storage.
 - N2 runs commands on the Nextcloud VM over SSH that read the Mail app's settings, and opens one mailbox through the webmail's login.

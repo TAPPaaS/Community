@@ -1,15 +1,29 @@
 #!/usr/bin/env bash
 # TAPPaaS Module: mailserver — tests (SPEC.md, Tests)
 #
-# The F tier (function, hardening, public path) and the D tier (mail flow and login) with the
-# test accounts. Mail is sent
-# and read from the mothership against the VM's zone address, so the relay and
-# login rules are tested as an outside client meets them.
+# The F tier (function, hardening, public path) and the D tier (mail flow and login).
+# Mail is sent and read from the mothership against the VM's zone address, so the
+# relay and login rules are tested as an outside client meets them.
 #
-# Usage: ./test.sh [vmname]
+# Two depths, as the platform asks for them (test-module.sh exports TAPPAAS_TEST_DEEP):
+# - quick (the default, and what every update runs before and after): the F and N
+#   checks, and the D checks that need no test account: a wrong login is a 535,
+#   relay, submission without login and an unknown recipient are refused, TLS floor.
+#   It creates nothing and waits for nothing; about a minute.
+# - deep (TAPPAAS_TEST_DEEP=1 or --deep): also the mail flow and logins end to end
+#   with temporary Authentik users. One wait for the directory to see the users and
+#   the alias group, one greylist time for every inbound delivery; about ten minutes.
+#
+# Usage: ./test.sh [--deep] [vmname]
 # Exit: 0 all passed, 1 a check failed, 2 the VM cannot be reached
 
 set -uo pipefail
+
+DEEP="${TAPPAAS_TEST_DEEP:-0}"
+_args=()
+for _a in "$@"; do if [[ "${_a}" == --deep ]]; then DEEP=1; else _args+=("${_a}"); fi; done
+set -- "${_args[@]}"
+[[ "${DEEP}" == 1 ]] || DEEP=0
 
 . "${TAPPAAS_BIN:-/home/tappaas/bin}/common-install-routines.sh"
 
@@ -33,11 +47,26 @@ pass() { PASS=$((PASS+1)); info "    ${GN}✓${CL} $*"; }
 fail() { FAIL=$((FAIL+1)); error "    ✗ $*"; }
 skip() { SKIP=$((SKIP+1)); info "    ⊘ SKIP: $*"; }
 on_vm() { ssh "${SSH_OPTS[@]}" "tappaas@${MAIL_HOST}" "$@"; }
+# now: the clock every wait is measured against. nap <s>: a wait that a TERM or Ctrl-C
+# ends at once (bash runs a trap only after a foreground command, so not plain sleep).
+now() { date +%s; }
+NAP_PID=""
+nap() { sleep "$1" & NAP_PID=$!; wait "${NAP_PID}"; NAP_PID=""; }
 
 WORK="$(mktemp -d)"; chmod 700 "${WORK}"
-trap 'rm -rf "${WORK}"' EXIT
+# Everything the run makes is undone on every way out: a pass, a failed check, an
+# exit 2, Ctrl-C or a TERM from the caller. ak_cleanup is set once there is
+# something in Authentik to delete.
+BG_PIDS=()
+cleanup() {
+    local p; for p in "${BG_PIDS[@]}" ${NAP_PID}; do kill "${p}" 2>/dev/null || true; done
+    declare -F ak_cleanup >/dev/null && ak_cleanup
+    rm -rf "${WORK}"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
-info "${BOLD}mailserver tests on ${MAIL_HOST} (mail domain ${DOMAIN}${EXTRA[*]:+, also ${EXTRA[*]}})${CL}"
+info "${BOLD}mailserver tests on ${MAIL_HOST} (mail domain ${DOMAIN}${EXTRA[*]:+, also ${EXTRA[*]}}), $([[ ${DEEP} == 1 ]] && echo deep || echo "quick: --deep adds the mail flow end to end")${CL}"
 on_vm true 2>/dev/null || { error "cannot reach ${MAIL_HOST} over SSH"; exit 2; }
 # MAILSERVER_TEST_ADDR points the mail checks at another address, e.g. the public one.
 # IPv4: the server speaks IPv4 only, and the mothership may have no IPv6 route into its zone.
@@ -274,9 +303,12 @@ if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
         if [[ "${seen:-0}" -gt 0 ]]; then pass "F6 the server logs the real client address (${seen} connections from public addresses in the last day)"
         else skip "F6 the client address: ${OWN_WAN_WHY}, and the log shows no connection from outside in the last day"; fi
     elif [[ -n "${ME}" ]]; then
-        open_port "${PUBLIC_IP}" 587; sleep 2
-        on_vm "sudo journalctl -u postfix --since '-1 min' --no-pager | grep -q 'connect from .*\\[${ME}\\]'" \
-            && pass "F6 the server logs the real client address" || fail "F6 no connection from ${ME} in the server's log — the client address is being rewritten"
+        open_port "${PUBLIC_IP}" 587; _seen=""
+        for _i in 1 2 3 4 5; do
+            on_vm "sudo journalctl -u postfix --since '-1 min' --no-pager | grep -q 'connect from .*\\[${ME}\\]'" && { _seen=1; break; }
+            sleep 2
+        done
+        [[ -n "${_seen}" ]] && pass "F6 the server logs the real client address" || fail "F6 no connection from ${ME} in the server's log — the client address is being rewritten"
     else skip "F6 cannot tell the public address this machine leaves from"; fi
 
     seen="$(on_vm 'timeout 20 bash -c "exec 3<>/dev/tcp/gmail-smtp-in.l.google.com/25; head -1 <&3 >/dev/null; printf \"EHLO probe.invalid\r\n\" >&3; head -1 <&3; printf \"QUIT\r\n\" >&3"' 2>/dev/null | grep -oE '\[[0-9.]+\]' | tr -d '[]')"
@@ -320,15 +352,19 @@ if [[ "${DOMAIN}" != invalid.example && -n "${PUBLIC_IP:-}" ]]; then
 fi
 
 # ── Test accounts ────────────────────────────────────────────────────────────
-# local: the VM's generated test1@/test2@. ldap: two temporary Authentik users in
-# mail-users and one outside it, each with a 25-minute app password; every object
-# is recorded by pk and deleted on exit (never by name: see lib/authentik-ldap.sh).
-T1=""; T2=""; P1=""; P2=""; U3_PK=""
+# local: the VM's generated test1@/test2@, at either depth. ldap, deep only: two
+# temporary Authentik users in mail-users and one outside it, each with a 25-minute
+# app password, and with mailAliases a temporary alias group; every object is
+# recorded by pk and deleted on exit (never by name: see lib/authentik-ldap.sh).
+T1=""; T2=""; T3=""; P1=""; P2=""; P3=""; A1=""; U1_PK=""; U3_PK=""; tag=""
+ALIAS=""; ALIAS_ADDR=""; ALIAS_PK=""
+ALIASES="$(get_config_value 'mailAliases' 'false')"
+DELIMS="$(get_config_value 'recipientDelimiter' '+')"
 if [[ "${AUTH_BACKEND}" == local ]]; then
     T1="test1@${DOMAIN}"; T2="test2@${DOMAIN}"
     on_vm "sudo cat /etc/secrets/mail-test1.pw" > "${WORK}/t1"
     [[ -s "${WORK}/t1" ]] && P1="$(<"${WORK}/t1")" || fail "cannot read the test passwords"
-elif [[ "${AUTH_BACKEND}" == ldap ]]; then
+elif [[ "${AUTH_BACKEND}" == ldap && "${DEEP}" == 1 ]]; then
     # shellcheck source=lib/authentik-ldap.sh
     . "$(dirname "${BASH_SOURCE[0]}")/lib/authentik-ldap.sh"
     ak_ldap_names "${VMNAME}"; _ak_init || exit 2
@@ -337,8 +373,8 @@ elif [[ "${AUTH_BACKEND}" == ldap ]]; then
         local p; for p in "${AK_CREATED[@]}"; do _ak DELETE "${p}" >/dev/null 2>&1 || true; done
         # their mailboxes too: a directory named after each temporary user's uid
         [[ ${#AK_HOMES[@]} -eq 0 ]] || on_vm "sudo rm -rf -- ${AK_HOMES[*]}" 2>/dev/null || true
+        AK_CREATED=(); AK_HOMES=()
     }
-    trap 'ak_cleanup; rm -rf "${WORK}"' EXIT
     GROUP_PK="$(_ak_find '/core/groups/?page_size=500' name "${AK_LDAP_GROUP}")"
     [[ -n "${GROUP_PK}" ]] || { error "no ${AK_LDAP_GROUP} group in Authentik — run update.sh"; exit 2; }
     tag="mailtest$$$(date +%s | tail -c 5)"
@@ -365,11 +401,18 @@ elif [[ "${AUTH_BACKEND}" == ldap ]]; then
     ak_user b yes && { T2="${AU_MAIL}"; P2="${AU_PW}"; }
     ak_user c no && { T3="${AU_MAIL}"; P3="${AU_PW}"; U3_PK="${AU_PK}"; }
     [[ -n "${P1}" && -n "${T2}" && -n "${P3}" ]] || { fail "could not create the temporary Authentik test users"; }
-    info "  waiting for the outpost's cached search to see the new users (up to 6 minutes)"
-    for _i in $(seq 1 36); do
-        [[ -n "${P1}" ]] && curl -s --max-time 15 -k --user "${T1}:${P1}" "imaps://${IP}/" -o /dev/null 2>/dev/null && [[ "$(on_vm "sudo doveadm user -u ${T2} >/dev/null 2>&1 && echo ok")" == ok ]] && break
-        sleep 10
-    done
+    # D17's alias group now, with the users, so that one wait covers both: a temporary
+    # group mail-alias-<tag> with the first test user and the one outside mail-users.
+    if [[ "${ALIASES}" == true && -n "${P1}" && -n "${P2}" ]]; then
+        ALIAS="${tag}x"; ALIAS_ADDR="${ALIAS}@${DOMAIN}"
+        ALIAS_PK="$(_ak POST /core/groups/ -d "{\"name\":\"mail${AK_LDAP_GROUP#mail-users}-alias-${ALIAS}\"}" | jq -r .pk)"
+        if [[ -z "${ALIAS_PK}" || "${ALIAS_PK}" == null ]]; then ALIAS_PK=""; ALIAS_ADDR=""
+        else
+            AK_CREATED=("/core/groups/${ALIAS_PK}/" "${AK_CREATED[@]}")
+            _ak POST "/core/groups/${ALIAS_PK}/add_user/" -d "{\"pk\":${U1_PK}}" >/dev/null
+            [[ -n "${U3_PK}" ]] && _ak POST "/core/groups/${ALIAS_PK}/add_user/" -d "{\"pk\":${U3_PK}}" >/dev/null
+        fi
+    fi
 fi
 
 # deliver25 <to> <subject> <body>: an inbound message on port 25, as a stranger's server
@@ -378,8 +421,9 @@ fi
 # is still greylisted here (no reverse DNS for this machine), as all first mail from an
 # unknown server is: then the 451 must be the greylist's, as Rspamd's log names it,
 # and the same message, sent again once the greylist time is over, must be taken.
-# d25_prime sends a first message to each recipient early, so that the greylist time
-# runs while the other checks do and the message proper is taken at once.
+# d25_prime sends a first message to a recipient as soon as the server takes it, so
+# that the greylist time of every recipient runs at once, during the other checks,
+# and the messages proper wait out at most one greylist time between them.
 # Returns 0 when it is queued; D25_OUT holds the last answer, D25_GREY=1 after a greylist.
 PROBE_FROM="probe@mailtest.invalid"
 declare -A D25_T0=()
@@ -387,48 +431,75 @@ _d25() {   # <to> <message-id> <subject> <body>
     swaks --port 25 --from "${PROBE_FROM}" --to "$1" --header "Message-Id: <$2>" \
         --header "Content-Type: text/plain; charset=us-ascii" --header "Subject: $3" --body "$4"
 }
+_queued() { grep -qE "^<[-~] +250 .*queued" <<<"$1"; }
+_greyed() { grep -qE "^<(\*\*|~\*) 451 " <<<"$1"; }
+# d25_prime <to>: 0 once the recipient was taken (the 451 came after the message, not at RCPT)
 d25_prime() {
-    local to; for to in "$@"; do
-        _d25 "${to}" "prime-$$-$(date +%s%N)@mailtest.invalid" "greylist prime" "first contact" >/dev/null
-        D25_T0["${to}"]=$(date +%s)
-    done
+    local out t
+    t=$(date +%s)
+    out="$(_d25 "$1" "prime-$$-$(date +%s%N)@mailtest.invalid" "greylist prime" "first contact")"
+    grep -qE "^<[-~] +250 " <<<"$(grep -A1 'RCPT TO' <<<"${out}")" || return 1
+    _queued "${out}" || _greyed "${out}" || return 1
+    D25_T0["$1"]="${t}"
 }
 deliver25() {
-    local to="$1" subj="$2" body="$3" mid t0 wait_s
+    local to="$1" subj="$2" body="$3" mid t0 tmo end wait_s
     mid="${subj}.$$@mailtest.invalid"; D25_GREY=""
     t0="${D25_T0[${to}]:-$(date +%s)}"; D25_OUT="$(_d25 "${to}" "${mid}" "${subj}" "${body}")"
-    grep -qE "^<[-~] +250 .*queued" <<<"${D25_OUT}" && return 0
-    grep -qE "^<(\*\*|~\*) 451 " <<<"${D25_OUT}" || return 1
+    _queued "${D25_OUT}" && return 0
+    _greyed "${D25_OUT}" || return 1
     on_vm "sudo journalctl -u rspamd --since '-5 min' --no-pager 2>/dev/null | grep -F '<${mid}>: set pre-result to ' | grep -q 'from greylist'" || return 1
     D25_GREY=1
-    wait_s="$(on_vm "sudo rspamadm configdump greylist 2>/dev/null | sed -n 's/^timeout = \\([0-9]*\\).*/\\1/p'" 2>/dev/null)"
-    [[ "${wait_s}" =~ ^[0-9]+$ ]] || wait_s=300
-    wait_s=$(( t0 + wait_s + 20 - $(date +%s) ))
-    [[ ${wait_s} -gt 0 ]] || wait_s=20
-    info "    greylisted, as first mail from an unknown server is: sending it again in ${wait_s} s"
-    sleep "${wait_s}"
-    D25_OUT="$(_d25 "${to}" "${mid}" "${subj}" "${body}")"
-    grep -qE "^<[-~] +250 .*queued" <<<"${D25_OUT}"
+    tmo="$(on_vm "sudo rspamadm configdump greylist 2>/dev/null | sed -n 's/^timeout = \\([0-9]*\\).*/\\1/p'" 2>/dev/null)"
+    [[ "${tmo}" =~ ^[0-9]+$ ]] || tmo=300
+    # Again once the greylist time is over, then every 10 s for up to a minute more:
+    # this machine's clock and the VM's may differ a little.
+    end=$(( t0 + tmo + 60 ))
+    wait_s=$(( t0 + tmo + 5 - $(now) ))
+    if [[ ${wait_s} -gt 0 ]]; then
+        info "    greylisted, as first mail from an unknown server is: sending it again in ${wait_s} s"
+        nap "${wait_s}"
+    fi
+    while :; do
+        D25_OUT="$(_d25 "${to}" "${mid}" "${subj}" "${body}")"
+        _queued "${D25_OUT}" && return 0
+        _greyed "${D25_OUT}" || return 1
+        [[ $(now) -lt ${end} ]] || return 1
+        nap 10
+    done
 }
 # d25_refusal: the answer that refused the message, for a fail line
 d25_refusal() { grep -E '^<(\*\*|~\*)' <<<"${D25_OUT}" | tail -1; }
 d25_note() { [[ -n "${D25_GREY}" ]] && echo " (taken on the second try, after the greylist)"; }
 
-# The recipients of D15 and D16 exist now: their greylist time starts here.
-if [[ -n "${P1}" && -n "${T2}" ]]; then
+# The one wait of a deep run. The outpost's cached search has to see the new users and
+# the alias group; each recipient of D15, D16 and D17 is primed as soon as the server
+# takes it, so its greylist time starts then.
+if [[ "${DEEP}" == 1 && -n "${P1}" && -n "${T2}" ]]; then
     _prime=()
     for X in "${EXTRA[@]}"; do _prime+=("${T2%@*}@${X}"); done
-    DELIMS="$(get_config_value 'recipientDelimiter' '+')"
     for (( i=0; i<${#DELIMS}; i++ )); do _prime+=("${T2%@*}${DELIMS:i:1}d16shop@${DOMAIN}"); done
-    d25_prime "${_prime[@]}"
+    [[ -n "${ALIAS_ADDR}" ]] && _prime+=("${ALIAS_ADDR}")
+    _seen=""; [[ "${AUTH_BACKEND}" == ldap ]] || _seen=1
+    [[ -z "${_seen}" ]] && info "  waiting for the outpost's cached search to see the new users${ALIAS_ADDR:+ and the alias group} (up to 6 minutes)"
+    _t0=$(now)
+    while :; do
+        if [[ -z "${_seen}" ]] && curl -s --max-time 15 -k --user "${T1}:${P1}" "imaps://${IP}/" -o /dev/null 2>/dev/null \
+            && [[ "$(on_vm "sudo doveadm user -u ${T2} >/dev/null 2>&1 && echo ok")" == ok ]]; then _seen=1; fi
+        _left=0
+        for _to in "${_prime[@]}"; do [[ -n "${D25_T0[${_to}]:-}" ]] || d25_prime "${_to}" || _left=$((_left+1)); done
+        [[ -n "${_seen}" && ${_left} -eq 0 ]] && break
+        if [[ $(( $(now) - _t0 )) -ge 360 ]]; then info "    still not seen after 6 minutes: the checks below tell what is missing"; break; fi
+        nap 5
+    done
+    [[ "${AUTH_BACKEND}" == ldap ]] && info "    seen after $(( $(now) - _t0 )) s"
 fi
 
-# ── D1 to D5: login through Authentik (ldap) ─────────────────────────────────
+# ── D1 to D4, D14: login through Authentik (ldap, deep) ──────────────────────
+imap_login() { curl -s --max-time 20 -k --user "$1:$2" "imaps://${IP}/" -o /dev/null -w '%{http_code}' 2>/dev/null; echo " rc=$?"; }
+smtp_auth() { swaks --port 587 -tls --auth LOGIN --auth-user "$1" --auth-password "$2" --from "$1" --to "$1" --quit-after AUTH; }
 if [[ "${AUTH_BACKEND}" == ldap && -n "${P1}" ]]; then
     info "  D: login with app passwords (Authentik)"
-    imap_login() { curl -s --max-time 20 -k --user "$1:$2" "imaps://${IP}/" -o /dev/null -w '%{http_code}' 2>/dev/null; echo " rc=$?"; }
-    smtp_auth() { swaks --port 587 -tls --auth LOGIN --auth-user "$1" --auth-password "$2" --from "$1" --to "$1" --quit-after AUTH; }
-
     [[ "$(imap_login "${T1}" "${P1}")" == *"rc=0"* ]] && pass "D1 app password logs in on 993" || fail "D1 app password refused on 993"
     [[ "$(imap_login "${T1%@*}" "${P1}")" == *"rc=0"* ]] && pass "D1 the bare username logs in to the same account" || fail "D1 bare username refused on 993"
     out="$(smtp_auth "${T1}" "${P1}")"
@@ -443,7 +514,7 @@ if [[ "${AUTH_BACKEND}" == ldap && -n "${P1}" ]]; then
     # D14: revoke-sessions.sh ends a session that is open.
     # The login can be slow here: the failed attempts above delay this address.
     ( printf 'a LOGIN "%s" "%s"\r\n' "${T1}" "${P1}"; sleep 50 ) | timeout 55 "${OPENSSL}" s_client -quiet -connect "${IP}:993" >/dev/null 2>&1 &
-    _sess=$!
+    _sess=$!; BG_PIDS+=("${_sess}")
     held=0
     for _i in $(seq 1 15); do
         held="$(on_vm "sudo doveadm who 2>/dev/null | grep -c '${T1}'" 2>/dev/null || true)"
@@ -456,16 +527,7 @@ if [[ "${AUTH_BACKEND}" == ldap && -n "${P1}" ]]; then
     if [[ "${held:-0}" -lt 1 ]]; then skip "D14 could not hold a session open to end"
     elif [[ "${left:-1}" == 0 ]]; then pass "D14 revoke-sessions.sh ends a user's open session"
     else fail "D14 a session of ${T1} is still open after revoke-sessions.sh"; fi
-    _ak POST "/core/groups/${GROUP_PK}/remove_user/" -d "{\"pk\":${U1_PK}}" >/dev/null
-    if [[ "${LOGIN_CACHE}" =~ ^[0-9]+$ && "${LOGIN_CACHE}" -gt 0 ]]; then
-        # With loginCacheSeconds a removed user keeps access until the cache runs out: by design.
-        info "    ! D5 loginCacheSeconds=${LOGIN_CACHE}: a removed user can still log in for up to that long; waiting it out"
-        sleep $((LOGIN_CACHE + 5))
-        [[ "$(imap_login "${T1}" "${P1}")" != *"rc=0"* ]] && pass "D5 login stops ${LOGIN_CACHE} s after removal from mail-users (login cache)" || fail "D5 login still works ${LOGIN_CACHE} s after removal from mail-users"
-    else
-        [[ "$(imap_login "${T1}" "${P1}")" != *"rc=0"* ]] && pass "D5 login stops at once when removed from mail-users" || fail "D5 login still works after removal from mail-users"
-    fi
-    _ak POST "/core/groups/${GROUP_PK}/add_user/" -d "{\"pk\":${U1_PK}}" >/dev/null
+    # D5 (removal from mail-users) runs last: it changes what the directory says.
 fi
 
 # ── N2: the webmail's own login ──────────────────────────────────────────────
@@ -516,9 +578,33 @@ elif [[ "${WM_ON}" == no ]]; then
         || fail "N2 the mail server holds a master login that no module is to have (update the module)"
 fi
 
+# in_mailbox <subject>: the file of the delivered message, looked for every 2 s for up to a minute
+in_mailbox() {
+    local f="" end=$(( $(now) + 60 ))
+    while :; do
+        f="$(on_vm "sudo find /var/vmail/ -type f \\( -path '*/cur/*' -o -path '*/new/*' \\) -exec grep -ls 'Subject: $1' {} + 2>/dev/null | head -1")"
+        [[ -n "${f}" || $(now) -ge ${end} ]] && break; nap 2
+    done
+    echo "${f}"
+}
+
 # ── D6 to D12 ────────────────────────────────────────────────────────────────
-if [[ -z "${P1}" ]]; then
+if [[ -z "${P1}" && "${DEEP}" == 1 ]]; then
     skip "D6-D12 need test accounts"
+elif [[ -z "${P1}" ]]; then
+    # Quick: the checks that need no account. Each one asks the directory as a real
+    # client's would, so a dead outpost shows here as a 4xx instead of the 5xx.
+    info "  D: login, relay and lookup without test accounts (quick; --deep runs the mail flow end to end)"
+    NOBODY="mailtest$$$(date +%s | tail -c 5)a@${DOMAIN}"   # the login-failed alert leaves this name out
+    out="$(smtp_auth "${NOBODY}" "wrong-$$")"
+    if grep -qE "^<(\*\*|~\*) 535" <<<"${out}"; then pass "D3 wrong login is an authentication failure (535): the directory answers"
+    else fail "D3 wrong login answered: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"; fi
+    out="$(swaks --port 25 --from "postmaster@${DOMAIN}" --to "someone@example.com" --quit-after RCPT)"
+    grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D6 relay on 25 to an outside domain refused" || fail "D6 relay on 25 not refused"
+    out="$(swaks --port 587 -tls --from "postmaster@${DOMAIN}" --to "postmaster@${DOMAIN}" --quit-after RCPT)"
+    grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D7 submission without login refused" || fail "D7 submission without login accepted"
+    out="$(swaks --port 25 --from "outside@example.com" --to "nobody-$$@${DOMAIN}" --quit-after RCPT)"
+    grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D9 unknown recipient refused during SMTP" || fail "D9 unknown recipient not refused: $(grep -E '^<(\*\*|~\*)' <<<"${out}" | tail -1)"
 else
     info "  D: relay, submission, delivery, filters (${AUTH_BACKEND} test accounts)"
     auth1=(--auth LOGIN --auth-user "${T1}" --auth-password "${P1}")
@@ -542,11 +628,7 @@ else
     subj="d10-$$-$(date +%s)"
     out="$(swaks --port 465 --tlsc "${auth1[@]}" --from "${T1}" --to "${T2}" --header "Subject: ${subj}" --body "round trip")"
     if grep -qE "^<[-~] +250 .*queued" <<<"${out}"; then
-        got=""
-        for _i in $(seq 1 12); do
-            got="$(on_vm "sudo find /var/vmail/ -type f \\( -path '*/cur/*' -o -path '*/new/*' \\) -exec grep -ls 'Subject: ${subj}' {} + 2>/dev/null | head -1")"
-            [[ -n "${got}" ]] && break; sleep 5
-        done
+        got="$(in_mailbox "${subj}")"
         if [[ -z "${got}" ]]; then fail "D10 message to ${T2} not delivered within a minute"
         elif on_vm "sudo grep -q '^DKIM-Signature:.*d=${DOMAIN}' '${got}'"; then pass "D10 local round trip delivered, DKIM-signed"
         else fail "D10 delivered without a DKIM signature for ${DOMAIN}"; fi
@@ -571,21 +653,11 @@ else
     [[ "${q}" =~ ^[0-9]+$ && "${q}" -gt 0 ]] && pass "D12 quota enforced for ${T2} (limit ${q} KiB)" || fail "D12 no storage quota on ${T2}"
 fi
 
-# in_mailbox <subject>: the file of the delivered message, after up to a minute
-in_mailbox() {
-    local f="" _i
-    for _i in $(seq 1 12); do
-        f="$(on_vm "sudo find /var/vmail/ -type f \\( -path '*/cur/*' -o -path '*/new/*' \\) -exec grep -ls 'Subject: $1' {} + 2>/dev/null | head -1")"
-        [[ -n "${f}" ]] && break; sleep 5
-    done
-    echo "${f}"
-}
-
 # ── D15: the extra domains (extraDomains) ────────────────────────────────────
 # Each member has the same mailbox under every domain: mail to <user>@<extra> lands
 # in it, the owner may send as that address, signed with the extra domain's own
 # DKIM key, and nobody else may. postmaster@ exists there too; strangers do not.
-if [[ ${#EXTRA[@]} -gt 0 && -n "${P1}" ]]; then
+if [[ "${DEEP}" == 1 && ${#EXTRA[@]} -gt 0 && -n "${P1}" ]]; then
     info "  D: the extra domains ${EXTRA[*]}"
     auth1=(--auth LOGIN --auth-user "${T1}" --auth-password "${P1}")
     for X in "${EXTRA[@]}"; do
@@ -623,10 +695,9 @@ fi
 # ── D16: throwaway addresses (recipient delimiter) ───────────────────────────
 # <user>+<anything> reaches <user>'s mailbox (filed in the folder <anything>), and the
 # owner may send as it; with recipientDelimiter "+-", <user>-<anything> as well.
-if [[ -n "${P1}" ]]; then
+if [[ "${DEEP}" == 1 && -n "${P1}" ]]; then
     info "  D: throwaway addresses"
     auth1=(--auth LOGIN --auth-user "${T1}" --auth-password "${P1}")
-    DELIMS="$(get_config_value 'recipientDelimiter' '+')"
     for (( i=0; i<${#DELIMS}; i++ )); do
         c="${DELIMS:i:1}"; sub_addr="${T2%@*}${c}d16shop@${DOMAIN}"; subj="d16-$$-${i}-$(date +%s)"
         if deliver25 "${sub_addr}" "${subj}" "throwaway"; then
@@ -640,24 +711,14 @@ if [[ -n "${P1}" ]]; then
 fi
 
 # ── D17: aliases (mailAliases) ───────────────────────────────────────────────
-# A temporary Authentik group mail-alias-<tag> with the first test user and the one
-# outside mail-users: mail to <tag>@<each domain> reaches the first, its member may
-# send as it, a user outside the group may not. Deleted on exit with the users.
-if [[ "${AUTH_BACKEND}" == ldap && "$(get_config_value 'mailAliases' 'false')" == true && -n "${P1}" && -n "${P2}" ]]; then
+# The temporary group mail-alias-<tag>, made with the test users: the first test user
+# and the one outside mail-users. Mail to <tag>@<each domain> reaches the first, its
+# member may send as it, a user outside the group may not. Deleted on exit with the users.
+if [[ "${DEEP}" == 1 && "${AUTH_BACKEND}" == ldap && "${ALIASES}" == true && -n "${P1}" && -n "${P2}" ]]; then
     info "  D: aliases"
-    ALIAS="${tag}x"; ALIAS_ADDR="${ALIAS}@${DOMAIN}"
-    apk="$(_ak POST /core/groups/ -d "{\"name\":\"mail${AK_LDAP_GROUP#mail-users}-alias-${ALIAS}\"}" | jq -r .pk)"
-    if [[ -z "${apk}" || "${apk}" == null ]]; then fail "D17 could not make the temporary alias group"
+    if [[ -z "${ALIAS_PK}" ]]; then fail "D17 could not make the temporary alias group"
     else
-        AK_CREATED=("/core/groups/${apk}/" "${AK_CREATED[@]}")
-        _ak POST "/core/groups/${apk}/add_user/" -d "{\"pk\":${U1_PK}}" >/dev/null
-        [[ -n "${U3_PK}" ]] && _ak POST "/core/groups/${apk}/add_user/" -d "{\"pk\":${U3_PK}}" >/dev/null
-        info "  waiting for the outpost's cached search to see the new group (up to 6 minutes)"
-        for _i in $(seq 1 36); do
-            out="$(swaks --port 25 --from "outside@example.com" --to "${ALIAS_ADDR}" --quit-after RCPT)"
-            grep -qE "^<[-~] +250 " <<<"$(grep -A1 'RCPT TO' <<<"${out}")" && break
-            sleep 10
-        done
+        auth1=(--auth LOGIN --auth-user "${T1}" --auth-password "${P1}")
         for X in "${EXTRA[@]}"; do
             out="$(swaks --port 25 --from "outside@example.com" --to "${ALIAS}@${X}" --quit-after RCPT)"
             grep -qE "^<[-~] +250 " <<<"$(grep -A1 'RCPT TO' <<<"${out}")" && pass "D17 the alias exists at ${X} too" || fail "D17 ${ALIAS}@${X} refused"
@@ -669,15 +730,35 @@ if [[ "${AUTH_BACKEND}" == ldap && "$(get_config_value 'mailAliases' 'false')" =
         grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D17 ${T2}, not a member, may not send as the alias" || fail "D17 a non-member could send as ${ALIAS_ADDR}"
         out="$(swaks --port 25 --from "outside@example.com" --to "${tag}-noalias@${DOMAIN}" --quit-after RCPT)"
         grep -qE "^<(\*\*|~\*) 5[0-9]{2}" <<<"${out}" && pass "D17 an alias without a group does not exist" || fail "D17 ${tag}-noalias@${DOMAIN} accepted"
-        # Last, as it may wait out the greylist: the app passwords above are short-lived.
         subj="d17-in-$$-$(date +%s)"
         if deliver25 "${ALIAS_ADDR}" "${subj}" "to the alias"; then
             [[ -n "$(in_mailbox "${subj}")" ]] && pass "D17 mail to the alias ${ALIAS_ADDR} reaches its member ${T1}$(d25_note)" \
                 || fail "D17 mail to ${ALIAS_ADDR} accepted, but not delivered within a minute"
         else fail "D17 mail to the alias ${ALIAS_ADDR} refused: $(d25_refusal)"; fi
     fi
-elif [[ "$(get_config_value 'mailAliases' 'false')" == true ]]; then
+elif [[ "${DEEP}" == 1 && "${ALIASES}" == true ]]; then
     skip "D17 aliases need Authentik test users"
+fi
+
+# ── D5: removal from mail-users (ldap, deep) ─────────────────────────────────
+# Last of the account checks: for a moment the first test user is out of the group,
+# and the directory the checks above rely on says so.
+if [[ "${AUTH_BACKEND}" == ldap && -n "${P1}" && -n "${U1_PK}" ]]; then
+    _ak POST "/core/groups/${GROUP_PK}/remove_user/" -d "{\"pk\":${U1_PK}}" >/dev/null
+    if [[ "${LOGIN_CACHE}" =~ ^[0-9]+$ && "${LOGIN_CACHE}" -gt 0 ]]; then
+        # With loginCacheSeconds a removed user keeps access until the cache runs out: by design.
+        info "    ! D5 loginCacheSeconds=${LOGIN_CACHE}: a removed user can still log in for up to that long"
+        _t0=$(now); _in=1
+        while :; do
+            [[ "$(imap_login "${T1}" "${P1}")" != *"rc=0"* ]] && { _in=""; break; }
+            [[ $(( $(now) - _t0 )) -lt $((LOGIN_CACHE + 5)) ]] || break
+            nap 5
+        done
+        [[ -z "${_in}" ]] && pass "D5 login stops within ${LOGIN_CACHE} s of removal from mail-users (login cache; after $(( $(now) - _t0 )) s)" \
+            || fail "D5 login still works ${LOGIN_CACHE} s after removal from mail-users"
+    else
+        [[ "$(imap_login "${T1}" "${P1}")" != *"rc=0"* ]] && pass "D5 login stops at once when removed from mail-users" || fail "D5 login still works after removal from mail-users"
+    fi
 fi
 
 # D13: TLS 1.0 and 1.1 are refused; 1.2 is accepted.
