@@ -322,7 +322,8 @@ else
     check "kill switch: the only default route is the tunnel" '[[ -n "${ROUTES_NS}" ]] && ! grep -qv "dev wg-vpn" <<<"${ROUTES_NS}"'
     check "DNS in the namespace is the provider's, not the site's" \
         '[[ -n "$(remote "cat /etc/netns/vpn/resolv.conf")" && "$(remote "cat /etc/netns/vpn/resolv.conf")" != "$(remote "cat /etc/resolv.conf")" ]]'
-    check "port 12767 closed on the VM (peers come through the tunnel only)" '! remote "sudo iptables -S nixos-fw 2>/dev/null | grep -q -- \"--dport 12767\""'
+    PEER=$(jq -r '[(.natRules // .config."network:nat".natRules // [])[] | .internalPort][0] // 12767' <<<"${JSON:-{\}}" 2>/dev/null || echo 12767)
+    check "peer port closed on the VM (peers come through the tunnel only)" '! remote "sudo iptables -S nixos-fw 2>/dev/null | grep -q -- \"--dport ${PEER}\""'
     AGE=$(remote "sudo ip netns exec vpn wg show wg-vpn latest-handshakes | awk '{print \$2}' | sort -n | tail -1")
     check "tunnel handshake within 5 minutes" '[[ -n "${AGE}" && "${AGE}" -gt 0 && $(( $(date +%s) - AGE )) -lt 300 ]]'
     SITE_IP=$(remote "curl -s --max-time 10 https://ifconfig.me" || true)

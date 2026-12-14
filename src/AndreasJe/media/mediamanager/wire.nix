@@ -12,6 +12,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -184,10 +185,33 @@ def wire_servarr(name, a, jellyfin, qbt_up):
         ensure_quality(name, base, k)
 
     mm = call("GET", base + "/config/mediamanagement", k)
+    changed = []
     if not mm.get("copyUsingHardlinks"):
         mm["copyUsingHardlinks"] = True
+        changed.append("hardlinks: on")
+    # Without a recycle bin every upgrade, rescan or delete removes files for good:
+    # a Library Import over release folders once kept their 1-minute Sample/
+    # clips and deleted the episodes. On /data, so a recycle is a rename. An
+    # admin's own choice of folder is kept.
+    if not mm.get("recycleBin"):
+        bin_dir = "/data/recycle/" + name
+        try:
+            os.makedirs(bin_dir, exist_ok=True)
+        except OSError as e:
+            warn("  recycle bin " + bin_dir + ": " + str(e))
+        try:
+            shutil.chown(bin_dir, group="media")
+            os.chmod(bin_dir, 0o2775)
+        except (LookupError, OSError):
+            pass  # an NFS share that maps owners (Synology: all to one user) refuses both
+        if os.path.isdir(bin_dir):
+            mm["recycleBin"] = bin_dir
+            mm["recycleBinCleanupDays"] = 14
+            changed.append("recycle bin: " + bin_dir + " (14 days)")
+    if changed:
         call("PUT", base + "/config/mediamanagement/" + str(mm["id"]), k, mm)
-        log("  hardlinks: on")
+        for c in changed:
+            log("  " + c)
 
     notes = [n for n in call("GET", base + "/notification", k)
              if n.get("implementation") == "MediaBrowser" and n.get("name") == "Jellyfin"]

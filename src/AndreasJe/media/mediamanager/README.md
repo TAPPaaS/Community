@@ -211,6 +211,7 @@ it does not.
 /data/                      the root of the NFS share 'media'
   downloads/  incomplete/  movies/  tv/  music/  audiobooks/  games/  prowlarr/    qBittorrent
   jellyfin/   TV/  Movies/  Music/                              the library (Jellyfin: /media)
+  recycle/    sonarr/  radarr/  lidarr/                         what the apps delete, kept 14 days
 ```
 
 - **Never split `/data` into two mounts.** Separate mounts turn every import into a full
@@ -219,6 +220,11 @@ it does not.
   or on a node's pool. The module mounts it by name.
 - **Without a share** everything is on the VM's own disk and Jellyfin, in its own VM, cannot
   see it. Declaring the share later moves `/data` into it on the next update.
+- **Files the apps delete go to `recycle/`** (upgrades, rescans, deletes) and are removed
+  after 14 days. Set your own folder in the app to keep it; the module only fills an empty one.
+- **Before a Library Import, clear `Sample/` folders and `*sample*` clips** out of release
+  folders copied into the library by hand. Sonarr can take a 1-minute sample for the episode
+  and delete the real file as its duplicate.
 - **App databases never go on NFS;** they are on the VM disk and in its backup.
 - **The apps share the group `media`** with umask 002, so hardlinks also work while `/data`
   is on the VM's disk.
@@ -305,7 +311,7 @@ settings, except bind address, login method and API key.
 | `backup:vm` | VM backups, including the apps' databases (the share is not part of them) |
 | `network:proxy` | `mediamanager.<domain>` and one subdomain per app, all to port 8080 |
 | `identity:accessControl` | Authentik forward-auth on `mediamanager.<domain>` |
-| `network:nat` | WAN 12767 TCP/UDP to qBittorrent (the zone must list `internet` in `pinhole-allowed-from`) |
+| `network:nat` | WAN 12767 TCP/UDP to qBittorrent (the zone must list `internet` in `pinhole-allowed-from`); qBittorrent and the VM firewall follow the rule's `internalPort`, so a site sets its own port here |
 | `network:rules` | Firewall paths, including the one to the share |
 | `storage:nfs` | The share `media` at `/data` |
 | `templates:nixos` | Builds and applies `mediamanager.nix` |

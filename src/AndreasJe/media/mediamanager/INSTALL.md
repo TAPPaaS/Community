@@ -90,7 +90,7 @@ module-manager update <module> --force --allow-disruption
 | `cores` / `memory` | 4 / 4096 | 3072 works |
 | `cputype` | `x86-64-v3` | Live migration between nodes with different CPUs needs a shared CPU type |
 | `diskSize` / `storage` | 32G / `tanka1` | OS and app databases; media only while no share exists |
-| `natRules` | WAN 12767 TCP/UDP | Needs `internet` in the zone's `pinhole-allowed-from` (step 1). Remove for no incoming peers, or with the VPN on |
+| `natRules` | WAN 12767 TCP/UDP | Needs `internet` in the zone's `pinhole-allowed-from` (step 1). Remove for no incoming peers, or with the VPN on. qBittorrent listens on its `internalPort`, so another port is set here alone |
 | `proxyAllowedZones` | `home, netbird, internet` | Who reaches Seerr; the admin UIs are limited in the VM |
 | `vpn` | absent (off) | See Optional: VPN |
 | `apiKeyAccess` | absent (none) | Apps whose `/api` takes the app's API key without Authentik, for mobile apps such as Helmarr, e.g. `["radarr", "sonarr"]`. Site networks only |

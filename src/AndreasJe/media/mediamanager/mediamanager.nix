@@ -49,6 +49,10 @@ let
   mm = if builtins.pathExists ./mediamanager.json
        then builtins.fromJSON (builtins.readFile ./mediamanager.json) else { };
   routes = mm.proxyRoutes or (mm.config."network:proxy".proxyRoutes or [ ]);
+  # qBittorrent's peer port: the site's natRules forward (internalPort), so a
+  # site picks its own in its config; 12767 without one.
+  natRules = mm.natRules or (mm.config."network:nat".natRules or [ ]);
+  peerPort = (lib.findFirst (r: r ? internalPort) { internalPort = 12767; } natRules).internalPort;
   enabled = name: builtins.any (r: r.name == name) routes;
 
   vpn = mm.vpn or { };
@@ -274,12 +278,12 @@ in
   # -- Networking ------------------------------------------------------------
   networking.hostName = lib.mkDefault "mediamanager";
 
-  # 8080 nginx (Caddy's upstream for every route), 12767 peers (network:nat) --
+  # 8080 nginx (Caddy's upstream for every route), peerPort peers (network:nat) --
   # closed with the VPN on: peers then come in through the tunnel only.
   networking.firewall = {
     enable = true;
-    allowedTCPPorts = [ 22 8080 ] ++ lib.optional (!vpnOn) 12767;
-    allowedUDPPorts = lib.optional (!vpnOn) 12767;
+    allowedTCPPorts = [ 22 8080 ] ++ lib.optional (!vpnOn) peerPort;
+    allowedUDPPorts = lib.optional (!vpnOn) peerPort;
   };
 
   # -- SSH: keys only (the baseline's defaults allow passwords) ----------------
@@ -330,7 +334,7 @@ in
     package = newest "qbittorrent-nox";
     group = "media";
     webuiPort = 8081;
-    torrentingPort = 12767;
+    torrentingPort = peerPort;
     openFirewall = false;
     serverConfig = {
       LegalNotice.Accepted = true;
