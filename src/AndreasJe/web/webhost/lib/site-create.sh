@@ -20,9 +20,9 @@ WEBHOST_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # A VMID is taken if pvesh or any instance config in config/ already has it.
 used_vmids() {
-    local n
-    for n in $(webhost_nodes); do
-        ssh "${WEBHOST_SSH_OPTS[@]}" "root@${n}.mgmt.internal" \
+    local h
+    for h in $(webhost_node_hosts); do
+        ssh "${WEBHOST_SSH_OPTS[@]}" "root@${h}" \
             "pvesh get /cluster/resources --type vm --output-format json" 2>/dev/null \
             | jq -r '.[].vmid' 2>/dev/null && return 0
     done

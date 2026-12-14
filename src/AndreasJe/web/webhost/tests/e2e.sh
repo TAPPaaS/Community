@@ -49,7 +49,7 @@ loki_has() {
         --data-urlencode "query={host=\"$1\"} |= \"$2\"" --data-urlencode since=15m \
         | jq -e '.data.result | length > 0'
 }
-gone() { [[ "$1" =~ ^[0-9]+$ ]] && ! ssh -o BatchMode=yes "root@$(webhost_nodes | head -1).mgmt.internal" "pvesh get /cluster/resources --type vm --output-format json" \
+gone() { [[ "$1" =~ ^[0-9]+$ ]] && ! ssh -o BatchMode=yes "root@$(webhost_node_hosts | head -1)" "pvesh get /cluster/resources --type vm --output-format json" \
     | jq -e --argjson id "$1" 'any(.[]; .vmid == $id)' >/dev/null; }
 
 for s in e2e-static e2e-php; do

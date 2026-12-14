@@ -31,17 +31,37 @@ warn_check() {
 
 # ── Nodes and pct ────────────────────────────────────────────────────
 
-# The node names, from core's node reader (their pvehost instances in config/;
-# configuration.json, which listed them before, is retired).
+# Core's node reader (the nodes' pvehost instances in config/; configuration.json,
+# which listed them before, is retired).
+_webhost_node_reader() {
+    declare -F tappaas_cluster_nodes_json >/dev/null && return 0
+    # shellcheck source=/dev/null
+    . "${TAPPAAS_BIN:-/home/tappaas/bin}/cluster-nodes.sh" 2>/dev/null || {
+        echo "webhost: cannot load core's node reader (${TAPPAAS_BIN:-/home/tappaas/bin}/cluster-nodes.sh)" >&2
+        return 1
+    }
+}
+
+# The node names.
 webhost_nodes() {
-    if ! declare -F tappaas_cluster_nodes >/dev/null; then
-        # shellcheck source=/dev/null
-        . "${TAPPAAS_BIN:-/home/tappaas/bin}/cluster-nodes.sh" 2>/dev/null || {
-            echo "webhost: cannot load core's node reader (${TAPPAAS_BIN:-/home/tappaas/bin}/cluster-nodes.sh)" >&2
-            return 1
-        }
-    fi
+    _webhost_node_reader || return 1
     tappaas_cluster_nodes "${WEBHOST_CONFIG_DIR}"
+}
+
+# The address to SSH to for every node, as core gives it: the pvehost instance's
+# own address, else <name>.<TAPPAAS_MGMT_DOMAIN> (mgmt.internal).
+webhost_node_hosts() {
+    _webhost_node_reader || return 1
+    tappaas_cluster_nodes_json "${WEBHOST_CONFIG_DIR}" | jq -r '.[].address | select(. != "")'
+}
+
+# webhost_node_host <node name> — that node's address (as pvesh names it).
+webhost_node_host() {
+    local h=""
+    if _webhost_node_reader 2>/dev/null; then
+        h="$(tappaas_cluster_nodes_json "${WEBHOST_CONFIG_DIR}" | jq -r --arg n "$1" '.[] | select(.name == $n) | .address' 2>/dev/null)"
+    fi
+    printf '%s\n' "${h:-$1.${TAPPAAS_MGMT_DOMAIN:-mgmt.internal}}"
 }
 
 # webhost_core_has_aliases — whether the platform's proxy knows proxyAliases
@@ -79,15 +99,15 @@ webhost_base_domain() {
     [[ -z "${d}" ]] || printf '%s\n' "${d}"
 }
 
-# Prints the FQDN of the node webhost <vmid>, trying every configured node.
+# Prints the address of the node that holds <vmid>, trying every configured node.
 resolve_lxc_node() {
-    local vmid="$1" n out node
-    for n in $(webhost_nodes); do
-        out="$(ssh "${WEBHOST_SSH_OPTS[@]}" "root@${n}.mgmt.internal" \
+    local vmid="$1" h out node
+    for h in $(webhost_node_hosts); do
+        out="$(ssh "${WEBHOST_SSH_OPTS[@]}" "root@${h}" \
             "pvesh get /cluster/resources --type vm --output-format json" 2>/dev/null)" || continue
         node="$(jq -r --argjson id "${vmid}" '.[] | select(.vmid==$id) | .node' <<<"${out}" 2>/dev/null)"
         if [[ -n "${node}" ]]; then
-            printf '%s.mgmt.internal\n' "${node}"
+            webhost_node_host "${node}"
             return 0
         fi
     done

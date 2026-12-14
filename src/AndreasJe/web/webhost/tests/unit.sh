@@ -791,6 +791,19 @@ jq -n '{public: {domain: "a.example.org"}}' >"${A}/new.json"
 expect "removed aliases are withdrawn: proxyAliases=[] is sent" "platform_sets '${A}/old.json' '${A}/new.json' | grep -qx 'proxyAliases=\[\]'"
 expect "unchanged aliases send nothing" "[[ -z \$(platform_sets '${A}/old.json' '${A}/old.json') ]]"
 
+echo "node addresses"
+(
+    # lib/common.sh is sourced above; core's reader is faked here.
+    tappaas_cluster_nodes() { echo n1; echo n2; }
+    tappaas_cluster_nodes_json() { echo '[{"name":"n1","address":"10.9.0.5"},{"name":"n2","address":"n2.mgmt.example"}]'; }
+    declare -F webhost_node_hosts >/dev/null || exit 1
+    [[ "$(webhost_node_hosts | paste -sd' ')" == "10.9.0.5 n2.mgmt.example" ]] || exit 2
+    [[ "$(webhost_node_host n1)" == 10.9.0.5 ]] || exit 3
+    [[ "$(webhost_node_host n3)" == n3.mgmt.internal ]] || exit 4
+    [[ "$(TAPPAAS_MGMT_DOMAIN=mgmt.example webhost_node_host n3)" == n3.mgmt.example ]] || exit 5
+) && ok "nodes are reached at core's address (an IP, another domain), unknown ones at <name>.<mgmt domain>" \
+  || bad "node addresses: check $?"
+
 echo ""
 echo "unit: ${PASS} passed, ${FAIL} failed"
 [[ "${FAIL}" -eq 0 ]]
