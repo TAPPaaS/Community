@@ -123,7 +123,9 @@ hm_merge_release() {
     rm -f "${tmp}"
 }
 
-hm_findings() { jq -r --slurpfile s "${HM_SCHEMA}" -f "${WEBHOST_ROOT}/lib/declaration.jq" "${1:-${HM_DECL}}"; }
+# hm_name_clashes [file] — a host name (domain or alias) that two sites claim.
+hm_name_clashes() { jq -r '[.sites[]? | .name as $n | ((.public.domain // empty), (.public.aliases // [])[]) | {h: ascii_downcase, n: $n}] | group_by(.h)[] | select((map(.n) | unique | length) > 1) | "sites: \(.[0].h) is claimed by \(map(.n) | unique | join(", "))"' "${1:-${HM_DECL}}"; }
+hm_findings() { jq -r --slurpfile s "${HM_SCHEMA}" -f "${WEBHOST_ROOT}/lib/declaration.jq" "${1:-${HM_DECL}}"; hm_name_clashes "${1:-${HM_DECL}}"; }
 
 # hm_write <file> — replace the declaration unless the change adds a finding;
 # a site that was already invalid stays blocked and does not stop the write.
@@ -170,6 +172,8 @@ platform_sets() {
         f(["public","domain"]; "proxyDomain"; false),
         f(["public","tls"]; "proxyTls"; false),
         f(["public","zones"]; "proxyAllowedZones"; true),
+        # Aliases removed from the declaration are withdrawn: [] is sent, not skipped.
+        (($n[0].public.aliases // []) as $v | select($v != ($o[0].public.aliases // [])) | "proxyAliases=\($v | tojson)"),
         f(["size","cores"]; "cores"; false),
         f(["size","memory"]; "memory"; false),
         f(["size","diskSize"]; "diskSize"; false)'
@@ -228,6 +232,14 @@ reconcile_site() {
 
     local -a sets=()
     mapfile -t sets < <([[ -f "${cur}" ]] && platform_sets "${cur}" "${want}")
+    if ! webhost_core_has_aliases; then
+        # An older platform: nothing to withdraw, and aliases it cannot publish are refused.
+        if printf '%s\n' "${sets[@]}" | grep -q '^proxyAliases=\[.' ; then
+            echo "${site}: refused: this platform's proxy has no proxyAliases; update TAPPaaS or remove public.aliases"
+            rm -f "${want}"; return 0
+        fi
+        mapfile -t sets < <(printf '%s\n' "${sets[@]}" | grep -v '^proxyAliases=' || true)
+    fi
     tmp="$(mktemp)"
     [[ -f "${cur}" ]] && cp -p "${cur}" "${tmp}"
     install -m 0644 "${want}" "${cur}"

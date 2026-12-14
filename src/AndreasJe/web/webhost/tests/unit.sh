@@ -41,6 +41,11 @@ expect "git transport helper refused" "! validate_declaration '$(decl '.source.r
 expect "ref with leading dash refused" "! validate_declaration '$(decl '.source.ref="-x"')'"
 expect "subdir with .. refused" "! validate_declaration '$(decl '.source.subdir="../etc"')'"
 expect "missing domain refused" "! validate_declaration '$(decl 'del(.public.domain)')'"
+expect "aliases are valid" "validate_declaration '$(decl '.public.aliases=["example.com","old.example.com"]')'"
+expect "an invalid alias refused" "! validate_declaration '$(decl '.public.aliases=["not a host"]')'"
+expect "the site's own domain as alias refused" "! validate_declaration '$(decl '.public.aliases=["www.example.com"]')'"
+expect "duplicate aliases refused" "! validate_declaration '$(decl '.public.aliases=["example.com","example.com"]')'"
+expect "aliases must be a list" "! validate_declaration '$(decl '.public.aliases="example.com"')'"
 expect "unknown runtime refused" "! validate_declaration '$(decl '.runtime="node"')'"
 expect "csp source with ; refused" "! validate_declaration '$(decl '.csp={"script-src":["https://a.b; script-src *"]}')'"
 expect "analytics on is valid" "validate_declaration '$(decl '.options.analytics=true')'"
@@ -534,7 +539,7 @@ MGR="${ROOT}/manager/webhost-manager/webhost-manager"
 (
     S="${WORK}/settings"; mkdir -p "${S}/logs"
     HM_DECL="${S}/decl.json"; HM_SCHEMA="${ROOT}/manager/webhost-manager/schema.json"; WEBHOST_ROOT="${ROOT}"
-    eval "$(sed -n '/^hm_findings() /p; /^hm_write() {/,/^}/p; /^hm_get() /p' "${MGR}")"
+    eval "$(sed -n '/^hm_name_clashes() /p; /^hm_findings() /p; /^hm_write() {/,/^}/p; /^hm_get() /p' "${MGR}")"
     # shellcheck source=../lib/portal.sh
     . "${ROOT}/lib/portal.sh"
     req_set() { printf '%s|%s\n' "$2" "$3" >"${S}/status"; }
@@ -710,7 +715,7 @@ echo "environments"
 (
     S="${WORK}/envs"; mkdir -p "${S}/logs" "${WORK}/environments"
     HM_DECL="${S}/decl.json"; HM_SCHEMA="${ROOT}/manager/webhost-manager/schema.json"; WEBHOST_ROOT="${ROOT}"
-    eval "$(sed -n '/^hm_findings() /p; /^hm_write() {/,/^}/p; /^hm_get() /p' "${MGR}")"
+    eval "$(sed -n '/^hm_name_clashes() /p; /^hm_findings() /p; /^hm_write() {/,/^}/p; /^hm_get() /p' "${MGR}")"
     # shellcheck source=../lib/portal.sh
     . "${ROOT}/lib/portal.sh"
     jq -n '{name: "main", displayName: "Main", domains: {primary: "example.com", aliases: ["example.net"], dnsMode: "wildcard"}}' >"${WORK}/environments/main.json"
@@ -773,6 +778,18 @@ expect "hooks key refused" "tcheck '{runtime: \"static\", hooks: {}}' | grep -q 
 expect "unknown runtime refused" "tcheck '{runtime: \"rust\"}' | grep -q '^runtime:'"
 expect "loosened CSP refused" "tcheck '{runtime: \"static\", csp: {\"script-src\": [\"https://evil.example\"]}}' | grep -q '^csp: loosens'"
 expect "shell in start command refused" "tcheck '{runtime: \"node\", defaults: {options: {start: \"npm start; curl x|sh\"}}}' | grep -q 'start'"
+
+echo "aliases across sites"
+eval "$(sed -n '/^hm_name_clashes() /p; /^platform_sets() {/,/^}/p' "${MGR}")"
+A="${WORK}/aliases"; mkdir -p "${A}"
+jq -n '{sites: [{name: "a", public: {domain: "shop.example.org"}}, {name: "b", public: {domain: "b.example.org", aliases: ["SHOP.example.org"]}}]}' >"${A}/clash.json"
+jq -n '{sites: [{name: "a", public: {domain: "a.example.org", aliases: ["www.a.example.org"]}}, {name: "b", public: {domain: "b.example.org", aliases: ["www.b.example.org"]}}]}' >"${A}/ok.json"
+expect "an alias that is another site's domain is a finding" "hm_name_clashes '${A}/clash.json' | grep -q 'shop.example.org is claimed by a, b'"
+expect "different names across sites: no finding" "[[ -z \$(hm_name_clashes '${A}/ok.json') ]]"
+jq -n '{public: {domain: "a.example.org", aliases: ["www.a.example.org"]}}' >"${A}/old.json"
+jq -n '{public: {domain: "a.example.org"}}' >"${A}/new.json"
+expect "removed aliases are withdrawn: proxyAliases=[] is sent" "platform_sets '${A}/old.json' '${A}/new.json' | grep -qx 'proxyAliases=\[\]'"
+expect "unchanged aliases send nothing" "[[ -z \$(platform_sets '${A}/old.json' '${A}/old.json') ]]"
 
 echo ""
 echo "unit: ${PASS} passed, ${FAIL} failed"

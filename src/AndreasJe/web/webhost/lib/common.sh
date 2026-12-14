@@ -44,6 +44,15 @@ webhost_nodes() {
     tappaas_cluster_nodes "${WEBHOST_CONFIG_DIR}"
 }
 
+# webhost_core_has_aliases — whether the platform's proxy knows proxyAliases
+# (core's composed field schema); yes when that cannot be read.
+webhost_core_has_aliases() {
+    declare -F tappaas_schema_file >/dev/null || return 0
+    local f; f="$(tappaas_schema_file 2>/dev/null)" || return 0
+    [[ -s "${f}" ]] || return 0
+    jq -e '.fields | has("proxyAliases")' "${f}" >/dev/null 2>&1
+}
+
 # _webhost_env_domain <environment> — its primary domain, or nothing.
 _webhost_env_domain() {
     [[ -n "${1:-}" ]] || return 0

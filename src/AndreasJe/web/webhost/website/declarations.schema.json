@@ -145,6 +145,15 @@
             "pattern": "^[a-z0-9-]+$"
           },
           "description": "proxyAllowedZones; [\"internet\"] makes the site public"
+        },
+        "aliases": {
+          "type": "array",
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "proxyAliases: other host names (www.<domain>, the bare domain, an old name) that redirect to domain, path and query kept. Each needs a public DNS A record unless the environment's certificate covers it."
         }
       },
       "additionalProperties": false

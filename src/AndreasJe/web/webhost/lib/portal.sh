@@ -494,7 +494,7 @@ portal_create() {
     [[ "${tpl}" =~ ^[a-z][a-z0-9-]*$ && -f "${tj}" ]] || { portal_reject "${id}" "${site}" "Unknown template ${tpl}."; return; }
     rt="$(jq -r .runtime "${tj}")"
     [[ "${domain}" =~ ${V_DOMAIN_RE} ]] || { portal_reject "${id}" "${site}" "${domain:0:80} is not a valid address."; return; }
-    if jq -e --arg d "${domain}" '[.sites[] | .public.domain] | index($d)' "${HM_DECL}" >/dev/null; then
+    if jq -e --arg d "${domain,,}" '[.sites[] | (.public.domain // empty), (.public.aliases // [])[] | ascii_downcase] | index($d)' "${HM_DECL}" >/dev/null; then
         portal_reject "${id}" "${site}" "${domain} is used by another site."; return
     fi
     addr="$(portal_address "${req}")"
