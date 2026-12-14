@@ -112,19 +112,24 @@ ssh tappaas@mailserver.dmz.internal sudo cat /etc/secrets/mail-test1.pw
 ## Tests
 
 `module-manager test mailserver` runs `./test.sh`. The update runs it before
-and after each update. The ids in the output (F, N, D) are the ones the
-documents cite.
+and after each update, quick: about a minute, and it creates nothing.
+`module-manager test --deep mailserver` (or `./test.sh --deep`) adds the mail
+flow and logins end to end with temporary Authentik users, about ten minutes.
+The ids in the output (F, N, D) are the ones the documents cite.
 
 | Command | What |
 |---|---|
-| `./test.sh` | F: services, ports, certificate, queue, disk, backup, outpost version, blocklists, hardening, DNS and the public path. N: ManageSieve and the webmail's login. D: login, relay, submission, delivery, DKIM, spam, attachment, quota, TLS and extra-domain checks |
+| `./test.sh` | Quick. F: services, ports, certificate, queue, disk, backup, outpost version, blocklists, hardening, DNS and the public path. N: ManageSieve and the webmail's login. D without test accounts: a wrong login is a 535, relay, submission without login and an unknown recipient are refused, TLS floor |
+| `./test.sh --deep` | Also D with test accounts: login, relay, submission, delivery, DKIM, spam, attachment, quota, sessions, extra domains, throwaway addresses and aliases |
 | `tests/s3-eval.sh` | Evaluates `mailserver.nix` the way the site builds it, with sample settings |
 | `tests/platform-stub.sh` | The use of the site's ca-manager (DNS records, certificate), against stubs, offline |
+| `tests/test-sh-stub.sh` | `test.sh` itself against stubs, offline: what quick and deep run, how long they wait, that a deep run leaves nothing behind, also when stopped |
 | `tests/load.py` | Load benchmark ([docs/performance.md](docs/performance.md)) |
 | `module-manager validate --blueprint .` | Module files |
 
-A run of `test.sh` creates three temporary Authentik users with short-lived
-app passwords, their mailboxes and test mail, and removes them at the end. The
+A deep run creates three temporary Authentik users with short-lived app
+passwords, an alias group, their mailboxes and test mail, and removes them at
+the end, also when it fails or is stopped. The
 tests and the module's tools also call outside services: `api.ipify.org`, a
 large mail provider's server on port 25, the public resolvers 1.1.1.1 and
 8.8.8.8, `publicsuffix.org`, blocklist lookups, the DNS host's API and
