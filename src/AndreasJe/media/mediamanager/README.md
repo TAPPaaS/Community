@@ -4,7 +4,8 @@ Primary audience: a household that runs Jellyfin on TAPPaaS and wants new films,
 music to arrive in its library by themselves.
 
 The media automation stack in one VM: qBittorrent, Sonarr, Radarr, Lidarr, Prowlarr, Bazarr,
-Seerr and Unpackerr, connected to each other and to Jellyfin automatically, behind Authentik.
+Seerr and Unpackerr, connected to each other and to Jellyfin automatically. The admin UIs sit
+behind Authentik; Seerr, the household's request page, uses its own Jellyfin login.
 
 Status: Development. Installed and tested on a TAPPaaS 2.2 site; `test.sh` covers access,
 wiring, storage, tiles and the optional VPN.
@@ -19,14 +20,53 @@ wiring, storage, tiles and the optional VPN.
 | Lidarr | `https://lidarr.<domain>` | Music into `/data/jellyfin/Music` | admins |
 | Prowlarr | `https://prowlarr.<domain>` | Indexers, synced to Sonarr, Radarr and Lidarr | admins |
 | Bazarr | `https://bazarr.<domain>` | Subtitles for what Sonarr and Radarr import | admins |
-| Seerr | `https://seerr.<domain>` | Requests ("I want this series") for the household | users |
+| Seerr | `https://seerr.<domain>` | Requests ("I want this series") for the household | anyone with a Jellyfin or Seerr login |
 | Unpackerr | (no UI) | Extracts packed (RAR) releases so Sonarr, Radarr and Lidarr can import them | — |
 
 *Admins* are members of the Authentik group `mediamanager-admins`, from the site's own
-networks only (client and management zones, NetBird). *Users* are members of `users`, from anywhere. One Authentik login covers all
-addresses, and each app has a tile in Authentik's app list (group "Media", with the app's own
+networks only (client and management zones, NetBird). One Authentik login covers all admin
+addresses. Seerr has no Authentik gate, see [Access](#access). Each app has a tile in Authentik's app list (group "Media", with the app's own
 logo from `icons/`) shown only to the people who may open it. The logos belong to their
 projects.
+
+## How it is meant to be used
+
+The stack has one way in for wishes and one way out to the screen. Everything in between
+runs by itself.
+
+```mermaid
+graph LR
+    ask["Seerr<br/>household asks"] --> arr["Sonarr / Radarr / Lidarr<br/>pick a release"]
+    arr --> qbt["qBittorrent<br/>downloads into /data/downloads/&lt;category&gt;"]
+    qbt --> arr2["Sonarr / Radarr / Lidarr<br/>hardlink into /data/jellyfin, rename"]
+    arr2 --> jf["Jellyfin<br/>rescans, the title appears"]
+    arr2 -.-> bz["Bazarr<br/>subtitles"]
+```
+
+| Who | Uses | For |
+|---|---|---|
+| Everyone in the household | **Jellyfin** (apps on TV, phone, tablet; browser) | Watching. Works at home and from the internet |
+| Everyone in the household | **Seerr** (browser, or "Add to Home Screen" on a phone or tablet) | Asking for a film or series, and seeing when it is there |
+| Admins | **Sonarr, Radarr, Lidarr** | Anything Seerr does not cover: music, a specific release, quality, fixing a failed import |
+| Admins | **Prowlarr** | Adding and repairing indexers. Not for downloading |
+| Admins | **qBittorrent** | Watching progress and seeding. Not for adding downloads |
+| Admins | **Bazarr** | Subtitle languages |
+
+Rules that keep the library tidy:
+
+- **Add through Seerr, or Sonarr/Radarr/Lidarr, not qBittorrent.** A torrent added in
+  qBittorrent by hand is unknown to the *arr apps: it is not renamed, not imported and not
+  upgraded. Never point a qBittorrent save path into `/data/jellyfin`; that is the library,
+  and the apps alone write there.
+- **Search for a release in Sonarr or Radarr (Interactive Search), not in Prowlarr.** A grab
+  in Prowlarr does reach qBittorrent in the right category, but the app only imports what it
+  knows it is waiting for.
+- **Keep finished torrents seeding.** The library holds a hardlink, so seeding costs no
+  space. On private trackers the seed ratio and time per indexer in Prowlarr decide when the
+  *arr apps may remove a torrent.
+- **Admin UIs are for the site's own networks.** From outside, an admin opens them through
+  NetBird. An iPad on home Wi-Fi or NetBird can use the whole stack. On the internet it
+  reaches only Jellyfin and Seerr.
 
 ## Design
 
@@ -48,8 +88,8 @@ graph LR
   only open web port; it picks the app by host name and asks oauth2-proxy, on every request,
   whether the person has an Authentik session and the right group.
 - **No logins in the apps.** qBittorrent trusts localhost, the *arr apps run with external
-  authentication, Bazarr without; the gate in front of them decides. Seerr keeps its own
-  sign-in (with Jellyfin accounts) on top.
+  authentication, Bazarr without; the gate in front of them decides. Seerr is the
+  exception: no gate, its own sign-in.
 - **One mount for downloads and library.** `/data` is the root of the NFS share `media`, so a
   finished download is hardlinked into the library: instant, no extra space, and qBittorrent
   keeps seeding.
@@ -63,12 +103,31 @@ graph LR
 
 ## Access
 
-| | Authentik group | From |
+| | Who | From |
 |---|---|---|
-| Seerr | `users` | anywhere the proxy accepts (home, NetBird, internet) |
+| Seerr | its own sign-in: a Jellyfin account, or a local Seerr account | the site's networks until Seerr is set up; then anywhere the proxy accepts (home, NetBird, internet) |
 | qBittorrent, Sonarr, Radarr, Lidarr, Prowlarr, Bazarr | `mediamanager-admins` | the site's active client and management zones, NetBird and the admin overlay; anything else gets 403 |
 
-- **Authentik decides who.** oauth2-proxy checks an OIDC session from Authentik's
+- **Seerr decides for itself.** No Authentik in front: phones, tablets and "Add to Home
+  Screen" keep Seerr's own session instead of an Authentik one that lapses every 4 hours.
+  Seerr signs people in with their Jellyfin user name and password, or with a local Seerr
+  account. Jellyfin accounts made by "Sign in with Authentik" have a random password, so
+  such a person needs either a password set in Jellyfin or a local Seerr password (Seerr:
+  Users > the person > Password). Seerr cannot sign in through Authentik itself.
+- **Seerr's setup wizard is never public.** Until the first setup is finished, the
+  wizard hands the owner account to whoever completes it, so Seerr answers the site's
+  networks only. `mediamanager-wire` opens it (`/etc/mediamanager/seerr-public.conf`) once
+  Seerr reports that it is set up.
+- **Mobile apps, opt-in.** By default every admin app is behind Authentik, API included;
+  the apps reach each other on localhost and need nothing else. A site that uses an app
+  such as Helmarr lists the apps it needs, `"apiKeyAccess": ["radarr", "sonarr"]`: their
+  `/api` then skips Authentik and the app's own API key (Settings > General) decides. The
+  network check stays (home, mgmt, NetBird; from outside use NetBird). In the mobile app
+  use the name with HTTPS and no port (`https://radarr.<domain>`). An API key is full
+  control of its app, so list only what is needed; Prowlarr's key also opens the tracker
+  accounts. qBittorrent and Bazarr have no login of their own and cannot be listed. Seerr
+  works in such apps from anywhere.
+- **Authentik decides who for the admin UIs.** oauth2-proxy checks an OIDC session from Authentik's
   `mediamanager` app (`identity:identity`) and the group per app. With an Authentik session
   already open this is an automatic redirect, no second login. The session cookie
   (`_mediamanager_auth`) covers all the module's subdomains and lives 4 hours.
@@ -84,7 +143,8 @@ graph LR
 - **Fail-closed.** Until `identity:identity` has written the OIDC client, oauth2-proxy does
   not start and nothing is served.
 - **Admins:** `identity-manager user modify <user> --add-groups mediamanager-admins`.
-  The household only needs `users`. `akadmin` is in neither and sees no tiles.
+  The household needs no Authentik group for Seerr; `users` shows them Seerr's tile.
+  `akadmin` is in neither and sees no tiles.
 
 ## Choosing apps
 
@@ -100,26 +160,45 @@ are no longer enabled:
 
 - Sonarr, Radarr and Lidarr: qBittorrent as download client (categories `tv`, `movies`,
   `music`), the library root folders, hardlinks on.
+- Sonarr and Radarr: a quality profile **UHD DV** with custom formats. 2160p first, 1080p
+  as fallback, WEB and BluRay only (no remuxes, no cams). Within a resolution Dolby Vision
+  with an HDR10 fallback scores highest, then HDR10+, HDR, DV without fallback (wrong
+  colours on players without DV), SDR. 3D and cam/telesync releases are never taken, even
+  when labelled WEB-DL. Upgrades continue until DV with HDR10. Created only when missing,
+  by name: change scores or qualities in the apps freely. Seerr uses this profile.
 - Prowlarr: Sonarr, Radarr and Lidarr as applications, so indexers added in Prowlarr reach
-  all of them.
+  all of them; and qBittorrent as its own download client, with the indexer categories
+  mapped to qBittorrent's (films to `movies`, series to `tv`, ...; anything else to
+  `prowlarr`).
 - Bazarr: linked to Sonarr and Radarr.
-- Seerr: Sonarr and Radarr, once someone has done Seerr's first sign-in.
+- Seerr: Sonarr and Radarr, once someone has done Seerr's first sign-in, with the UHD DV
+  profile. Seerr trusts nginx's `X-Forwarded-For`, so its log names the visitor's address
+  for every sign-in.
 - Unpackerr: watches the queues of Sonarr, Radarr and Lidarr (configured at build time, runs
   whenever one of them is selected). It extracts a packed release next to the download,
   keeps the archive for seeding and deletes the extracted copy 5 minutes after the import;
   the library keeps its hardlink.
 - Jellyfin, when it is installed and mounts the same share: Sonarr, Radarr and Lidarr ask it
-  to rescan after every import. This needs a Jellyfin API key, see
-  [INSTALL.md](INSTALL.md#first-time-setup).
+  to rescan after every import, and Jellyfin gets a library for each of them (Shows,
+  Movies, Music) if it has none on that folder yet. The Jellyfin API key this needs is
+  made by `update.sh`, see [INSTALL.md](INSTALL.md#first-time-setup).
 
-Left to the operator: indexers in Prowlarr, subtitle languages in Bazarr, Seerr's first
-sign-in, Jellyfin's libraries.
+Besides every update, the wiring also runs by itself after the two setup steps it waits for:
+Seerr's first sign-in and a new Jellyfin API key.
+
+Left to the operator: indexers in Prowlarr (with each tracker's seed ratio and time),
+subtitle languages in Bazarr, Seerr's first sign-in. The Jellyfin API key is made by
+`update.sh` (a key named `mediamanager`, from Jellyfin's own TAPPaaS key).
+
+Not in this module, and worth checking on the site: the firewall's CrowdSec should count
+failed Seerr sign-ins (`/api/v1/auth/*`) as it does Jellyfin's. `test.sh` reports it when
+it does not.
 
 ## Storage
 
 ```
 /data/                      the root of the NFS share 'media'
-  downloads/  incomplete/  movies/  tv/  music/  audiobooks/  games/    qBittorrent
+  downloads/  incomplete/  movies/  tv/  music/  audiobooks/  games/  prowlarr/    qBittorrent
   jellyfin/   TV/  Movies/  Music/                              the library (Jellyfin: /media)
 ```
 
@@ -169,7 +248,7 @@ config:
   | `privado` | None. The WireGuard config expires after 30 days; update warns from day 25 |
   | `other` | `forwardedPort` if the provider has one, else no incoming port |
 
-- With the VPN on, the VM closes port 6881; remove `natRules` as well.
+- With the VPN on, the VM closes port 12767; remove `natRules` as well.
 - European providers with WireGuard configs: Proton VPN (Switzerland; forwarded ports on paid
   plans, its free plan blocks P2P), AirVPN (Italy; fixed forwarded ports), PrivadoVPN
   (Switzerland; free plan, no forwarded ports). Mullvad has had no forwarded ports since 2023.
@@ -182,8 +261,17 @@ config:
   capabilities, no new privileges and a system-call filter. Prowlarr and Seerr run as
   dynamic users with their own sandboxing.
 - **One VM, one trust boundary:** the apps trust each other on localhost and share their API
-  keys (`/etc/secrets/arr.env`, 0600). The Jellyfin API key, if set, gives Jellyfin admin
-  rights. Prowlarr holds tracker passkeys; they are in the VM backups.
+  keys (`/etc/secrets/arr.env`, 0600). Prowlarr holds tracker passkeys; they are in the VM
+  backups.
+- **The Jellyfin API key is Jellyfin admin.** Jellyfin keys have no scopes, and the
+  rescans and libraries need admin. `update.sh` makes the key (`mediamanager`) with
+  Jellyfin's own TAPPaaS key and pipes it from one VM to the other, so it is never shown or
+  logged. A key made by hand is no weaker, and it passes through a clipboard. Whoever takes
+  over this VM, which runs a torrent client, is a Jellyfin admin. Revoke the key in
+  Jellyfin (Dashboard > API Keys); the next update makes a new one.
+- **Request log:** nginx writes one line per request to the journal (tag `nginx_access`),
+  which `logging:logs` ships to the site's log store: visitor address, name, method, path,
+  status. Never the query string, which can carry an API key.
 - **Secrets never enter the repository:** API keys are generated on the VM, OIDC credentials
   come from `identity:identity`, the VPN config is copied in by hand.
 
@@ -206,7 +294,7 @@ settings, except bind address, login method and API key.
 | `backup:vm` | VM backups, including the apps' databases (the share is not part of them) |
 | `network:proxy` | `mediamanager.<domain>` and one subdomain per app, all to port 8080 |
 | `identity:accessControl` | Authentik forward-auth on `mediamanager.<domain>` |
-| `network:nat` | WAN 6881 TCP/UDP to qBittorrent (the zone must list `internet` in `pinhole-allowed-from`) |
+| `network:nat` | WAN 12767 TCP/UDP to qBittorrent (the zone must list `internet` in `pinhole-allowed-from`) |
 | `network:rules` | Firewall paths, including the one to the share |
 | `storage:nfs` | The share `media` at `/data` |
 | `templates:nixos` | Builds and applies `mediamanager.nix` |

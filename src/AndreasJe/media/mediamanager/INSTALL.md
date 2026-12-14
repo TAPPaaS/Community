@@ -34,7 +34,7 @@ needed. Afterwards the zone can reach the internet, the proxy and the share; lib
 refresh and Seerr's Jellyfin connection stay inside the zone.
 
 The second command lets declared port forwards into the zone: `network:nat` refuses
-mediamanager's torrent port (WAN 6881) otherwise. It opens nothing by itself; only
+mediamanager's torrent port (WAN 12767) otherwise. It opens nothing by itself; only
 `natRules` entries get through, and Jellyfin declares none. Skip it when the VPN is on or
 `natRules` is removed.
 
@@ -90,27 +90,40 @@ module-manager update <module> --force --allow-disruption
 | `cores` / `memory` | 4 / 4096 | 3072 works |
 | `cputype` | `x86-64-v3` | Live migration between nodes with different CPUs needs a shared CPU type |
 | `diskSize` / `storage` | 32G / `tanka1` | OS and app databases; media only while no share exists |
-| `natRules` | WAN 6881 TCP/UDP | Needs `internet` in the zone's `pinhole-allowed-from` (step 1). Remove for no incoming peers, or with the VPN on |
+| `natRules` | WAN 12767 TCP/UDP | Needs `internet` in the zone's `pinhole-allowed-from` (step 1). Remove for no incoming peers, or with the VPN on |
 | `proxyAllowedZones` | `home, netbird, internet` | Who reaches Seerr; the admin UIs are limited in the VM |
 | `vpn` | absent (off) | See Optional: VPN |
+| `apiKeyAccess` | absent (none) | Apps whose `/api` takes the app's API key without Authentik, for mobile apps such as Helmarr, e.g. `["radarr", "sonarr"]`. Site networks only |
 | `rebootOk` | `true` | Lets an unattended update move `/data` into a newly declared share |
 
 ## First-time setup
 
 1. **Admins:** `identity-manager user modify <user> --add-groups mediamanager-admins`.
-   Household members only need the group `users`.
+   Household members need no group for Seerr; with `users` they see its tile.
 2. **Prowlarr** (`https://prowlarr.<domain>`): add the indexers. They appear in Sonarr,
    Radarr and Lidarr by themselves. For private trackers set each indexer's seed ratio and
    seed time; the *arr apps remove a torrent only after that.
 3. **Bazarr:** Settings > Languages: choose languages and a language profile.
-4. **Jellyfin:** add the libraries `/media/Movies`, `/media/TV`, `/media/Music`.
-5. **Jellyfin library refresh:** in Jellyfin, Dashboard > API Keys, create a key, then
+4. **Jellyfin:** nothing to do. With the API key (step 5) the VM creates the libraries
+   `/media/Movies`, `/media/TV` and `/media/Music` that are missing.
+5. **Jellyfin API key:** nothing to do. Every update makes one named `mediamanager` with
+   Jellyfin's own TAPPaaS key and copies it to the VM (Dashboard > API Keys shows it; delete
+   it there and the next update makes a new one). A key already on the VM that Jellyfin
+   accepts is kept. By hand, if that fails: create a key in Jellyfin, from a device on a
+   client zone or NetBird (Jellyfin's `proxyAccess` answers 403 on `/Auth/Keys` elsewhere),
+   then
    ```bash
    ssh tappaas@mediamanager.<zone>.internal 'sudo install -m 0600 /dev/stdin /etc/secrets/jellyfin-api-key' <<< '<key>'
-   update-module.sh mediamanager
    ```
-6. **Seerr:** sign in once with a Jellyfin admin account (server
-   `http://jellyfin.<zone>.internal:8096`). The next update adds Sonarr and Radarr to it.
+   Without a key, Jellyfin sees new files only on a scheduled scan: its real-time monitor
+   cannot see writes another machine makes on NFS.
+6. **Seerr:** from home or NetBird (it is not public before this), sign in once with a
+   Jellyfin admin account that has a password (server `http://jellyfin.<zone>.internal:8096`)
+   and finish the setup. Then, in Seerr's Settings > Users: keep "Enable Jellyfin Sign-In",
+   turn off "Enable Local Sign-In" unless people without a Jellyfin password need it, and
+   leave default permissions at Request (no auto-approve). Seerr's settings change,
+   and within a minute the VM adds Sonarr and Radarr to it and opens it to the internet; no
+   update needed.
 
 ## Optional: VPN for torrents
 
@@ -128,7 +141,7 @@ module-manager update <module> --force --allow-disruption
    ssh tappaas@mediamanager.<zone>.internal 'sudo install -d -m 0700 /etc/secrets && sudo install -m 0600 /dev/stdin /etc/secrets/vpn-wireguard.conf' < <provider>.conf
    ```
 3. Turn it on in `~/config/mediamanager.json` (top level), remove the `natRules` entry for
-   6881, and apply:
+   12767, and apply:
    ```json
    "vpn": { "provider": "proton" }
    "vpn": { "provider": "airvpn", "forwardedPort": 47123 }

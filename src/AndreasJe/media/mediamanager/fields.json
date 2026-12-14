@@ -30,6 +30,27 @@
         "provider": "proton"
       },
       "note": "The WireGuard config itself is a secret and never goes in the module config: put the provider's .conf at /etc/secrets/vpn-wireguard.conf on the VM. Until it is there, qBittorrent stays stopped, so nothing leaks. Remove natRules when the VPN is on: the home port is then closed anyway."
+    },
+    "apiKeyAccess": {
+      "description": "Optional: apps whose /api answers without the Authentik login, so mobile apps (Helmarr, LunaSea, ...) can connect with the app's own API key, which the app checks on every call. Still only from the site's networks (client and management zones, NetBird), never from the internet. Absent or empty (the default): every app stays behind Authentik, API included.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "sonarr",
+          "radarr",
+          "lidarr",
+          "prowlarr"
+        ]
+      },
+      "usedBy": [],
+      "requiredBy": [],
+      "default": [],
+      "example": [
+        "radarr",
+        "sonarr"
+      ],
+      "note": "An API key is full control of its app, Prowlarr's also of the tracker accounts. List only the apps a mobile app needs. qBittorrent and Bazarr have no login of their own and cannot be listed. The apps reach each other on localhost and never need this."
     }
   }
 }

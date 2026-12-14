@@ -12,6 +12,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.error
@@ -25,6 +26,7 @@ SUFFIX = CONF.get("publicSuffix")
 JF_FILE = os.environ.get("JF_FILE", "/etc/mediamanager/jellyfin.json")
 JF_KEY_FILE = os.environ.get("JF_KEY_FILE", "/etc/secrets/jellyfin-api-key")
 STATE_FILE = os.environ.get("WIRE_STATE", "/var/lib/mediamanager/wire-state.json")
+SEERR_PUBLIC = os.environ.get("SEERR_PUBLIC", "/etc/mediamanager/seerr-public.conf")
 SERVARR = {"sonarr": "Sonarr", "radarr": "Radarr", "lidarr": "Lidarr"}
 SERVARR_PORTS = {"sonarr": 8989, "radarr": 7878, "lidarr": 8686}
 problems = []
@@ -178,6 +180,9 @@ def wire_servarr(name, a, jellyfin, qbt_up):
     elif differs(have[0], want):
         post_or_put(base, "downloadclient", set_fields(have[0], want), k, "download client qBittorrent", not qbt_up)
 
+    if name in ("sonarr", "radarr"):
+        ensure_quality(name, base, k)
+
     mm = call("GET", base + "/config/mediamanagement", k)
     if not mm.get("copyUsingHardlinks"):
         mm["copyUsingHardlinks"] = True
@@ -208,6 +213,82 @@ def wire_servarr(name, a, jellyfin, qbt_up):
             remember(tag, jellyfin["apiKey"])
 
 
+# -- Quality: prefer Dolby Vision/HDR, never cams ----------------------------------
+# Created only when missing (by name): an operator's later changes are kept.
+# Scores: DV with an HDR10 fallback first, then HDR10+, HDR, DV without fallback
+# (wrong colours on players without DV), SDR; 3D and cam/telesync releases are
+# never taken, even when mislabelled as WEB-DL.
+DV = r"\b(dv|dovi|dolby[ ._-]?vision)\b"
+HDR = r"\bhdr(?!ip)"
+CUSTOM_FORMATS = [
+    ("DV (HDR10 fallback)", 1500, [("DV", DV, False), ("HDR", HDR, False)]),
+    ("DV (no fallback)", 100, [("DV", DV, False), ("not HDR", HDR, True)]),
+    ("HDR10+", 600, [("HDR10+", r"\bhdr10(\+|plus|p\b)", False)]),
+    ("HDR", 500, [("HDR", HDR, False)]),
+    ("3D", -10000, [("3D", r"\b(3d|sbs|half[ ._-]?ou|half[ ._-]?sbs)\b", False)]),
+    ("CAM/TS/TC", -10000, [("cam", r"\b(hd-?cam|cam(rip)?|hd-?ts|telesync|ts(rip)?|hd-?tc|telecine|tc|workprint|dvdscr|scr(eener)?)\b", False)]),
+]
+PROFILE = "UHD DV"
+UHD = ["WEBRip-2160p", "WEBDL-2160p", "Bluray-2160p"]
+FHD = ["WEBRip-1080p", "WEBDL-1080p", "Bluray-1080p"]
+
+
+def ensure_quality(name, base, k):
+    have = {c["name"]: c for c in call("GET", base + "/customformat", k)}
+    spec_schema = [x for x in call("GET", base + "/customformat/schema", k)
+                   if x.get("implementation") == "ReleaseTitleSpecification"][0]
+    created = []
+    for cf, _, specs in CUSTOM_FORMATS:
+        if cf in have:
+            continue
+        created.append(cf)
+        body = {"name": cf, "includeCustomFormatWhenRenaming": False, "specifications": []}
+        for sname, regex, negate in specs:
+            sp = json.loads(json.dumps(spec_schema))
+            sp.update(name=sname, negate=negate, required=True)
+            set_fields(sp, {"value": regex})
+            body["specifications"].append(sp)
+        post_or_put(base, "customformat", body, k, "custom format " + cf)
+    ids = {c["name"]: c["id"] for c in call("GET", base + "/customformat", k)}
+    profiles = call("GET", base + "/qualityprofile", k)
+    mine = [p for p in profiles if p["name"] == PROFILE]
+    if mine:
+        # A format new to this app gets its score in our profile; scores the
+        # operator set stay as they are.
+        p = mine[0]
+        score = {cf: sc for cf, sc, _ in CUSTOM_FORMATS}
+        changed = False
+        for item in p.get("formatItems", []):
+            if item.get("name") in created and item.get("score") != score[item["name"]]:
+                item["score"] = score[item["name"]]
+                changed = True
+        if changed:
+            post_or_put(base, "qualityprofile", p, k, "quality profile " + PROFILE + " (new formats scored)")
+        return
+    flat = {}
+
+    def walk(items):
+        for i in items:
+            if i.get("quality"):
+                flat[i["quality"]["name"]] = i["quality"]
+            walk(i.get("items") or [])
+    walk(profiles[0]["items"])
+    if not all(q in flat for q in UHD + FHD):
+        warn(name + ": unexpected quality names, profile " + PROFILE + " not created")
+        return
+    q = lambda n: {"quality": flat[n], "items": [], "allowed": True}
+    body = {"name": PROFILE, "upgradeAllowed": True, "cutoff": 1100,
+            "items": [{"quality": flat[n], "items": [], "allowed": False} for n in flat if n not in UHD + FHD]
+            + [{"name": "1080p (WEB/BluRay)", "id": 1101, "allowed": True, "items": [q(n) for n in FHD]},
+               {"name": "UHD (WEB/BluRay)", "id": 1100, "allowed": True, "items": [q(n) for n in UHD]}],
+            "minFormatScore": 0, "cutoffFormatScore": 2000, "minUpgradeFormatScore": 1,
+            "formatItems": [{"format": ids[cf], "name": cf, "score": score}
+                            for cf, score, _ in CUSTOM_FORMATS if cf in ids]}
+    if "language" in profiles[0]:
+        body["language"] = profiles[0]["language"]
+    post_or_put(base, "qualityprofile", body, k, "quality profile " + PROFILE)
+
+
 # -- Prowlarr: push indexers to every enabled *arr, drop the others ---------------
 def wire_prowlarr(a):
     base = "http://127.0.0.1:" + str(a["port"]) + "/api/v1"
@@ -234,6 +315,36 @@ def wire_prowlarr(a):
         elif differs(mine[0], want, tag, key(name)):
             if post_or_put(base, "applications", set_fields(mine[0], want), k, "sync to " + impl):
                 remember(tag, key(name))
+
+    # A grab from Prowlarr's own search goes straight to qBittorrent. Its indexer
+    # category picks the qBittorrent category, so the download lands in the
+    # folder of the app that imports it; anything unmapped goes to "prowlarr".
+    want = {"host": "127.0.0.1", "port": QBT_PORT, "useSsl": False, "urlBase": "",
+            "username": "", "password": "", "category": "prowlarr"}
+    cats = [{"clientCategory": c, "categories": ids} for c, ids in PROWLARR_CATEGORIES]
+    have = [d for d in call("GET", base + "/downloadclient", k)
+            if d.get("implementation") == "QBittorrent" and field(d, "host") == "127.0.0.1"]
+    if not have:
+        item = from_schema(base, "downloadclient", "QBittorrent", k)
+        item.update(name="qBittorrent", enable=True, priority=1, categories=cats)
+        post_or_put(base, "downloadclient", set_fields(item, want), k, "download client qBittorrent", not QBT_UP)
+    elif differs(have[0], want) or norm_cats(have[0].get("categories")) != norm_cats(cats):
+        have[0]["categories"] = cats
+        post_or_put(base, "downloadclient", set_fields(have[0], want), k, "download client qBittorrent", not QBT_UP)
+
+
+# Newznab categories (parent and standard subcategories) -> qBittorrent category.
+PROWLARR_CATEGORIES = [
+    ("movies", [2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060, 2070, 2080]),
+    ("tv", [5000, 5010, 5020, 5030, 5040, 5045, 5050, 5060, 5070, 5080, 5090]),
+    ("music", [3000, 3010, 3020, 3040, 3050, 3060]),
+    ("audiobooks", [3030]),
+    ("games", [1000, 1010, 1020, 1030, 1040, 1050, 1060, 1070, 1080, 1090, 1110, 1120, 1130, 1140, 1180, 4050]),
+]
+
+
+def norm_cats(cats):
+    return sorted((c.get("clientCategory"), sorted(c.get("categories") or [])) for c in cats or [])
 
 
 # -- Bazarr: subtitles for what Sonarr/Radarr import ------------------------------
@@ -268,20 +379,46 @@ def wire_bazarr(a):
 
 
 # -- Seerr: needs its own first sign-in (with Jellyfin), then gets Sonarr/Radarr --
+def seerr_public(on):
+    # nginx lets Seerr answer outside the site's networks only once it is set
+    # up: before that, its setup wizard gives the owner account to anyone.
+    if os.path.exists(SEERR_PUBLIC) == on:
+        return
+    if on:
+        with open(SEERR_PUBLIC, "w") as f:
+            f.write("allow all;\n")
+    else:
+        os.remove(SEERR_PUBLIC)
+    subprocess.run(["systemctl", "reload", "nginx.service"], check=True)
+    log("  reachable from: " + ("anywhere the proxy accepts" if on else "the site's networks only"))
+
+
 def wire_seerr(a):
     base = "http://127.0.0.1:" + str(a["port"]) + "/api/v1"
     if not wait_for("seerr", base + "/status"):
         return
     log("seerr:")
-    if not call("GET", base + "/settings/public").get("initialized"):
+    ready = bool(call("GET", base + "/settings/public").get("initialized"))
+    seerr_public(ready)
+    if not ready:
         where = ("https://seerr." + SUFFIX) if SUFFIX else "Seerr"
-        log("  not set up yet: open " + where + " and sign in with Jellyfin; the next update adds Sonarr/Radarr")
+        log("  not set up yet: from home or NetBird, open " + where + " and sign in with a Jellyfin admin;"
+            " after that it opens to the internet and gets Sonarr/Radarr by itself")
         return
     try:
         sk = json.load(open(CONF["seerrSettings"]))["main"]["apiKey"]
     except (OSError, KeyError, ValueError) as e:
         warn("seerr: cannot read its API key (" + str(e) + ")")
         return
+    # Behind nginx: take the visitor's address from X-Forwarded-For, so Seerr's
+    # log names who signed in (or failed to). Read at start, hence the restart.
+    # (Seerr 3.x keeps it under "network"; "main" no longer has it.)
+    if not call("GET", base + "/settings/network", sk).get("trustProxy"):
+        call("POST", base + "/settings/network", sk, {"trustProxy": True})
+        subprocess.run(["systemctl", "restart", "seerr.service"], check=True)
+        log("  trust proxy: on (restarted)")
+        if not wait_for("seerr", base + "/status"):
+            return
     for name, extra in (("sonarr", {"activeDirectory": APPS.get("sonarr", {}).get("root"),
                                      "enableSeasonFolders": True, "seriesType": "standard",
                                      "animeSeriesType": "anime", "animeTags": []}),
@@ -297,16 +434,22 @@ def wire_seerr(a):
         if servers and not secret_changed(tag, key(name)):
             continue
         app_base = "http://127.0.0.1:" + str(APPS[name]["port"]) + "/api/v3"
-        profile = call("GET", app_base + "/qualityprofile", key(name))[0]
+        profiles = call("GET", app_base + "/qualityprofile", key(name))
+        profile = next((p for p in profiles if p["name"] == PROFILE), profiles[0])
         body = {"name": name.capitalize(), "hostname": "127.0.0.1", "port": APPS[name]["port"],
                 "apiKey": key(name), "useSsl": False, "baseUrl": "",
                 "activeProfileId": profile["id"], "activeProfileName": profile["name"],
                 "is4k": False, "isDefault": True, "syncEnabled": False, "preventSearch": False,
                 "tags": [], "externalUrl": ("https://" + name + "." + SUFFIX) if SUFFIX else ""}
         body.update(extra)
+        if servers:
+            # Keep what the operator chose in Seerr (profile, folder, options);
+            # only the connection is ours. Seerr refuses "id" in the body.
+            keep = {k: v for k, v in servers[0].items() if k != "id"}
+            keep.update({k: body[k] for k in ("name", "hostname", "port", "apiKey", "useSsl", "baseUrl")})
+            body = keep
         try:
             if servers:
-                body["id"] = servers[0]["id"]
                 call("PUT", base + "/settings/" + name + "/" + str(servers[0]["id"]), sk, body)
                 log("  " + name + ": updated")
             else:
@@ -317,16 +460,55 @@ def wire_seerr(a):
             warn("seerr " + name + ": HTTP " + str(e.code) + " " + e.read().decode(errors="replace")[:300])
 
 
+# -- Jellyfin: a library for every enabled importer ---------------------------------
+JF_LIBRARIES = [("sonarr", "Shows", "tvshows"), ("radarr", "Movies", "movies"), ("lidarr", "Music", "music")]
+
+
+def wire_jellyfin_libraries(jf):
+    base = "http://" + jf["host"] + ":" + str(jf["port"])
+    auth = 'MediaBrowser Token="' + jf["apiKey"] + '"'
+    log("jellyfin libraries:")
+    req = urllib.request.Request(base + "/Library/VirtualFolders", headers={"Authorization": auth, "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        have = json.loads(resp.read())
+    paths = {loc.rstrip("/") for f in have for loc in f.get("Locations", [])}
+    names = {f["Name"] for f in have}
+    for app, name, ctype in JF_LIBRARIES:
+        if app not in APPS:
+            continue
+        path = jf["mapTo"].rstrip("/") + APPS[app]["root"][len(jf["mapFrom"].rstrip("/")):]
+        if path in paths:
+            continue
+        if name in names:
+            name = name + " (" + app + ")"
+        q = urllib.parse.urlencode({"name": name, "collectionType": ctype, "refreshLibrary": "true"})
+        body = json.dumps({"LibraryOptions": {"EnableRealtimeMonitor": True, "PathInfos": [{"Path": path}]}}).encode()
+        req = urllib.request.Request(base + "/Library/VirtualFolders?" + q, data=body, method="POST",
+                                     headers={"Authorization": auth, "Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=60).read()
+            log("  " + name + " (" + path + "): added")
+        except urllib.error.HTTPError as e:
+            warn("jellyfin library " + name + ": HTTP " + str(e.code))
+
+
 def jellyfin_target():
     try:
         jf = json.load(open(JF_FILE))
     except (OSError, ValueError):
         log("jellyfin: not installed on this site, or not on the same share -- library refresh not wired")
         return None
-    try:
-        jf["apiKey"] = open(JF_KEY_FILE).read().strip()
-    except OSError:
-        jf["apiKey"] = ""
+    # The path unit starts this as soon as the key file is created, which can be
+    # before its content is written: give an empty file a few seconds.
+    jf["apiKey"] = ""
+    for _ in range(10):
+        try:
+            jf["apiKey"] = open(JF_KEY_FILE).read().strip()
+        except OSError:
+            break
+        if jf["apiKey"]:
+            break
+        time.sleep(1)
     if not jf["apiKey"]:
         log("jellyfin: installed, but no API key in " + JF_KEY_FILE + " -- library refresh not wired")
         return None
@@ -334,12 +516,18 @@ def jellyfin_target():
     return jf
 
 
+QBT_UP = False
+
+
 def main():
-    qbt_up = wait_for("qbittorrent", "http://127.0.0.1:" + str(QBT_PORT) + "/api/v2/app/version", tries=6)
+    global QBT_UP
+    QBT_UP = qbt_up = wait_for("qbittorrent", "http://127.0.0.1:" + str(QBT_PORT) + "/api/v2/app/version", tries=6)
     if not qbt_up:
         log("qbittorrent: not answering -- download clients are saved without a connection test")
     jellyfin = jellyfin_target()
     steps = [(n, lambda n=n: wire_servarr(n, APPS[n], jellyfin, qbt_up)) for n in SERVARR if n in APPS]
+    if jellyfin:
+        steps += [("jellyfin", lambda: wire_jellyfin_libraries(jellyfin))]
     steps += [(n, lambda n=n, f=f: f(APPS[n])) for n, f in
               (("prowlarr", wire_prowlarr), ("bazarr", wire_bazarr), ("seerr", wire_seerr)) if n in APPS]
     for name, step in steps:

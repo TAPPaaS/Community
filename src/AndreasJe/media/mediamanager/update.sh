@@ -78,6 +78,37 @@ else
     mm "sudo rm -f /etc/mediamanager/jellyfin.json"
 fi
 
+# ── Jellyfin API key: made here, not by hand ──────────────────────────────────
+# A key the VM already has and Jellyfin accepts is kept, a hand-made one too.
+# Otherwise Jellyfin's own TAPPaaS key (root-only on its VM, kept by the jellyfin
+# module) makes one named "mediamanager" through Jellyfin's API -- visible and
+# revocable under Dashboard > API Keys -- and it goes straight from that VM to
+# this one through the pipe: never into a file here or into the log.
+if [[ -n "${JF_JSON}" ]]; then
+    jf_host="$(jq -r '.host' <<<"${JF_JSON}")"
+    if mm 'sudo bash -s' <<EOS
+k=\$(cat /etc/secrets/jellyfin-api-key 2>/dev/null)
+[ -n "\$k" ] && curl -sf -o /dev/null --max-time 10 -H "Authorization: MediaBrowser Token=\\"\$k\\"" http://${jf_host}:8096/System/Info
+EOS
+    then
+        info "  ${GN}✓${CL} Jellyfin API key in place"
+    elif ssh ${SSH_OPTS} "tappaas@${jf_host}" 'sudo bash -s' <<'EOS' | mm 'sudo install -d -m 0700 /etc/secrets && k=$(cat) && [ -n "$k" ] && printf "%s\n" "$k" | sudo install -m 0600 /dev/stdin /etc/secrets/jellyfin-api-key'
+T=$(cat /var/lib/jellyfin-tappaas/api-key 2>/dev/null); [ -n "$T" ] || exit 1
+keys() { curl -sf --max-time 15 -H "Authorization: MediaBrowser Token=\"$T\"" "http://127.0.0.1:8096/Auth/Keys$1" "${@:2}"; }
+tok=$(keys "" | jq -r '[.Items[] | select(.AppName == "mediamanager") | .AccessToken][0] // empty')
+if [ -z "$tok" ]; then
+    keys "?app=mediamanager" -X POST -o /dev/null || exit 1
+    tok=$(keys "" | jq -r '[.Items[] | select(.AppName == "mediamanager") | .AccessToken][0] // empty')
+fi
+[ -n "$tok" ] && printf '%s' "$tok"
+EOS
+    then
+        info "  ${GN}✓${CL} Jellyfin API key 'mediamanager' made and copied to the VM"
+    else
+        warn "  no Jellyfin API key: Jellyfin's TAPPaaS key is missing or refused -- make one by hand (INSTALL.md, step 5)"
+    fi
+fi
+
 # ── Who may open the admin UIs: the site's client and management zones, the VPN overlays ──
 # Derived from zones.json on every update; nginx denies all if the file is absent.
 ZONES="${TAPPAAS_CONFIG:-/home/tappaas/config}/zones.json"
