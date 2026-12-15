@@ -541,6 +541,16 @@
                 },
                 "uniqueItems": true,
                 "references": "zones"
+              },
+              "aliases": {
+                "type": "array",
+                "maxItems": 10,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$"
+                },
+                "description": "proxyAliases: other host names that redirect to domain (www, the bare domain, an old name)"
               }
             }
           },

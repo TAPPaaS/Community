@@ -15,7 +15,9 @@ LOGS="${1:-$(mktemp -d)}"
 mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
 M="${ROOT}/manager/webhost-manager/webhost-manager"
-BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
+# The same lookup as the module's own (lib/common.sh), so the tests use its names.
+BASE="$(WEBHOST_CONFIG_DIR="${CFG}" INSTANCE=webhost bash -c '. "$1/lib/common.sh" && webhost_base_domain' _ "${ROOT}")"
+[[ -n "${BASE}" ]] || { echo "no base domain: neither the webhost's environment nor the default one has domains.primary" >&2; exit 2; }
 S=rs-a
 PASS=0
 FAIL=0

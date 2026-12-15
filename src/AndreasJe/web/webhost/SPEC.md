@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Version** | 0.24 (module version 0.24.0) |
-| **Date** | 2026-11-27 |
+| **Version** | 0.26 (module version 0.26.0) |
+| **Date** | 2026-12-13 |
 | **Status** | Production: in use on a TAPPaaS cluster, upgraded in place by the platform's update. The declaration follows ADR-038, which is still under review; a change to it comes with a conversion in the update. Unit tests, the platform's module tests and the end-to-end suites pass on a TAPPaaS cluster; the suites cover the site lifecycle, presets, manager, portal, administration, restore, analytics, crawlers and security (scan, SBOM, platform checklist, site state) |
 | **Authors** | see [AUTHORS.md](AUTHORS.md) |
 | **Scope** | Community module `src/AndreasJe/web/webhost`: the `webhost` module and the `website` module it ships |
@@ -298,6 +298,8 @@ A site may connect to DNS, DHCP, the webhost container, the logging host's ports
 
 A site with no `public.tls` follows its environment's `dnsMode`. In a `wildcard` environment, a name under the environment's primary domain uses core's wildcard certificate; any other name gets `http01`, which needs port 80 from the internet. `dns01` needs no inbound port.
 
+`public.aliases` lists other names for the site — `www.<domain>`, the bare domain, an old name — that answer with a redirect to `public.domain`, path and query kept (core's `proxyAliases`). Each gets the environment's certificate when that covers it, else its own `http01` certificate, and needs a public DNS A record; a bare domain gets no inside DNS record. Removing an alias from the declaration withdraws it.
+
 ### 9.5 Platform settings checklist (D30)
 
 Every 6 hours, and after a webhost update, the portal sync reads each running site's settings back from its container (`runtimes/_guest/site-baseline.sh`, read-only, through `pct exec`) into `/srv/webhost/portal/baseline.json`:
@@ -563,7 +565,7 @@ Rules are events and states, never `absent`: a stopped canary would otherwise al
 - The app's own code is not analysed: code review and code scanning belong in the owner's own process, before a release.
 - Operating system packages are kept current by snapshot, not checked per advisory; a halted wave keeps a runtime's sites on the older lock until a newer snapshot is promoted.
 - Crawler verification depends on operators publishing their address ranges.
-- One hostname per site; no redirects or extra hostnames until the platform offers them.
+- One serving hostname per site; other names (`public.aliases`) only redirect to it. No wildcard routes.
 - The egress filter does not stop root inside a site's container.
 
 ### 18.3 Fallbacks for platform gaps
@@ -579,7 +581,7 @@ Each row is retired when the gap is closed upstream.
 | HA for containers | #900, open | recreate from config and backup |
 | Module-owned fields that validate | #899, open | webhost validates `options` itself |
 | Per-module egress below the zone | #911, open | nftables in the guest (9.2) |
-| Extra hostnames, redirects, wildcard routes | #897, open | one hostname per site |
+| Wildcard routes | #897, open (extra hostnames and redirects closed by core's `proxyAliases`) | named hosts only |
 | The site's CA on containers without SSH | no issue yet | the module installs the CA bundle through `pct exec` (15) |
 
 ### 18.4 CVE decisions for the platform's scan

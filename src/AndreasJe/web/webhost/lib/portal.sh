@@ -19,7 +19,8 @@ portal_domain() {
     local cfg="${WEBHOST_CONFIG_DIR}/${INSTANCE}.json" d base
     d="$(jq -r '.proxyDomain // .config["network:proxy"].proxyDomain // empty' "${cfg}")"
     if [[ -z "${d}" ]]; then
-        base="$(jq -r '.tappaas.domain // empty' "${WEBHOST_CONFIG_DIR}/configuration.json")"
+        base="$(webhost_base_domain "$(jq -r '.environment // empty' "${cfg}")")"
+        [[ -n "${base}" ]] || { warn "portal: no proxyDomain and no environment with a public domain" >&2; return 1; }
         d="$(jq -r '.vmname' "${cfg}").${base}"
     fi
     printf '%s\n' "${d}"
@@ -32,7 +33,8 @@ portal_gate_key() {
     [[ -r "${cred}" ]] || { warn "portal: no ${cred}; the portal cannot verify logins"; return 1; }
     url="$(sed -n 's/^url=//p' "${cred}" | sed 's#/*$##')"
     token="$(sed -n 's/^token=//p' "${cred}")"
-    host="https://$(portal_domain)"
+    host="$(portal_domain)" || return 1
+    host="https://${host}"
     pk="$(curl -fsS --max-time 15 -H "Authorization: Bearer ${token}" "${url}/api/v3/providers/proxy/?page_size=500" \
         | jq -r --arg h "${host}" '.results[] | select((.external_host | rtrimstr("/") | ascii_downcase) == $h) | .pk' | head -1)" || return 1
     [[ -n "${pk}" ]] || { warn "portal: no Authentik gate for ${host} yet (identity:accessControl)"; return 1; }
@@ -118,7 +120,7 @@ portal_address() {
 portal_settings() {
     local fw base tj decl
     fw="$(jq -r '.dmz.ip // empty' "${WEBHOST_CONFIG_DIR}/zones.json" | sed 's#\.[0-9]*/.*#.1#')"
-    base="$(jq -r '.tappaas.domain // empty' "${WEBHOST_CONFIG_DIR}/configuration.json")"
+    base="$(webhost_base_domain "$(jq -r '.environment // empty' "${WEBHOST_CONFIG_DIR}/${INSTANCE}.json" 2>/dev/null)")"
     decl="$(jq -c --argjson lim "$(portal_site_limit)" --argjson mb "$(portal_max_upload)" \
         '{site_limit: $lim, max_upload_mb: $mb, snapshot_refresh: (.snapshotRefresh // 20),
           defaults: {analytics: (.siteDefaults.options.analytics // false), crawlers: (.siteDefaults.options.crawlers // "allow")},
@@ -146,9 +148,9 @@ EOF
 
 # portal_guest_status — {vmid: "running"|"stopped"|…} for every guest, from the first node that answers; {} when none does.
 portal_guest_status() {
-    local n out
-    for n in $(webhost_nodes); do
-        out="$(ssh -n "${WEBHOST_SSH_OPTS[@]}" "root@${n}.mgmt.internal" "pvesh get /cluster/resources --type vm --output-format json" 2>/dev/null)" || continue
+    local h out
+    for h in $(webhost_node_hosts); do
+        out="$(ssh -n "${WEBHOST_SSH_OPTS[@]}" "root@${h}" "pvesh get /cluster/resources --type vm --output-format json" 2>/dev/null)" || continue
         jq -c 'map({key: (.vmid | tostring), value: .status}) | from_entries' <<<"${out}" 2>/dev/null && return 0
     done
     echo '{}'
@@ -156,9 +158,9 @@ portal_guest_status() {
 
 # portal_guest_nodes — {vmid: node name} for every guest, from the first node that answers; {} when none does.
 portal_guest_nodes() {
-    local n out
-    for n in $(webhost_nodes); do
-        out="$(ssh -n "${WEBHOST_SSH_OPTS[@]}" "root@${n}.mgmt.internal" "pvesh get /cluster/resources --type vm --output-format json" 2>/dev/null)" || continue
+    local h out
+    for h in $(webhost_node_hosts); do
+        out="$(ssh -n "${WEBHOST_SSH_OPTS[@]}" "root@${h}" "pvesh get /cluster/resources --type vm --output-format json" 2>/dev/null)" || continue
         jq -c 'map(select(.status == "running") | {key: (.vmid | tostring), value: .node}) | from_entries' <<<"${out}" 2>/dev/null && return 0
     done
     echo '{}'
@@ -406,7 +408,7 @@ portal_baseline() {
         node="$(jq -r --arg id "${v}" '.[$id] // empty' <<<"${nodes}")"
         [[ -n "${v}" && -n "${node}" ]] || continue
         rt="$(site_entry "${s}" | jq -r '.runtime // "static"')"
-        res="$(pct_exec_script "${node}.mgmt.internal" "${v}" "${rt}" <"${WEBHOST_ROOT}/runtimes/_guest/site-baseline.sh" 2>/dev/null || true)"
+        res="$(pct_exec_script "$(webhost_node_host "${node}")" "${v}" "${rt}" <"${WEBHOST_ROOT}/runtimes/_guest/site-baseline.sh" 2>/dev/null || true)"
         jq -e 'type == "array"' <<<"${res}" >/dev/null 2>&1 || continue
         out="$(jq -c --arg s "${s}" --argjson r "${res}" --argjson t "$(date +%s)" '.sites[$s] = {checked: $t, checks: $r}' <<<"${out}")"
     done
@@ -492,7 +494,7 @@ portal_create() {
     [[ "${tpl}" =~ ^[a-z][a-z0-9-]*$ && -f "${tj}" ]] || { portal_reject "${id}" "${site}" "Unknown template ${tpl}."; return; }
     rt="$(jq -r .runtime "${tj}")"
     [[ "${domain}" =~ ${V_DOMAIN_RE} ]] || { portal_reject "${id}" "${site}" "${domain:0:80} is not a valid address."; return; }
-    if jq -e --arg d "${domain}" '[.sites[] | .public.domain] | index($d)' "${HM_DECL}" >/dev/null; then
+    if jq -e --arg d "${domain,,}" '[.sites[] | (.public.domain // empty), (.public.aliases // [])[] | ascii_downcase] | index($d)' "${HM_DECL}" >/dev/null; then
         portal_reject "${id}" "${site}" "${domain} is used by another site."; return
     fi
     addr="$(portal_address "${req}")"

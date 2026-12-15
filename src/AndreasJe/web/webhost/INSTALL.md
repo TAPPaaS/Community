@@ -142,7 +142,7 @@ or later: `webhost-manager site modify <site> --set size.memory=4096`.
 
 - **WordPress:** the admin password is generated for you: `webhost-manager site secret <site> --key ADMIN_PASSWORD`. `/wp-admin` and `/wp-login.php` are reachable only from your own zones.
 - **Media:** large files that do not belong in git: `webhost-manager media sync <site> <dir>`. They are served at `/media/`.
-- **Changes:** `webhost-manager site modify <site> --set size.memory=1024` (or `public.domain=…`, `public.zones=…`). `template` and `runtime` cannot change; create a new site instead.
+- **Changes:** `webhost-manager site modify <site> --set size.memory=1024` (or `public.domain=…`, `public.zones=…`, `public.aliases='["www.example.org"]'`). `template` and `runtime` cannot change; create a new site instead.
 
 ## Verification
 

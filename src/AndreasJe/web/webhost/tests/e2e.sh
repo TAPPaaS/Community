@@ -20,7 +20,9 @@ LOGS="${2:-$(mktemp -d)}"
 mkdir -p "${LOGS}"
 CFG=/home/tappaas/config
 # Sites have no SSH; core's pre-update readiness wait would otherwise take 300 s.
-BASE="$(jq -r '.tappaas.domain' "${CFG}/configuration.json")"
+# The same lookup as the module's own (lib/common.sh), so the tests use its names.
+BASE="$(WEBHOST_CONFIG_DIR="${CFG}" INSTANCE=webhost bash -c '. "$1/lib/common.sh" && webhost_base_domain' _ "${ROOT}")"
+[[ -n "${BASE}" ]] || { echo "no base domain: neither the webhost's environment nor the default one has domains.primary" >&2; exit 2; }
 PASS=0
 FAIL=0
 
@@ -47,7 +49,7 @@ loki_has() {
         --data-urlencode "query={host=\"$1\"} |= \"$2\"" --data-urlencode since=15m \
         | jq -e '.data.result | length > 0'
 }
-gone() { [[ "$1" =~ ^[0-9]+$ ]] && ! ssh -o BatchMode=yes "root@$(webhost_nodes | head -1).mgmt.internal" "pvesh get /cluster/resources --type vm --output-format json" \
+gone() { [[ "$1" =~ ^[0-9]+$ ]] && ! ssh -o BatchMode=yes "root@$(webhost_node_hosts | head -1)" "pvesh get /cluster/resources --type vm --output-format json" \
     | jq -e --argjson id "$1" 'any(.[]; .vmid == $id)' >/dev/null; }
 
 for s in e2e-static e2e-php; do

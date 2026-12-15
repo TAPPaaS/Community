@@ -58,6 +58,15 @@ validate_declaration() {
     v="$(jq -r '.public.domain // empty' "${f}")"
     if [[ -n "${v}" && ! "${v}" =~ ${V_DOMAIN_RE} ]]; then _vfail "public.domain: not a valid hostname ('${v}')"; rc=1; fi
     [[ -n "${v}" ]] || { _vfail "public.domain: required"; rc=1; }
+    if ! jq -e '(.public.aliases // []) | type == "array" and length <= 10 and (unique | length) == length and all(type == "string")' "${f}" >/dev/null 2>&1; then
+        _vfail "public.aliases: a list of at most 10 different host names"; rc=1
+    else
+        local a
+        while IFS= read -r a; do
+            [[ "${a}" =~ ${V_DOMAIN_RE} ]] || { _vfail "public.aliases: not a valid hostname ('${a}')"; rc=1; }
+            [[ "${a}" != "${v}" ]] || { _vfail "public.aliases: '${a}' is the site's own domain"; rc=1; }
+        done < <(jq -r '(.public.aliases // [])[]' "${f}")
+    fi
 
     v="$(jq -r '.environment // empty' "${f}")"
     if [[ -n "${v}" && ! "${v}" =~ ^[a-z][a-z0-9-]{0,30}$ ]]; then _vfail "environment: a TAPPaaS environment name (got '${v}')"; rc=1; fi

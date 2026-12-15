@@ -20,9 +20,9 @@ WEBHOST_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # A VMID is taken if pvesh or any instance config in config/ already has it.
 used_vmids() {
-    local n
-    for n in $(webhost_nodes); do
-        ssh "${WEBHOST_SSH_OPTS[@]}" "root@${n}.mgmt.internal" \
+    local h
+    for h in $(webhost_node_hosts); do
+        ssh "${WEBHOST_SSH_OPTS[@]}" "root@${h}" \
             "pvesh get /cluster/resources --type vm --output-format json" 2>/dev/null \
             | jq -r '.[].vmid' 2>/dev/null && return 0
     done
@@ -85,6 +85,13 @@ main() {
     [[ -z "$(jq -r '.diskSize // empty' <<<"${size}")" ]] || ov+=(--diskSize "$(jq -r '.diskSize' <<<"${size}")")
     [[ -z "$(jq -r '.public.tls // empty' "${dest}")" ]] || ov+=(--proxyTls "$(jq -r '.public.tls' "${dest}")")
     [[ -z "$(jq -r '.public.zones // empty' "${dest}")" ]] || ov+=(--proxyAllowedZones "$(jq -c '.public.zones' "${dest}")")
+    if [[ "$(jq -r '.public.aliases // [] | length' "${dest}")" != 0 ]]; then
+        # An older platform's proxy has no proxyAliases: say so, not an unknown option.
+        _fields="$(tappaas_schema_file 2>/dev/null || true)"
+        [[ ! -s "${_fields}" ]] || jq -e '.fields | has("proxyAliases")' "${_fields}" >/dev/null 2>&1 \
+            || { rm -f "${dest}"; die "public.aliases: this platform's proxy has no proxyAliases; update TAPPaaS or remove the aliases"; }
+        ov+=(--proxyAliases "$(jq -c '.public.aliases' "${dest}")")
+    fi
 
     # --instance keeps config/<site>.json; --environment records the environment on it (a suffix applies only without --instance).
     [[ -z "${env}" || "${env}" == "${defenv}" ]] || ov+=(--environment "${env}")

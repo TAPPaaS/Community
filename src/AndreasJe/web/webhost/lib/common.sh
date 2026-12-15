@@ -31,19 +31,83 @@ warn_check() {
 
 # ── Nodes and pct ────────────────────────────────────────────────────
 
-webhost_nodes() {
-    jq -r '."tappaas-nodes"[]?.hostname' "${WEBHOST_CONFIG_DIR}/configuration.json"
+# Core's node reader (the nodes' pvehost instances in config/; configuration.json,
+# which listed them before, is retired).
+_webhost_node_reader() {
+    declare -F tappaas_cluster_nodes_json >/dev/null && return 0
+    # shellcheck source=/dev/null
+    . "${TAPPAAS_BIN:-/home/tappaas/bin}/cluster-nodes.sh" 2>/dev/null || {
+        echo "webhost: cannot load core's node reader (${TAPPAAS_BIN:-/home/tappaas/bin}/cluster-nodes.sh)" >&2
+        return 1
+    }
 }
 
-# Prints the FQDN of the node webhost <vmid>, trying every configured node.
+# The node names.
+webhost_nodes() {
+    _webhost_node_reader || return 1
+    tappaas_cluster_nodes "${WEBHOST_CONFIG_DIR}"
+}
+
+# The address to SSH to for every node, as core gives it: the pvehost instance's
+# own address, else <name>.<TAPPAAS_MGMT_DOMAIN> (mgmt.internal).
+webhost_node_hosts() {
+    _webhost_node_reader || return 1
+    tappaas_cluster_nodes_json "${WEBHOST_CONFIG_DIR}" | jq -r '.[].address | select(. != "")'
+}
+
+# webhost_node_host <node name> — that node's address (as pvesh names it).
+webhost_node_host() {
+    local h=""
+    if _webhost_node_reader 2>/dev/null; then
+        h="$(tappaas_cluster_nodes_json "${WEBHOST_CONFIG_DIR}" | jq -r --arg n "$1" '.[] | select(.name == $n) | .address' 2>/dev/null)"
+    fi
+    printf '%s\n' "${h:-$1.${TAPPAAS_MGMT_DOMAIN:-mgmt.internal}}"
+}
+
+# webhost_core_has_aliases — whether the platform's proxy knows proxyAliases
+# (core's composed field schema); yes when that cannot be read.
+webhost_core_has_aliases() {
+    declare -F tappaas_schema_file >/dev/null || return 0
+    local f; f="$(tappaas_schema_file 2>/dev/null)" || return 0
+    [[ -s "${f}" ]] || return 0
+    jq -e '.fields | has("proxyAliases")' "${f}" >/dev/null 2>&1
+}
+
+# _webhost_env_domain <environment> — its primary domain, or nothing.
+_webhost_env_domain() {
+    [[ -n "${1:-}" ]] || return 0
+    jq -r '.domains.primary // empty' "${WEBHOST_CONFIG_DIR}/environments/$1.json" 2>/dev/null || true
+}
+
+# webhost_environment — the environment the webhost's own names live in: the
+# instance's environment when it has a public domain, else the site's default
+# one when that has. Prints nothing when neither has.
+webhost_environment() {
+    local env
+    for env in "$(jq -r '.environment // empty' "${WEBHOST_CONFIG_DIR}/${INSTANCE:-${NAME:-webhost}}.json" 2>/dev/null)"                "$(jq -r '.defaultEnvironment // empty' "${WEBHOST_CONFIG_DIR}/site.json" 2>/dev/null)"; do
+        [[ -n "$(_webhost_env_domain "${env}")" ]] && { printf '%s\n' "${env}"; return 0; }
+    done
+    return 0
+}
+
+# webhost_base_domain [environment] — that environment's primary domain; when it
+# is not given or has none, webhost_environment's. Prints nothing when there is none.
+webhost_base_domain() {
+    local d
+    d="$(_webhost_env_domain "${1:-}")"
+    [[ -n "${d}" ]] || d="$(_webhost_env_domain "$(webhost_environment)")"
+    [[ -z "${d}" ]] || printf '%s\n' "${d}"
+}
+
+# Prints the address of the node that holds <vmid>, trying every configured node.
 resolve_lxc_node() {
-    local vmid="$1" n out node
-    for n in $(webhost_nodes); do
-        out="$(ssh "${WEBHOST_SSH_OPTS[@]}" "root@${n}.mgmt.internal" \
+    local vmid="$1" h out node
+    for h in $(webhost_node_hosts); do
+        out="$(ssh "${WEBHOST_SSH_OPTS[@]}" "root@${h}" \
             "pvesh get /cluster/resources --type vm --output-format json" 2>/dev/null)" || continue
         node="$(jq -r --argjson id "${vmid}" '.[] | select(.vmid==$id) | .node' <<<"${out}" 2>/dev/null)"
         if [[ -n "${node}" ]]; then
-            printf '%s.mgmt.internal\n' "${node}"
+            webhost_node_host "${node}"
             return 0
         fi
     done
