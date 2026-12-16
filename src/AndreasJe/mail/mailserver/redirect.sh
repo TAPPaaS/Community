@@ -63,11 +63,11 @@ set -euo pipefail
 r=\$(sudo mktemp ${TABLES}/.redirect.XXXXXX); t=\$(sudo mktemp ${TABLES}/.transport.XXXXXX)
 sudo awk -v a='${acct}@${DOMAIN}' '\$1 != a' ${TABLES}/redirect | sudo tee "\$r" >/dev/null
 # A host stays in the transport while another redirect still uses it.
-keep=\$(awk '{split(\$2, p, "@"); print p[2]}' "\$r" | sort -u | tr '\n' ' ')
+keep=\$(sudo awk '{split(\$2, p, "@"); print p[2]}' "\$r" | sort -u | tr '\n' ' ')
 sudo awk -v keep=" \$keep " 'index(keep, " " \$1 " ") > 0' ${TABLES}/transport | sudo tee "\$t" >/dev/null
 if [ -n '${host}' ]; then
     printf '%s %s\n' '${acct}@${DOMAIN}' '${acct}@${host}' | sudo tee -a "\$r" >/dev/null
-    grep -q '^${host} ' "\$t" 2>/dev/null && sudo sed -i '/^${host} /d' "\$t"
+    sudo grep -q '^${host} ' "\$t" 2>/dev/null && sudo sed -i '/^${host} /d' "\$t"
     printf '%s redirect:[%s]:%s\n' '${host}' '${host}' '${port}' | sudo tee -a "\$t" >/dev/null
 fi
 sudo chmod 644 "\$r" "\$t"
