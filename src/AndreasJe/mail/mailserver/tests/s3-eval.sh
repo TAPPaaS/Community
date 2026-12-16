@@ -50,7 +50,8 @@ eval_same() {
     prepare "${name}-a" "$2"; prepare "${name}-b" "$3"
     a="$(nix_eval "${name}-a" config.system.build.toplevel.drvPath)" || { echo "  ✗ ${name}"; tail -5 <<<"${a}" | sed 's/^/    /'; return 1; }
     b="$(nix_eval "${name}-b" config.system.build.toplevel.drvPath)" || { echo "  ✗ ${name}"; tail -5 <<<"${b}" | sed 's/^/    /'; return 1; }
-    if [[ "${a}" == "${b}" ]]; then echo "  ✓ ${name}"; else echo "  ✗ ${name}: the two settings build different systems"; return 1; fi
+    # The derivation path is the last line; warnings above it name each case's own file.
+    if [[ "$(tail -1 <<<"${a}")" == "$(tail -1 <<<"${b}")" ]]; then echo "  ✓ ${name}"; else echo "  ✗ ${name}: the two settings build different systems"; return 1; fi
 }
 
 # eval_value <name> <json> <attribute> <expected JSON>: one value of the system, compared
@@ -155,6 +156,6 @@ eval_value redirects-delivery "${RD}" config.services.postfix.settings.main.virt
     '["hash:/etc/postfix/virtual","ldap:/run/postfix/ldap-mail-aliases.cf","texthash:/var/lib/mail-redirects/redirect"]' || rc=1
 eval_contains redirects-transport "${RD}" 'builtins.toJSON c.services.postfix.settings.main.transport_maps' \
     'texthash:/var/lib/mail-redirects/transport' || rc=1
-eval_value redirects-transport-tls "${RD}" config.services.postfix.masterConfig.redirect.args \
+eval_value redirects-transport-tls "${RD}" config.services.postfix.settings.master.redirect.args \
     '["-o","smtp_tls_security_level=may","-o","smtp_tls_policy_maps="]' || rc=1
 exit ${rc}

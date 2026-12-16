@@ -232,7 +232,7 @@ in
   # mailRedirects: the transport the redirects use. The hosts are inside the site and
   # have no public TLS policy to look up (the DANE / MTA-STS one is for the internet):
   # TLS when offered, never required.
-  services.postfix.masterConfig.redirect = lib.mkIf mailRedirects {
+  services.postfix.settings.master.redirect = lib.mkIf mailRedirects {
     type = "unix";
     command = "smtp";
     args = [ "-o" "smtp_tls_security_level=may" "-o" "smtp_tls_policy_maps=" ];
