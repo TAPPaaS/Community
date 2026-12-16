@@ -108,6 +108,14 @@ let
   # simple-nixos-mailserver, then the alias map (an alias's owners are its members).
   senderLoginMaps = "hash:/etc/postfix/vaccounts,ldap:/run/postfix/ldap-sender-login-map.cf,ldap:${aliasMap}";
 
+  # Redirects (SPEC.md, Redirects). With mailRedirects, an address's mail goes on by
+  # SMTP to another host instead of to its mailbox: two lookup tables that
+  # ./redirect.sh writes (redirect: address -> local@<host>; transport: <host> ->
+  # smtp:[<host>]:<port>). Postfix reads them on a reload, without a module update;
+  # the files start empty. Unset or false, nothing changes.
+  mailRedirects = (cfg.mailRedirects or false) == true;
+  redirectDir = "/var/lib/mail-redirects";
+
   # Throwaway addresses: <user>+<anything>@<domain> reaches <user>'s mailbox (Postfix and
   # Dovecot's recipient delimiter). recipientDelimiter "+-" also takes <user>-<anything>,
   # for forms that refuse a "+".
@@ -206,8 +214,12 @@ in
     bounce_queue_lifetime = "2d";
     mime_header_checks = "pcre:${blockedAttachments}";
     smtpd_helo_required = true;
-    # mailAliases: after simple-nixos-mailserver's own alias tables.
-    virtual_alias_maps = lib.mkIf mailAliases (lib.mkAfter [ "ldap:${aliasMap}" ]);
+    # mailAliases: after simple-nixos-mailserver's own alias tables; mailRedirects last.
+    virtual_alias_maps = lib.mkMerge [
+      (lib.mkIf mailAliases (lib.mkAfter [ "ldap:${aliasMap}" ]))
+      (lib.mkIf mailRedirects (lib.mkAfter [ "texthash:${redirectDir}/redirect" ]))
+    ];
+    transport_maps = lib.mkIf mailRedirects (lib.mkAfter [ "texthash:${redirectDir}/transport" ]);
   } // lib.optionalAttrs smtpLimits {
     # Per client address and minute: slows guessing and floods without
     # touching a normal sender. smtpLimits = false lifts them.
@@ -215,6 +227,15 @@ in
     smtpd_client_connection_rate_limit = 60;
     smtpd_client_message_rate_limit = 120;
     smtpd_client_auth_rate_limit = 20;
+  };
+
+  # mailRedirects: the transport the redirects use. The hosts are inside the site and
+  # have no public TLS policy to look up (the DANE / MTA-STS one is for the internet):
+  # TLS when offered, never required.
+  services.postfix.masterConfig.redirect = lib.mkIf mailRedirects {
+    type = "unix";
+    command = "smtp";
+    args = [ "-o" "smtp_tls_security_level=may" "-o" "smtp_tls_policy_maps=" ];
   };
 
   # A logged-in user's sending is capped: a stolen app password sends one
@@ -356,6 +377,11 @@ in
   systemd.tmpfiles.rules = lib.optionals webmail [
     "d /var/lib/mail-webmail 0750 root dovecot2 -"
     "f ${webmailMasters} 0640 root dovecot2 -"
+  ] ++ lib.optionals mailRedirects [
+    # mailRedirects: the two tables exist (empty) before Postfix starts.
+    "d ${redirectDir} 0755 root root -"
+    "f ${redirectDir}/redirect 0644 root root -"
+    "f ${redirectDir}/transport 0644 root root -"
   ];
 
   # Real domain: DNS-01 only (CAA allows nothing else). The credential is limited to the

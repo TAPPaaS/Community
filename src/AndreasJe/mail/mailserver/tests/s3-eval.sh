@@ -146,4 +146,15 @@ eval_value plus-addressing-dovecot "${TWO}" config.services.dovecot2.settings.re
 eval_same recipient-delimiter-plus-is-default "${TWO}" "${TWO%\}},\"recipientDelimiter\":\"+\"}" || rc=1
 eval_value recipient-delimiter-dash "${TWO%\}},\"recipientDelimiter\":\"+-\"}" config.services.postfix.settings.main.recipient_delimiter '"+-"' || rc=1
 eval_refused recipient-delimiter-malformed "${TWO%\}},\"recipientDelimiter\":\".\"}" 'recipientDelimiter:' || rc=1
+# Redirects (mailRedirects): unset or false, the system is the same; on, the two
+# tables follow the alias map, and the redirect transport skips the internet's TLS policy.
+RD="${AL%\}},\"mailRedirects\":true}"
+eval_case redirects "${RD}" || rc=1
+eval_same redirects-unset-is-false "${AL}" "${AL%\}},\"mailRedirects\":false}" || rc=1
+eval_value redirects-delivery "${RD}" config.services.postfix.settings.main.virtual_alias_maps \
+    '["hash:/etc/postfix/virtual","ldap:/run/postfix/ldap-mail-aliases.cf","texthash:/var/lib/mail-redirects/redirect"]' || rc=1
+eval_contains redirects-transport "${RD}" 'builtins.toJSON c.services.postfix.settings.main.transport_maps' \
+    'texthash:/var/lib/mail-redirects/transport' || rc=1
+eval_value redirects-transport-tls "${RD}" config.services.postfix.masterConfig.redirect.args \
+    '["-o","smtp_tls_security_level=may","-o","smtp_tls_policy_maps="]' || rc=1
 exit ${rc}

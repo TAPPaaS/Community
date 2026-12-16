@@ -22,6 +22,12 @@
       "default": false,
       "example": true
     },
+    "mailRedirects": {
+      "description": "Lets another module's service send one address's mail on to its own host by SMTP, instead of to a mailbox (./redirect.sh; e.g. a forge's security intake). true: two lookup tables on the VM, empty until a redirect is set; a redirect is set and removed without a module update. false (default) changes nothing.",
+      "type": "boolean",
+      "default": false,
+      "example": true
+    },
     "recipientDelimiter": {
       "description": "What separates a throwaway suffix from the username: '+' (default) delivers jane+shop@<domain> to jane, filed in a folder 'shop'. '+-' also delivers jane-shop@<domain>, for forms that refuse a '+'; then every jane-...@ address reaches jane.",
       "type": "string",
