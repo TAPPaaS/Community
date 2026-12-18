@@ -29,7 +29,8 @@ CODE="$(remote "curl -s -o /dev/null --max-time 10 -w '%{http_code}' http://loca
 
 PINNED="$(grep -o 'ghcr.io/olivierlambert/calrs:[^"]*' "${SCRIPT_DIR}/calrs.nix" | head -1)"
 RUNNING="$(remote "sudo podman inspect calrs --format '{{.ImageName}}'")"
-[[ -n "${PINNED}" && "${RUNNING}" == "${PINNED}" ]] && pass "the container runs the pinned image (${PINNED%%@*})" \
+# podman drops the tag from a digest-pinned image name, so compare the digest only.
+[[ "${PINNED}" == *@sha256:* && "${RUNNING}" == *"${PINNED##*@}" ]] && pass "the container runs the pinned image (${PINNED%%@*})" \
     || fail "the container runs ${RUNNING:-nothing}, calrs.nix pins ${PINNED:-nothing}"
 
 [[ "$(remote "stat -c '%U %a' /var/lib/calrs")" == "calrs 700" ]] && pass "/var/lib/calrs belongs to calrs and is closed to others" \

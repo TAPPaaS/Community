@@ -22,16 +22,18 @@ answers() { vm "curl -s -o /dev/null --max-time 5 -w '%{http_code}' http://local
 
 PINNED="$(grep -o 'ghcr.io/olivierlambert/calrs:[^"]*' "${SCRIPT_DIR}/calrs.nix" | head -1)"
 [[ -n "${PINNED}" ]] || { error "no calrs image pin found in ${SCRIPT_DIR}/calrs.nix"; exit 1; }
+# podman drops the tag from a digest-pinned image name, so compare the digest only.
+DIGEST="${PINNED##*@}"
 RUNNING="$(vm "sudo podman inspect calrs --format '{{.ImageName}}'" 2>/dev/null || true)"
 
 # Taking a new image restarts the container: bookings stop for a moment. That is
 # a disruption (ADR-020 D8): taken only when authorized.
-if [[ -n "${RUNNING}" && "${RUNNING}" != "${PINNED}" ]]; then
+if [[ -n "${RUNNING}" && "${RUNNING}" != *"${DIGEST}" ]]; then
     if [[ "${TAPPAAS_ALLOW_DISRUPTION:-0}" == "1" ]]; then
         vm "sudo systemctl restart ${UNIT}"
         info "  ${GN}✓${CL} calrs restarted on the pinned image"
     else
-        echo "DEFERRED: ${VMNAME} restart to the pinned calrs image (running ${RUNNING##*:}) — needs --allow-disruption"
+        echo "DEFERRED: ${VMNAME} restart to the pinned calrs image (running ${RUNNING##*@}) — needs --allow-disruption"
         exit 0
     fi
 fi
@@ -44,6 +46,6 @@ for _i in $(seq 1 24); do
 done
 info "  ${GN}✓${CL} calrs answers on ${HOST}:3000 (image ${PINNED%%@*})"
 
-URL="$(vm "jq -r '(.config.\"network:proxy\".proxyDomain // .proxyDomain // empty)' /etc/nixos/calrs.json" 2>/dev/null || true)"
+URL="$(jq -r '(.config."network:proxy".proxyDomain // .proxyDomain // empty)' <<<"${JSON}")"
 if [[ -n "${URL}" ]]; then URL="https://${URL}"; else URL="http://${HOST}:3000"; fi
 install_note "  Open ${URL}. The first account you register becomes the admin: do that first."
