@@ -79,6 +79,38 @@ in
     ];
   };
 
+  # Sign-in with the site's Authentik (identity:identity). The platform writes
+  # OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and OIDC_DISCOVERY_URI to /etc/secrets/calrs.env;
+  # calrs keeps its OIDC settings in its database, so this unit copies them in.
+  # `calrs config oidc` without flags reads the four answers from stdin, so the
+  # secret never appears in a process argument. printf is a shell builtin.
+  systemd.services.calrs-configure-oidc = {
+    description = "Register the Authentik OIDC provider in calrs";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "podman-calrs.service" ];
+    requires = [ "podman-calrs.service" ];
+    unitConfig.ConditionPathExists = "/etc/secrets/calrs.env";
+    path = [ pkgs.curl pkgs.podman ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      EnvironmentFile = "/etc/secrets/calrs.env";
+    };
+    script = ''
+      set -euo pipefail
+      for _ in $(seq 1 30); do
+        curl -s -o /dev/null --max-time 5 http://127.0.0.1:${toString port}/ && break
+        sleep 2
+      done
+      # The issuer is the discovery address without its well-known suffix.
+      issuer="''${OIDC_DISCOVERY_URI%.well-known/openid-configuration}"
+      printf '%s\n%s\n%s\ny\n' "$issuer" "$OIDC_CLIENT_ID" "$OIDC_CLIENT_SECRET" \
+        | podman exec -i calrs calrs config oidc >/dev/null
+      podman exec calrs calrs config show | grep -A1 '^OIDC:' | grep -q '✓'
+      echo "calrs: OIDC enabled for $issuer"
+    '';
+  };
+
   # Do not change after the first install; see `man configuration.nix`.
   system.stateVersion = "25.05";
 }
