@@ -35,6 +35,54 @@
           "ref": "pkg:nix/redis@8.8.4"
         }
       ]
+    },
+    {
+      "id": "CVE-2026-136270",
+      "analysis": {
+        "state": "not_affected",
+        "detail": "needs a local user who can set the environment of a program (and, for setuid, run it); TAPPaaS systems have no untrusted local users, only the administrator",
+        "justification": "requires_environment"
+      },
+      "affects": [
+        {
+          "ref": "pkg:nix/glibc@2.42-103"
+        },
+        {
+          "ref": "pkg:deb/debian/libc-bin@2.41-12%2Bdeb13u5"
+        },
+        {
+          "ref": "pkg:deb/debian/libc6@2.41-12%2Bdeb13u5"
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-150246",
+      "analysis": {
+        "state": "not_affected",
+        "detail": "needs a privileged process that passes an attacker's string to usermod (as AccountsService does); no account management runs here",
+        "justification": "code_not_reachable"
+      },
+      "affects": [
+        {
+          "ref": "pkg:deb/debian/login.defs@4.17.4-2%2Bdeb13u1"
+        },
+        {
+          "ref": "pkg:deb/debian/passwd@4.17.4-2%2Bdeb13u1"
+        }
+      ]
+    },
+    {
+      "id": "CVE-2026-97050",
+      "analysis": {
+        "state": "not_affected",
+        "detail": "the authentik LDAP outpost decodes JSON only from the authentik server it belongs to, never from LDAP clients",
+        "justification": "code_not_reachable"
+      },
+      "affects": [
+        {
+          "ref": "pkg:golang/stdlib@v1.27.4"
+        }
+      ]
     }
   ]
 }
