@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 #
-# TAPPaaS Template VM update
-#
-# Update VM and applies module specific updates
+# calrs update: wait until calrs answers, and bring the container to the image
+# pinned in calrs.nix. Cheap and idempotent: when nothing changed it restarts nothing.
 #
 # Usage: ./update.sh <vmname>
-# Example: ./update.sh template
-#
 
 set -euo pipefail
 
@@ -14,25 +11,39 @@ set -euo pipefail
 . "${TAPPAAS_BIN:-/home/tappaas/bin}/common-install-routines.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VMNAME="$(get_config_value 'vmname' "${1:-calrs}")"
+ZONE0NAME="$(get_config_value 'zone0' 'srvWork')"
+HOST="${VMNAME}.${ZONE0NAME}.internal"
+UNIT="podman-calrs.service"
+SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 -o BatchMode=yes)
+vm() { ssh "${SSH_OPTS[@]}" "tappaas@${HOST}" "$@"; }
+# 2xx or 3xx: the page answers (the front page may redirect to the sign-in).
+answers() { vm "curl -s -o /dev/null --max-time 5 -w '%{http_code}' http://localhost:3000/" 2>/dev/null | grep -q '^[23]'; }
 
-# Get imageType to determine post-install steps
-VMNAME="$(get_config_value 'vmname' "$1")"
-VMID="$(get_config_value 'vmid')"
-NODE="$(get_config_value 'node' "$(get_node_hostname 0)")"
-ZONE0NAME="$(get_config_value 'zone0' 'mgmt')"
-HANODE="$(get_config_value 'HANode' "$(get_default_ha_node "$NODE")")"
+PINNED="$(grep -o 'ghcr.io/olivierlambert/calrs:[^"]*' "${SCRIPT_DIR}/calrs.nix" | head -1)"
+[[ -n "${PINNED}" ]] || { error "no calrs image pin found in ${SCRIPT_DIR}/calrs.nix"; exit 1; }
+RUNNING="$(vm "sudo podman inspect calrs --format '{{.ImageName}}'" 2>/dev/null || true)"
 
-# ── REPLACE THE WARNING BELOW WITH THIS MODULE'S OWN UPDATE STEPS ────────
-# Everything that must be true after every update, done idempotently
-# (ADR-020): the package version, the rendered configuration, the service
-# restart. Delete the warning when you write them — while it is here, this
-# module takes nothing forward on an update.
-# ─────────────────────────────────────────────────────────────────────────
+# Taking a new image restarts the container: bookings stop for a moment. That is
+# a disruption (ADR-020 D8): taken only when authorized.
+if [[ -n "${RUNNING}" && "${RUNNING}" != "${PINNED}" ]]; then
+    if [[ "${TAPPAAS_ALLOW_DISRUPTION:-0}" == "1" ]]; then
+        vm "sudo systemctl restart ${UNIT}"
+        info "  ${GN}✓${CL} calrs restarted on the pinned image"
+    else
+        echo "DEFERRED: ${VMNAME} restart to the pinned calrs image (running ${RUNNING##*:}) — needs --allow-disruption"
+        exit 0
+    fi
+fi
 
-warn "update.sh has not been implemented for this module — it is a template stub, so nothing module-specific was updated. Please contact the module's developer."
+debug "  calrs: waiting for the page on ${HOST}:3000"
+for _i in $(seq 1 24); do
+    answers && break
+    [[ ${_i} -eq 24 ]] && { warn "  calrs did not answer within 2 minutes — see journalctl -u ${UNIT} on the VM"; exit 0; }
+    sleep 5
+done
+info "  ${GN}✓${CL} calrs answers on ${HOST}:3000 (image ${PINNED%%@*})"
 
-# Output (DEVELOP.md, "Output"): one ✓ line per thing this update established
-# or checked; the steps at debug; where the module is and how to use it with
-# install_note, which shows it on the first install only.
-debug "  ${VMNAME} (VMID ${VMID}) on ${NODE}${HANODE:+, HA ${HANODE}}, zone ${ZONE0NAME}"
-install_note "  ${VMNAME} runs on ${NODE}, zone ${ZONE0NAME}: ${VMNAME}.${ZONE0NAME}.internal"
+URL="$(vm "jq -r '(.config.\"network:proxy\".proxyDomain // .proxyDomain // empty)' /etc/nixos/calrs.json" 2>/dev/null || true)"
+if [[ -n "${URL}" ]]; then URL="https://${URL}"; else URL="http://${HOST}:3000"; fi
+install_note "  Open ${URL}. The first account you register becomes the admin: do that first."

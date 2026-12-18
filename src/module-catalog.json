@@ -207,6 +207,15 @@
             "stack": "collaboration",
             "category": "email",
             "status": "Development"
+        },
+        {
+            "moduleName": "calrs",
+            "repo": "community",
+            "moduleJson": "src/ErikDaniel007/collaboration/calrs/calrs.json",
+            "vmid": 355,
+            "stack": "collaboration",
+            "category": "scheduling",
+            "status": "Development"
         }
     ],
     "foundationModules": [],

@@ -8,12 +8,13 @@ A self-hosted booking page. A guest opens your public link, picks a free slot, a
 
 | Capability | Access from | How |
 |------------|-------------|-----|
-| Public booking pages, one per event type | internet | `https://<proxyDomain>/` through the platform proxy |
+| Booking pages, one per event type | home, work, mgmt, netbird | `https://<proxyDomain>/` through the platform proxy |
 | Admin and dashboard | home, work, mgmt, netbird | sign in with the site's identity provider (OIDC) |
 | Busy-time check over several calendars | the admin UI | CalDAV and Microsoft 365 (Graph), set up per calendar |
 
 ## What is not included
 
+- Public access from the internet. The proxy allows internal zones only for now; adding `internet` to `proxyAllowedZones` makes the booking pages public.
 - A unique video room per booking. Event types carry a static link (Teams, Zoom).
 - Outgoing mail. SMTP is not set up by this module yet.
 - Proton calendars. Proton has no CalDAV.
