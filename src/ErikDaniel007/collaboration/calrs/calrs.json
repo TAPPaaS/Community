@@ -1,0 +1,77 @@
+{
+  "description": "calrs — a self-hosted booking page: guests pick a free slot, calrs checks your calendars for busy time and sends the invite. Sign-in for the admin side with the site's Authentik.",
+  "displayName": "calrs",
+  "kind": "vm",
+  "version": "0.1.0",
+  "stack": "collaboration",
+  "appVersion": "2.0.0",
+  "releaseDate": "2026-11-20",
+  "maintainer": "@ErikDaniel007",
+  "status": "Development",
+  "vmname": "calrs",
+  "vmid": 355,
+  "zone0": "srvWork",
+  "vmtag": "TAPPaaS,App,Booking",
+  "dependsOn": [
+    "cluster:vm",
+    "templates:nixos",
+    "backup:vm",
+    "network:proxy",
+    "network:rules",
+    "identity:identity"
+  ],
+  "integratesWith": [
+    "logging:logs"
+  ],
+  "provides": [],
+  "identity": {
+    "launchPath": "/auth/oidc/login",
+    "oidcRedirectPaths": [
+      "/auth/oidc/callback"
+    ],
+    "scopes": [
+      "openid",
+      "email",
+      "profile"
+    ]
+  },
+  "config": {
+    "cluster:vm": {
+      "cores": 1,
+      "memory": 1024,
+      "diskSize": "8G",
+      "thinDisk": true,
+      "storage": "tanka1",
+      "imageType": "clone",
+      "image": "8080",
+      "bridge0": "lan"
+    },
+    "network:proxy": {
+      "proxyPort": 3000,
+      "proxyAllowedZones": [
+        "home",
+        "work",
+        "mgmt",
+        "netbird",
+        "internet"
+      ]
+    }
+  },
+  "ports": [
+    {
+      "port": 3000,
+      "protocol": "TCP",
+      "description": "calrs: the booking pages, the admin UI and the OIDC callback"
+    }
+  ],
+  "ingress": [
+    {
+      "from": "dmz",
+      "ports": [
+        3000
+      ],
+      "protocol": "TCP",
+      "description": "Caddy reverse proxy forwards HTTPS traffic to calrs"
+    }
+  ]
+}
