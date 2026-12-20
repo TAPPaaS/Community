@@ -13,7 +13,11 @@ ck() { if [[ "$2" == "$3" ]]; then echo "  ✓ $1"; PASS=$((PASS + 1)); else ech
 has() { grep -q -- "$1" <<<"$2" && echo yes || echo no; }
 
 T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
-export UOS_CRED="${T}/cred.txt" UOS_PLUGIN="${T}/plugin.sh" STUB_STATE="${T}/settings.json" STUB_PUTS="${T}/puts"
+# Nothing of the site: no name lookup (on cicd unifi-os.mgmt.internal resolves),
+# no deployed config, no shared login session.
+export UOS_CRED="${T}/cred.txt" UOS_PLUGIN="${T}/plugin.sh" STUB_STATE="${T}/settings.json" STUB_PUTS="${T}/puts" \
+       UOS_GETENT=false CONFIG_DIR="${T}/config"
+unset UNIFI_SESSION
 # The stub controller: GET /rest/setting is the state file; PUT /rest/setting/<key>/<id>
 # merges the body into that setting, unless STUB_REFUSE names the key.
 cat > "${UOS_PLUGIN}" <<'EOF'
@@ -78,6 +82,16 @@ ck "--check now: rc 0" "0" "$(bash "${S}" --check --syslog-ip 10.0.0.81 >/dev/nu
 rm -f "${STUB_PUTS}"
 bash "${S}" --syslog-ip 10.0.0.82 >/dev/null 2>&1
 ck "a new VM address: only rsyslogd is written" "PUT /rest/setting/rsyslogd/r1 \"10.0.0.82\"" "$(cat "${STUB_PUTS}") $(field rsyslogd ip)"
+
+fresh
+cat > "${T}/getent" <<'EOF'
+#!/usr/bin/env bash
+[[ "$2" == "uos-lab.mgmt.internal" ]] && echo "10.0.0.90 STREAM $2"
+EOF
+chmod +x "${T}/getent"
+mkdir -p "${CONFIG_DIR}"; echo '{"vmname": "uos-lab"}' > "${CONFIG_DIR}/unifi-os-lab.json"
+UOS_GETENT="${T}/getent" bash "${S}" --instance unifi-os-lab >/dev/null 2>&1
+ck "no --syslog-ip: the instance VM's mgmt address" '"10.0.0.90"' "$(field rsyslogd ip)"
 
 fresh
 out="$(STUB_REFUSE=mgmt bash "${S}" 2>&1)"; rc=$?

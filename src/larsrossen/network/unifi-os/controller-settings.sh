@@ -25,17 +25,19 @@
 # Exit: 0 as wanted (or set now, or no credentials yet); 1 differs or could not be set.
 #
 # UOS_CRED names the credentials file; UOS_PLUGIN the controller logic
-# (controller/unifi-controller/unifi.sh), which the offline tests replace.
+# (controller/unifi-controller/unifi.sh) and UOS_GETENT the name lookup, which
+# the offline tests replace.
 
 set -uo pipefail
 if [[ -f /home/tappaas/bin/common-install-routines.sh ]]; then
     # shellcheck source=/dev/null
     . /home/tappaas/bin/common-install-routines.sh
 fi
-command -v info >/dev/null 2>&1 || info() { echo "$*"; }
-command -v warn >/dev/null 2>&1 || warn() { echo "[Warning] $*" >&2; }
-command -v error >/dev/null 2>&1 || error() { echo "[Error] $*" >&2; }
-command -v debug >/dev/null 2>&1 || debug() { :; }
+# Fallbacks by function name: `command -v info` finds GNU info on NixOS.
+declare -F info >/dev/null || info() { echo "$*"; }
+declare -F warn >/dev/null || warn() { echo "[Warning] $*" >&2; }
+declare -F error >/dev/null || error() { echo "[Error] $*" >&2; }
+declare -F debug >/dev/null || debug() { :; }
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 CHECK=0; SYSLOG_IP=""; INSTANCE="unifi-os"
@@ -44,7 +46,7 @@ while [[ $# -gt 0 ]]; do
         --check) CHECK=1; shift ;;
         --syslog-ip) SYSLOG_IP="${2:-}"; shift 2 ;;
         --instance) INSTANCE="${2:-}"; shift 2 ;;
-        -h|--help) sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) error "controller-settings.sh: unknown argument: $1"; exit 1 ;;
     esac
 done
@@ -61,7 +63,7 @@ fi
 
 if [[ -z "${SYSLOG_IP}" ]]; then
     vmname="$(jq -r '.vmname // empty' "${CONFIG_DIR:-/home/tappaas/config}/${INSTANCE}.json" 2>/dev/null)"
-    SYSLOG_IP="$(getent ahostsv4 "${vmname:-${INSTANCE}}.mgmt.internal" 2>/dev/null | awk 'NR == 1 { print $1 }')"
+    SYSLOG_IP="$("${UOS_GETENT:-getent}" ahostsv4 "${vmname:-${INSTANCE}}.mgmt.internal" 2>/dev/null | awk 'NR == 1 { print $1 }')"
 fi
 
 # The settings TAPPaaS keeps: {"<setting key>": {<field>: <value>, ...}}.
