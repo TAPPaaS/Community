@@ -46,7 +46,7 @@ INSTALL.md                   manual HA steps + the Matter-over-Thread cross-zone
 ## Deploy
 
 ```bash
-install-module.sh smlight        # places the device + firewall, runs scriptable HA prep
+module-manager module add smlight   # places the device + firewall, runs scriptable HA prep
 ```
 Then add the `smlight:*` entries to `hass`'s `dependsOn` (or install/modify `hass`
 so it depends on them) to open the consumer pinholes. See **INSTALL.md**.

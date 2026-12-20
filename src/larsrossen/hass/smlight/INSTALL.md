@@ -17,7 +17,7 @@ hand in the SLZB web UI and in Home Assistant.
 ## Install
 
 ```bash
-install-module.sh smlight
+module-manager module add smlight
 ```
 
 This places the SMLIGHT as a host in `iotCloud`, applies the `home → :80` ingress

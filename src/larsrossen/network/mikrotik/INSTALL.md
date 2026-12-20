@@ -23,7 +23,7 @@ release's nixpkgs), links it into `~/bin` and records it in `config/control-plan
 ## 3. Each switch
 
 ```bash
-/home/tappaas/Community/src/larsrossen/network/mikrotik/setup-credentials.sh crs-a --ip 10.0.0.5
+"$(jq -r .moduleSource ~/config/mikrotik.json)/setup-credentials.sh" crs-a --ip 10.0.0.5
 # prompts for the RouterOS user and password, checks the login, stores
 # ~/.mikrotik-credentials/crs-a.txt (chmod 600) and adds crs-a to switch-manager
 switch-manager interrogate

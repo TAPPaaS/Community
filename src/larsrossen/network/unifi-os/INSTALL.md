@@ -14,8 +14,7 @@ Primary audience: TAPPaaS admin. Steps the scripts cannot automate.
 ## Install
 
 ```bash
-cd /home/tappaas/Community/src/larsrossen/network/unifi-os
-install-module.sh unifi-os
+module-manager module add unifi-os
 ```
 
 This automatically:
@@ -28,7 +27,7 @@ This automatically:
   `/home/tappaas/.unifi-os-credentials.txt` (chmod 600) — to be filled in post-install.
 
 To pin a different UniFi OS Server version, override before install:
-`UOS_VERSION=… UOS_URL=… UOS_MD5=… install-module.sh unifi-os` (amd64 from
+`UOS_VERSION=… UOS_URL=… UOS_MD5=… module-manager module add unifi-os` (amd64 from
 <https://ui.com/download/software/unifi-os-server>).
 
 ## Post-install (manual — required)
@@ -47,7 +46,7 @@ UniFi OS Server has **no default credentials**; the admin account is created int
    validate and store the credentials of the local-admin account you created in step 1:
 
    ```bash
-   /home/tappaas/Community/src/larsrossen/network/unifi-os/setup-credentials.sh
+   "$(jq -r .moduleSource ~/config/unifi-os.json)/setup-credentials.sh"
    # prompts for the local-admin username + password (password hidden), validates them
    # via /api/auth/login, and writes url/username/password to
    # /home/tappaas/.unifi-os-credentials.txt (chmod 600), then registers this instance
@@ -81,7 +80,7 @@ UniFi OS Server has **no default credentials**; the admin account is created int
 ## Verification
 
 ```bash
-test-module.sh unifi-os
+module-manager module test unifi-os
 ```
 
 Manual checks:
@@ -106,16 +105,16 @@ container + web app. `systemctl status uosserver` on the VM; retry `:11443`.
 
 **Friendly name unreachable**
 Confirm you are in `mgmt`/`home`/`work` (others get 403 by design). Check the Caddy route:
-`network:proxy test-service.sh unifi-os`. Re-apply with `install-module.sh unifi-os --force`.
+`network:proxy test-service.sh unifi-os`. Re-apply with `module-manager module update unifi-os`.
 
 **Friendly name loads a blank page (valid cert, no UI)**
 The UniFi OS console SPA rides a WebSocket; behind a TLS reverse proxy Caddy must talk HTTP/1.1
 to the upstream or the WebSocket returns 500 and the page stays blank (#339). This module sets
 `proxyUpstreamHttp1: true`, which `network:proxy` passes as `caddy-manager --upstream-http1`
 (os-caddy `HttpVersion=http1`). If you see a blank page, verify the handler has HTTP Version =
-HTTP/1.1 and re-apply: `install-module.sh unifi-os --force`. (Requires an `opnsense-controller`
+HTTP/1.1 and re-apply: `module-manager module update unifi-os`. (Requires an `opnsense-controller`
 new enough to have `--upstream-http1`.) The direct console `https://<vm-ip>:11443` always works.
 
 **Re-run / upgrade**
-`install-module.sh unifi-os --force` is idempotent (skips the install if the version marker
+`module-manager module update unifi-os` is idempotent (skips the install if the version marker
 `/etc/tappaas-unifi-os.version` already matches; a newer pin upgrades in place).

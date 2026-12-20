@@ -223,7 +223,7 @@ else
     warn "UniFi OS Server installed but the console did not answer yet — it may still be starting."
 fi
 SETUP_SCRIPT="$(get_module_dir "${MODULE}" 2>/dev/null || true)/setup-credentials.sh"
-[[ -f "${SETUP_SCRIPT}" ]] || SETUP_SCRIPT="/home/tappaas/Community/src/larsrossen/network/unifi-os/setup-credentials.sh"
+[[ -f "${SETUP_SCRIPT}" ]] || SETUP_SCRIPT="${SCRIPT_DIR}/setup-credentials.sh"
 echo ""
 info "${BOLD}═══ Next steps (manual — UniFi OS has no default login) ═══${CL}"
 info "  ${BOLD}1)${CL} Open ${BOLD}${UOS_API_URL}${CL} (direct: https://${IP}:11443) and complete first-run"
