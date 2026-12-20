@@ -6,6 +6,7 @@
   "releaseDate": "2026-06-14",
   "maintainer": "@larsrossen",
   "status": "Development",
+  "tier": "app",
   "vmname": "unifi-os",
   "vmid": 811,
   "vmtag": "TAPPaaS,Community,Network,Mgmt",
