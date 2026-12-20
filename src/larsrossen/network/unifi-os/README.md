@@ -65,12 +65,14 @@ in the UniFi UI. `controller-settings.sh --check` reports it; the module test ru
 
 Switch and AP events (restarts, PoE changes, spanning-tree transitions, link state) leave the
 devices as syslog. The module points the controller's remote logging (`rsyslogd`) at its own
-VM on **UDP 514**, where rsyslog passes each line into the VM's journal tagged `unifi-device`
-(the device's name and the sender's address kept), and the journal ships to the site's
-`logging` (`logging:logs`). The events then outlive the controller that saw them.
+VM on **UDP 514** and turns off the controller's own capture (`this_controller`: while that is
+on, the devices ignore the address and port). On the VM, rsyslog passes each line into the
+journal tagged `unifi-device` (the device's name and the sender's address kept), and the journal
+ships to the site's `logging` (`logging:logs`). The events then outlive the controller that saw them.
 
 Like the firmware setting, the remote logging is set once the controller can be logged in to
-and re-applied on every update (also when the VM's address changed). The module test checks
+and re-applied on every update (also when the VM's address changed). The controller
+re-provisions the devices with it by itself (seen on Network 11.1); no reboot is needed. The module test checks
 both the relay and the setting. A site without `logging` keeps the lines in the VM's journal
 until logging is installed. In Grafana: `{host="unifi-os", unit="rsyslog.service"}`.
 

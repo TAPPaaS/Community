@@ -9,7 +9,10 @@
 #   rsyslogd.enabled = true     The devices' syslog goes to this module's VM,
 #   rsyslogd.ip = <the VM>      UDP 514, whose relay passes it into the VM's
 #   rsyslogd.port = 514         journal and on to the site's logging. Otherwise
-#                               device events stay on the devices.
+#   rsyslogd.this_controller    device events stay on the devices. With
+#     = false                   this_controller on (the controller's own log
+#                               capture, on by default) the devices ignore ip
+#                               and port and send nothing to the VM.
 #
 # Each run reads the controller's settings and writes only what differs, then
 # reads them back. It logs in as the local admin in the credentials file
@@ -46,7 +49,7 @@ while [[ $# -gt 0 ]]; do
         --check) CHECK=1; shift ;;
         --syslog-ip) SYSLOG_IP="${2:-}"; shift 2 ;;
         --instance) INSTANCE="${2:-}"; shift 2 ;;
-        -h|--help) sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) error "controller-settings.sh: unknown argument: $1"; exit 1 ;;
     esac
 done
@@ -69,7 +72,7 @@ fi
 # The settings TAPPaaS keeps: {"<setting key>": {<field>: <value>, ...}}.
 WANT='{"mgmt": {"auto_upgrade": false}}'
 if [[ "${SYSLOG_IP}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
-    WANT="$(jq -c --arg ip "${SYSLOG_IP}" '. + {rsyslogd: {enabled: true, ip: $ip, port: 514}}' <<<"${WANT}")"
+    WANT="$(jq -c --arg ip "${SYSLOG_IP}" '. + {rsyslogd: {enabled: true, this_controller: false, ip: $ip, port: 514}}' <<<"${WANT}")"
 else
     warn "  controller settings: no address for the device syslog (${SYSLOG_IP:-none found}) — device events stay on the devices; pass --syslog-ip"
     [[ "${CHECK}" -eq 0 ]] || SYSLOG_MISSING=1

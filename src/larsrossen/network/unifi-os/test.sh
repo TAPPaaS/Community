@@ -81,6 +81,11 @@ if vm "systemctl is-active --quiet rsyslog && test -f /etc/rsyslog.d/10-tappaas-
 else
     no "device syslog relay is not listening on UDP 514 — update the module"
 fi
+if [[ -n "$(vm "journalctl -t unifi-device --since -1d -q -n 1 --no-pager" 2>/dev/null)" ]]; then
+    ok "device syslog arrives (a unifi-device line in the last day)"
+else
+    info "  - no unifi-device line in the VM's journal in the last day: no devices adopted, or the controller's remote logging is not set yet (credentials)"
+fi
 
 # No `curl -f` on either probe below: --fail exits 22 on any 4xx while still
 # printing the code via -w, so `|| echo 000` appended to it and the accepted

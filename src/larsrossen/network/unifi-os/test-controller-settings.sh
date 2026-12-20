@@ -35,7 +35,7 @@ EOF
 fresh() {
     cat > "${STUB_STATE}" <<'EOF'
 {"data":[{"_id":"m1","key":"mgmt","auto_upgrade":true,"auto_upgrade_hour":3,"x_api_token":"t"},
-         {"_id":"r1","key":"rsyslogd","enabled":false,"port":514}]}
+         {"_id":"r1","key":"rsyslogd","enabled":false,"this_controller":true,"this_controller_encrypted_only":true,"port":514}]}
 EOF
     rm -f "${STUB_PUTS}"
 }
@@ -73,10 +73,12 @@ fresh
 out="$(bash "${S}" --check --syslog-ip 10.0.0.81 2>&1)"; rc=$?
 ck "--check with remote logging off: rc 1" "1" "${rc}"
 ck "…names it" "yes" "$(has 'rsyslogd.enabled is false, wanted true' "${out}")"
+ck "…and the controller's own capture on" "yes" "$(has 'rsyslogd.this_controller is true, wanted false' "${out}")"
 ck "…and the address it lacks" "yes" "$(has 'rsyslogd.ip is unset, wanted "10.0.0.81"' "${out}")"
 out="$(bash "${S}" --syslog-ip 10.0.0.81 2>&1)"; rc=$?
 ck "set with a syslog address: rc 0" "0" "${rc}"
 ck "…remote logging on, to the VM, UDP 514" '[true,"10.0.0.81",514]' "$(jq -c '[.data[] | select(.key == "rsyslogd") | .enabled, .ip, .port]' "${STUB_STATE}")"
+ck "…not to the controller's own capture" "false" "$(field rsyslogd this_controller)"
 ck "…one PUT per setting" "PUT /rest/setting/mgmt/m1,PUT /rest/setting/rsyslogd/r1" "$(paste -sd, "${STUB_PUTS}")"
 ck "--check now: rc 0" "0" "$(bash "${S}" --check --syslog-ip 10.0.0.81 >/dev/null 2>&1; echo $?)"
 rm -f "${STUB_PUTS}"
