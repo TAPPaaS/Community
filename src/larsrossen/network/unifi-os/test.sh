@@ -123,6 +123,11 @@ if out="$(bash "${HERE}/test-controller-settings.sh" 2>&1)"; then
 else
     no "controller-settings.sh's offline tests fail:"; grep -E '✗' <<<"${out}" | head -5 >&2
 fi
+if out="$(bash "${HERE}/test-console-url.sh" 2>&1)"; then
+    ok "console-url.sh's offline tests pass ($(grep -oE '[0-9]+ passed' <<<"${out}" | head -1))"
+else
+    no "console-url.sh's offline tests fail:"; grep -E '✗' <<<"${out}" | head -5 >&2
+fi
 CRED="/home/tappaas/.unifi-os-credentials.txt"
 URL="$(awk -F= '$1 == "url" { sub(/^[^=]*=/, ""); print; exit }' "${CRED}" 2>/dev/null)"
 if [[ -z "$(awk -F= '$1 == "password" { sub(/^[^=]*=/, ""); print; exit }' "${CRED}" 2>/dev/null)" ]]; then

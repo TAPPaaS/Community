@@ -75,18 +75,26 @@ vm "exit 0" 2>/dev/null || die "SSH to tappaas@${IP} not available"
 # setup-credentials.sh, and that unifi-controller reads. Ensured on EVERY
 # run (incl. the idempotent path); never overwrites an operator-populated file.
 readonly UOS_CRED="/home/tappaas/.unifi-os-credentials.txt"
-DOMAIN="$(get_variant_config "" 2>/dev/null | jq -r '.domain // empty' || true)"
-PROXY_DOMAIN="$(get_config_value 'proxyDomain' "${VMNAME}${DOMAIN:+.${DOMAIN}}")"
-# The console listens on 11443, NOT 443 — a bare https://<name> is unreachable.
-# Only use the friendly name if it actually resolves (the network:proxy route and
-# its DNS record may not exist yet); otherwise address the VM directly on 11443.
-UOS_DIRECT_URL="https://${IP}:11443"
-if [[ -n "${PROXY_DOMAIN}" ]] && getent hosts "${PROXY_DOMAIN}" >/dev/null 2>&1; then
-    UOS_API_URL="https://${PROXY_DOMAIN}"
+# The friendly name is the one network:proxy publishes for this module (an
+# explicit proxyDomain, else <vmname>.<environment domain>). The console listens
+# on 11443, NOT 443, so the name is advertised only when Caddy routes it to this
+# VM's 11443 (lib/console-url.sh): the route may not exist yet, and under a
+# wildcard DNS record the name resolves either way. Otherwise the VM directly.
+# shellcheck source-path=SCRIPTDIR source=lib/console-url.sh
+. "${SCRIPT_DIR}/lib/console-url.sh"
+ENVIRONMENT="$(get_config_value 'environment' '')"
+MODULE_CFG="$(cat "${CONFIG_DIR:-/home/tappaas/config}/${MODULE}.json" 2>/dev/null || echo '{}')"
+if declare -F module_public_domain >/dev/null; then
+    PROXY_DOMAIN="$(module_public_domain "${VMNAME}" "${ENVIRONMENT}" "${MODULE_CFG}")"
 else
-    [[ -n "${PROXY_DOMAIN}" ]] && debug "  ${PROXY_DOMAIN} does not resolve yet — using the direct URL"
-    UOS_API_URL="${UOS_DIRECT_URL}"
+    DOMAIN="$(get_variant_config "${ENVIRONMENT}" 2>/dev/null | jq -r '.domain // empty' || true)"
+    PROXY_DOMAIN="$(jq -r '.config["network:proxy"].proxyDomain // .proxyDomain // empty' <<<"${MODULE_CFG}")"
+    [[ -n "${PROXY_DOMAIN}" || -z "${DOMAIN}" ]] || PROXY_DOMAIN="${VMNAME}.${DOMAIN}"
 fi
+UOS_DIRECT_URL="https://${IP}:11443"
+UOS_API_URL="$(uos_console_url "${PROXY_DOMAIN}" "${VMNAME}" 11443 "${UOS_DIRECT_URL}")"
+[[ -z "${PROXY_DOMAIN}" || "${UOS_API_URL}" != "${UOS_DIRECT_URL}" ]] \
+    || debug "  Caddy has no route for ${PROXY_DOMAIN} to ${VMNAME}:11443 yet — using the direct URL"
 ensure_cred_file() {
     [[ -f "${UOS_CRED}" ]] && { debug "  credentials file present: ${UOS_CRED} (left untouched)"; return 0; }
     cat > "${UOS_CRED}" <<EOF
