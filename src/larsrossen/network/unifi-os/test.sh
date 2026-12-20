@@ -14,6 +14,8 @@
 #   - the device syslog relay listens (rsyslog, UDP 514 → the VM's journal)
 #   - (once credentials are set) device auto-upgrade is off on the controller,
 #     and its remote logging sends the devices' syslog to the relay
+#   - (once credentials are set) the read-only views: the controller's settings
+#     and each device's firmware, with the upgrades the controller offers
 #
 # Usage: test.sh <module-name>
 #
@@ -166,6 +168,20 @@ elif switch-manager list --json 2>/dev/null | jq -e --arg u "${URL}" '.controlle
         ok "controller settings as TAPPaaS keeps them (device auto-upgrade off, device syslog to ${IP}:514)"
     else
         no "controller settings differ (above) — update the module, or run ${HERE}/controller-settings.sh"
+    fi
+    # The read-only views (capabilities settings and firmware), on the same session.
+    UC="${HERE}/controller/unifi-controller/unifi-controller"
+    if s="$("${UC}" settings --ip "${URL}")" && jq -e '.autoUpgrade' >/dev/null 2>&1 <<<"${s}"; then
+        ok "settings view: $(jq -r '"device auto-upgrade \(if .autoUpgrade.enabled == false then "off" elif .autoUpgrade.enabled then "on" else "unset" end), device syslog \(if .syslog.enabled then "to \(.syslog.ip):\(.syslog.port)" else "off" end) (this_controller \(.syslog.thisController)), spanning tree \(.settings.global_switch.stp_version // "unset")"' <<<"${s}")"
+    else
+        no "settings view: the controller's settings could not be read"
+    fi
+    if f="$("${UC}" firmware --ip "${URL}")" && jq -e '.devices' >/dev/null 2>&1 <<<"${f}"; then
+        ok "firmware view: $(jq -r '"\(.devices | length) device(s), \(.upgradable | length) with an upgrade offered"' <<<"${f}")"
+        jq -r '.devices | to_entries[] | "  - \(.key) (\(.value.model // "?")): \(.value.firmware // "?")\(if .value.upgradable then " → \(.value.upgradeTo // "a newer one") offered" else "" end)"' <<<"${f}" \
+            | while IFS= read -r l; do info "${l}"; done
+    else
+        no "firmware view: the devices' firmware could not be read"
     fi
 else
     no "switch-manager has no controller at ${URL} — run ${HERE}/register-controller.sh ${MODULE}"
