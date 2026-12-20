@@ -50,6 +50,17 @@ through the UniFi OS API.
   this module shares the first one's login and is registered with `switch-manager` only
   when its address is the one that file names.
 
+## Device firmware
+
+The module keeps the controller's **device auto-upgrade off** (`mgmt.auto_upgrade = false`).
+Left on, UniFi OS upgrades and reboots the switches on its own schedule; a switch carrying a
+Proxmox cluster's links then takes the cluster's quorum with it. Upgrade device firmware by
+hand, one switch at a time, when the cluster can spare it.
+
+The setting is applied as soon as the controller can be logged in to (`setup-credentials.sh`)
+and on every update of the module after that, which turns it back off if it was switched on
+in the UniFi UI. `controller-settings.sh --check` reports it; the module test runs that check.
+
 ## Access (internal only)
 
 `network:proxy` publishes the friendly name **`https://unifi-os.<domain>`** (split-horizon

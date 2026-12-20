@@ -110,6 +110,9 @@ ensure_cred_file
 # This instance as a controller of switch-manager (ADR-035 D6), on every run —
 # the idempotent path below exits early. Once its credentials are set.
 "${SCRIPT_DIR}/register-controller.sh" "${MODULE}" || warn "  ${MODULE}: not registered with switch-manager (see above)"
+# The controller settings TAPPaaS keeps (device auto-upgrade off), on every run
+# once there is a local admin to log in as.
+"${SCRIPT_DIR}/controller-settings.sh" || warn "  ${MODULE}: controller settings are not as TAPPaaS keeps them (see above)"
 
 # ── Idempotency: skip if already at the pinned version ───────────────
 CURRENT="$(vm "cat ${MARKER} 2>/dev/null" || true)"

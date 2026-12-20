@@ -11,6 +11,7 @@
 #   - unifi-controller is linked, recorded in control-plane.json, passes its
 #     offline tests, and (once credentials are set) is switch-manager's
 #     controller for this UniFi OS and can log in (ADR-035 D5, D6)
+#   - (once credentials are set) device auto-upgrade is off on the controller
 #
 # Usage: test.sh <module-name>
 #
@@ -108,6 +109,11 @@ if out="$(bash "${HERE}/test-register-controller.sh" 2>&1)"; then
 else
     no "register-controller.sh's offline tests fail:"; grep -E '✗' <<<"${out}" | head -5 >&2
 fi
+if out="$(bash "${HERE}/test-controller-settings.sh" 2>&1)"; then
+    ok "controller-settings.sh's offline tests pass ($(grep -oE '[0-9]+ passed' <<<"${out}" | head -1))"
+else
+    no "controller-settings.sh's offline tests fail:"; grep -E '✗' <<<"${out}" | head -5 >&2
+fi
 CRED="/home/tappaas/.unifi-os-credentials.txt"
 URL="$(awk -F= '$1 == "url" { sub(/^[^=]*=/, ""); print; exit }' "${CRED}" 2>/dev/null)"
 if [[ -z "$(awk -F= '$1 == "password" { sub(/^[^=]*=/, ""); print; exit }' "${CRED}" 2>/dev/null)" ]]; then
@@ -118,6 +124,11 @@ elif switch-manager list --json 2>/dev/null | jq -e --arg u "${URL}" '.controlle
         ok "unifi-controller logs in to ${URL}"
     else
         no "unifi-controller cannot log in to ${URL} — check ${CRED} (a LOCAL admin)"
+    fi
+    if bash "${HERE}/controller-settings.sh" --check; then
+        ok "controller settings as TAPPaaS keeps them (device auto-upgrade off)"
+    else
+        no "controller settings differ (above) — update the module, or run ${HERE}/controller-settings.sh"
     fi
 else
     no "switch-manager has no controller at ${URL} — run ${HERE}/register-controller.sh ${MODULE}"

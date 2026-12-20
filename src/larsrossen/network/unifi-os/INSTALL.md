@@ -50,8 +50,12 @@ UniFi OS Server has **no default credentials**; the admin account is created int
    # prompts for the local-admin username + password (password hidden), validates them
    # via /api/auth/login, and writes url/username/password to
    # /home/tappaas/.unifi-os-credentials.txt (chmod 600), then registers this instance
-   # with switch-manager. Re-run anytime to rotate/verify. Another instance: --instance <name>.
+   # with switch-manager and turns device auto-upgrade off on the controller.
+   # Re-run anytime to rotate/verify. Another instance: --instance <name>.
    ```
+
+   > Device auto-upgrade is off from this step on, and every update of the module puts it
+   > back off if it was turned on: see *Device firmware* in [README.md](./README.md).
 
    > Why a separate step: the admin only exists after the interactive owner setup above, so
    > the credentials can't be captured during install. Install pre-creates the empty 0600
