@@ -81,10 +81,23 @@ if vm "systemctl is-active --quiet rsyslog && test -f /etc/rsyslog.d/10-tappaas-
 else
     no "device syslog relay is not listening on UDP 514 — update the module"
 fi
-if [[ -n "$(vm "journalctl -t unifi-device --since -1d -q -n 1 --no-pager" 2>/dev/null)" ]]; then
-    ok "device syslog arrives (a unifi-device line in the last day)"
+# Device syslog arriving: a warning, never a failure (a quiet site sends
+# little, and a site may have no devices yet). Counted from the relay's start,
+# which an update that changes it restarts: a line since then passes; none
+# after UOS_SYSLOG_WAIT_MIN minutes (default 30) is a warning. sudo: only the
+# system journal holds the relay's lines.
+SYSLOG_WAIT_MIN="${UOS_SYSLOG_WAIT_MIN:-30}"
+# shellcheck disable=SC2016 # expands on the VM
+read -r last_line relay_up now < <(vm 'l="$(sudo journalctl -t unifi-device -n 1 -q --no-pager -o short-unix 2>/dev/null | awk "{print int(\$1)}")"
+    u="$(date -d "$(systemctl show rsyslog -p ActiveEnterTimestamp --value)" +%s 2>/dev/null)"
+    echo "${l:-0} ${u:-0} $(date +%s)"' 2>/dev/null) || true
+last_line="${last_line:-0}"; relay_up="${relay_up:-0}"; now="${now:-0}"
+if [[ "${relay_up}" -gt 0 && "${last_line}" -ge "${relay_up}" ]]; then
+    ok "device syslog arrives (last line $(( (now - last_line) / 60 )) min ago)"
+elif [[ "${relay_up}" -gt 0 && $(( now - relay_up )) -lt $(( SYSLOG_WAIT_MIN * 60 )) ]]; then
+    info "  - no device syslog line yet; the relay started $(( (now - relay_up) / 60 )) min ago (expected within ${SYSLOG_WAIT_MIN} min)"
 else
-    info "  - no unifi-device line in the VM's journal in the last day: no devices adopted, or the controller's remote logging is not set yet (credentials)"
+    warn "  no device syslog line in the ${SYSLOG_WAIT_MIN}+ min since the relay started — check controller-settings.sh --check and that the devices reach ${IP} on UDP 514"
 fi
 
 # No `curl -f` on either probe below: --fail exits 22 on any 4xx while still
