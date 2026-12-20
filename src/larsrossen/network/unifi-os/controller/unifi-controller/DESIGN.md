@@ -7,6 +7,12 @@
   (`interrogate --controller` → `plugin_controller_interrogate`, `apply` →
   `plugin_apply` with `SWITCH_DESIRED`, `ap-interrogate` → `plugin_ap_interrogate`,
   `ap-apply` → `plugin_ap_apply`, `check-access` → `plugin_check_access`).
+- **Read-only capabilities `settings` and `firmware`:** verbs the entry point answers
+  itself (`plugin_settings`, `plugin_firmware`), since the shim maps only the contract's
+  fixed verbs. `settings` reads `/rest/setting` (keys `mgmt`, `rsyslogd`,
+  `global_switch`, without `_id`, `site_id`, `key` and any `x_` field: `x_api_token`
+  changes on every save); `firmware` reads `/stat/device` (`version`, `upgradable`,
+  `upgrade_to_firmware`) of adopted devices. Neither writes.
 - **One login per run:** the manager passes `--session DIR`; the cookie jar and the CSRF
   token are kept there for the rest of its run.
 - **API notes** (UniFi OS / Network 10.x): port overrides on the device

@@ -1,7 +1,7 @@
 {
   "description": "UniFi OS Server — self-hosted UniFi OS (Network etc.) on Debian 13; the management plane that adopts UniFi switches and APs (ADR-008 Stage 5, #339)",
   "stack": "infrastructure",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "appVersion": "5.0.6",
   "releaseDate": "2026-12-20",
   "maintainer": "@larsrossen",

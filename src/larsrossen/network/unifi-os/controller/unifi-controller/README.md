@@ -22,7 +22,15 @@ unifi-controller check-access --ip <controller>
 unifi-controller interrogate --controller <name> --ip <controller>
 unifi-controller apply --switch <name> [--desired FILE] [--changes-json JSON]
 unifi-controller ap-interrogate --ap <name> --ip <controller>
+unifi-controller settings --ip <controller>
+unifi-controller firmware --ip <controller>
 ```
+
+- **What it reads only:** `settings` — what the controller is set to: device auto-upgrade,
+  the device syslog (on, address, port, `this_controller`) and the site's switching settings
+  (spanning tree, exclusions), without secret-like (`x_`) fields. `firmware` — per adopted
+  device: its model, the firmware it runs, and the upgrade the controller offers, if any.
+  Neither changes the controller, nor starts an upgrade.
 
 The managers call it; an operator uses `switch-manager` and `ap-manager`. It ships with
 the `unifi-os` module, which installs the UniFi OS controller itself: installing or

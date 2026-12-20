@@ -411,6 +411,57 @@ ck "VLAN 1 is never retired"                       "0:" "${r}:$(cat "${RLOG}")"
 ck "an empty delta retires nothing"                "0:" "${r}:$(cat "${RLOG}")"
 rm -f "${RLOG}"
 
+# Capabilities settings and firmware: read only, from stubbed answers. Any call
+# other than a GET is recorded, and must not happen.
+WLOG="$(mktemp)"
+_unifi_send() { echo "$1 $2" >> "${WLOG}"; echo '{"meta":{"rc":"ok"}}'; }
+_unifi_get() {
+    case "$1" in
+        /rest/setting) cat <<'JSON'
+{"data":[{"_id":"m1","site_id":"s","key":"mgmt","auto_upgrade":false,"auto_upgrade_hour":3,"x_api_token":"secret","x_ssh_password":"pw","led_enabled":true},
+         {"_id":"r1","key":"rsyslogd","enabled":true,"this_controller":false,"ip":"10.0.0.81","port":514},
+         {"_id":"g1","key":"global_switch","stp_version":"rstp","switch_exclusions":["aa:bb:cc:dd:ee:01"],"dhcp_snoop":false},
+         {"_id":"o1","key":"ntp","ntp_server_1":"pool.ntp.org"}]}
+JSON
+        ;;
+    esac
+}
+S="$(plugin_settings)"; r=$?
+ck "settings: read"                               "0" "${r}"
+ck "…device auto-upgrade"                         '{"enabled":false,"hour":3}' "$(jq -c .autoUpgrade <<<"${S}")"
+ck "…the device syslog, this_controller"          '{"enabled":true,"thisController":false,"ip":"10.0.0.81","port":514}' "$(jq -c .syslog <<<"${S}")"
+ck "…the switching settings"                      '"rstp"' "$(jq -c .settings.global_switch.stp_version <<<"${S}")"
+ck "…only the settings TAPPaaS reads"             '["global_switch","mgmt","rsyslogd"]' "$(jq -c '.settings | keys' <<<"${S}")"
+ck "…no x_ field, no id"                          "0" "$(jq '[.settings[] | keys[] | select(startswith("x_") or . == "_id" or . == "site_id")] | length' <<<"${S}")"
+ck "…the rest of a setting kept"                  "true" "$(jq .settings.mgmt.led_enabled <<<"${S}")"
+_unifi_get() { [[ "$1" == /rest/setting ]] && echo '{"data":[{"key":"mgmt","auto_upgrade":true}]}'; }
+S="$(plugin_settings)"
+ck "settings: one the controller lacks is null"   'null null' "$(jq -c '.syslog.enabled, .settings.rsyslogd' <<<"${S}" | paste -sd' ' -)"
+_unifi_get() { return 0; }
+S="$(plugin_settings 2>/dev/null)"; r=$?
+ck "settings: no answer is rc 1, {}"              "1 {}" "${r} ${S}"
+
+_unifi_get() {
+    [[ "$1" == /stat/device ]] && cat <<'JSON'
+{"data":[{"name":"core-sw","mac":"aa:bb:cc:dd:ee:01","type":"usw","model":"USPM48","ip":"10.0.0.11","state":1,"adopted":true,
+          "version":"7.1.26.15869","upgradable":true,"upgrade_to_firmware":"7.2.123.16565"},
+         {"name":"","mac":"aa:bb:cc:dd:ee:02","type":"uap","model":"U7PG2","ip":"10.0.0.12","state":0,"adopted":true,
+          "version":"6.6.77.15402","upgradable":false,"upgrade_to_firmware":"6.6.77.15402"},
+         {"name":"new-ap","mac":"aa:bb:cc:dd:ee:03","type":"uap","model":"U6LR","state":1,"adopted":false,"version":"6.5.0"}]}
+JSON
+}
+F="$(plugin_firmware)"; r=$?
+ck "firmware: read"                               "0" "${r}"
+ck "…adopted devices only, unnamed by MAC"        '["aa:bb:cc:dd:ee:02","core-sw"]' "$(jq -c '.devices | keys' <<<"${F}")"
+ck "…model, firmware, the upgrade offered"        '["USPM48","7.1.26.15869",true,"7.2.123.16565"]' "$(jq -c '.devices["core-sw"] | [.model, .firmware, .upgradable, .upgradeTo]' <<<"${F}")"
+ck "…no upgrade offered: upgradeTo null"          '[false,null,false]' "$(jq -c '.devices["aa:bb:cc:dd:ee:02"] | [.upgradable, .upgradeTo, .connected]' <<<"${F}")"
+ck "…the list of upgradable devices"              '["core-sw"]' "$(jq -c .upgradable <<<"${F}")"
+_unifi_get() { return 0; }
+F="$(plugin_firmware 2>/dev/null)"; r=$?
+ck "firmware: no answer is rc 1, {}"              "1 {}" "${r} ${F}"
+ck "settings and firmware change nothing"         "" "$(cat "${WLOG}")"
+rm -f "${WLOG}"
+
 echo ""
 echo "test-unifi-controller: ${PASS} passed, ${FAIL} failed"
 [[ "${FAIL}" -eq 0 ]]

@@ -2,7 +2,7 @@
   "contracts": ["switch/1", "ap/1"],
   "vendors": ["unifi"],
   "arch": "controller",
-  "capabilities": ["vlans", "lag", "park", "ap"],
+  "capabilities": ["vlans", "lag", "park", "ap", "settings", "firmware"],
   "module": "unifi-os",
   "credentials": "/home/tappaas/.unifi-os-credentials.txt"
 }

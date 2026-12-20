@@ -4,5 +4,34 @@
 # ap-manager (ap/1). The vendor logic is unifi.sh; tappaas-cicd's controller shim
 # (lib/controller-shim.sh, linked into ~/bin) turns it into the contract's verbs.
 # See README.md, and `unifi-controller --help`. TAPPAAS_LIB: where the shim is.
+#
+# Two read-only verbs it answers itself (capabilities settings and firmware;
+# the shim does not know them):
+#   settings [--ip IP]   what the controller is set to (JSON)
+#   firmware [--ip IP]   per adopted device: model, firmware, upgrade offered (JSON)
+# Options as the shim's: --credentials FILE, --session DIR, --config-dir DIR,
+# --debug. Exit 0 read, 1 the controller could not be read, 2 bad usage.
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+case "${1:-}" in
+    settings|firmware)
+        verb="$1"; shift
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                --ip) shift 2 ;;   # the credentials file carries the controller's URL
+                --credentials) export CONTROLLER_CREDENTIALS="${2:-}"; shift 2 ;;
+                --session) export UNIFI_SESSION="${2:-}"; shift 2 ;;
+                --config-dir) export CONFIG_DIR="${2:-}"; shift 2 ;;
+                --debug) export TAPPAAS_DEBUG=1; shift ;;
+                -h|--help) sed -n '8,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+                *) echo "unifi-controller ${verb}: unknown option $1" >&2; exit 2 ;;
+            esac
+        done
+        # shellcheck source=/home/tappaas/bin/common-install-routines.sh disable=SC1091
+        . "${TAPPAAS_BIN:-/home/tappaas/bin}/common-install-routines.sh" 2>/dev/null || true
+        # shellcheck source=unifi.sh
+        . "${UNIFI_PLUGIN:-${here}/unifi.sh}"
+        "plugin_${verb}"
+        exit $?
+        ;;
+esac
 exec bash "${TAPPAAS_LIB:-/home/tappaas/bin}/controller-shim.sh" --plugin "${here}/unifi.sh" --contract "${here}/contract.json" "$@"

@@ -147,6 +147,54 @@ plugin_check_access() {
     fi
 }
 
+# ── Capability settings: what the controller is set to ──────────────
+# Reads, never changes. The settings TAPPaaS keeps (controller-settings.sh:
+# mgmt for device auto-upgrade, rsyslogd for the device syslog) and the
+# site-wide switching ones (global_switch: spanning tree, exclusions), as the
+# controller holds them, without its own keys (_id, site_id, key) and without
+# any x_ field (secret-like, and x_api_token changes on every save):
+#   {site, autoUpgrade: {enabled, hour}, syslog: {enabled, thisController, ip, port},
+#    settings: {mgmt: {…}|null, rsyslogd: {…}|null, global_switch: {…}|null}}
+plugin_settings() {
+    _unifi_login || { echo "{}"; return 1; }
+    local s
+    s=$(_unifi_get /rest/setting)
+    [[ -n "${s}" ]] || { _unifi_warn "no settings from the controller"; echo "{}"; return 1; }
+    jq -c --arg site "${UNIFI_SITE}" '
+        def clean: with_entries(select((.key | IN("_id", "site_id", "key")) or (.key | startswith("x_")) | not));
+        def one($k): ([(.data // [])[] | select(.key == $k)][0] // null) | if . == null then null else clean end;
+        # $o[$k], not $o.k // null: `//` would turn a false into null.
+        def f($o; $k): if $o == null then null else $o[$k] end;
+        one("mgmt") as $m | one("rsyslogd") as $r
+        | {site: $site,
+           autoUpgrade: {enabled: f($m; "auto_upgrade"), hour: f($m; "auto_upgrade_hour")},
+           syslog: {enabled: f($r; "enabled"), thisController: f($r; "this_controller"),
+                    ip: f($r; "ip"), port: f($r; "port")},
+           settings: {mgmt: $m, rsyslogd: $r, global_switch: one("global_switch")}}' <<<"${s}"
+}
+
+# ── Capability firmware: what each adopted device runs ──────────────
+# Reads, never changes (no upgrade is started). Per adopted device: its model,
+# the firmware it runs, and whether the controller offers an upgrade, to which:
+#   {devices: {<name>: {mac, type, model, ip, connected, firmware, upgradable, upgradeTo}},
+#    upgradable: [<name>…]}
+# A device without a name is listed by its MAC.
+plugin_firmware() {
+    _unifi_login || { echo "{}"; return 1; }
+    local devs
+    devs=$(_unifi_get /stat/device)
+    [[ -n "${devs}" ]] || { _unifi_warn "no device list from the controller"; echo "{}"; return 1; }
+    jq -n --slurpfile d <(printf '%s' "${devs}") '
+        [ ($d[0].data // [])[] | select(.adopted != false)
+          | {key: ((.name // "") | if . == "" then null else . end) // .mac,
+             value: {mac: (.mac // null), type: (.type // null), model: (.model // null), ip: (.ip // null),
+                     connected: (.state == 1), firmware: (.version // null),
+                     upgradable: (.upgradable == true),
+                     upgradeTo: (if .upgradable == true then ((.upgrade_to_firmware // "") | if . == "" then null else . end) else null end)}} ]
+        | from_entries
+        | {devices: ., upgradable: [to_entries[] | select(.value.upgradable) | .key]}'
+}
+
 # ── Contract: interrogate <name> <mgmt_ip> ──────────────────────────
 # Emit the device's live state in switch-manager's actual-switch shape:
 #   {vendor,model,managementIp,ports:{ "<idx>": {mode,nativeVlan,taggedVlans,...} }}
