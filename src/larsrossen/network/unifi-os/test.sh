@@ -129,6 +129,11 @@ else
     no "console-url.sh's offline tests fail:"; grep -E '✗' <<<"${out}" | head -5 >&2
 fi
 CRED="/home/tappaas/.unifi-os-credentials.txt"
+# One login for the controller checks below: UniFi OS refuses logins that come
+# in quick succession (HTTP 429), and check-access and controller-settings.sh
+# each logged in. unifi.sh keeps the session's cookie in UNIFI_SESSION.
+UNIFI_SESSION="$(mktemp -d)"; export UNIFI_SESSION
+trap 'rm -rf "${UNIFI_SESSION}"' EXIT
 URL="$(awk -F= '$1 == "url" { sub(/^[^=]*=/, ""); print; exit }' "${CRED}" 2>/dev/null)"
 if [[ -z "$(awk -F= '$1 == "password" { sub(/^[^=]*=/, ""); print; exit }' "${CRED}" 2>/dev/null)" ]]; then
     info "  - no credentials yet (setup-credentials.sh): not a switch-manager controller yet"
