@@ -11,7 +11,9 @@
 #   - unifi-controller is linked, recorded in control-plane.json, passes its
 #     offline tests, and (once credentials are set) is switch-manager's
 #     controller for this UniFi OS and can log in (ADR-035 D5, D6)
-#   - (once credentials are set) device auto-upgrade is off on the controller
+#   - the device syslog relay listens (rsyslog, UDP 514 → the VM's journal)
+#   - (once credentials are set) device auto-upgrade is off on the controller,
+#     and its remote logging sends the devices' syslog to the relay
 #
 # Usage: test.sh <module-name>
 #
@@ -73,6 +75,13 @@ else
     no "uosserver service not active"
 fi
 
+# Device syslog relay: rsyslog with the module's file, listening on UDP 514.
+if vm "systemctl is-active --quiet rsyslog && test -f /etc/rsyslog.d/10-tappaas-unifi-devices.conf && ss -Hlun 'sport = :514' | grep -q ." 2>/dev/null; then
+    ok "device syslog relay listens on UDP 514 (into the journal)"
+else
+    no "device syslog relay is not listening on UDP 514 — update the module"
+fi
+
 # No `curl -f` on either probe below: --fail exits 22 on any 4xx while still
 # printing the code via -w, so `|| echo 000` appended to it and the accepted
 # pre-auth answer arrived as the nonsense "401000". Plain -s keeps curl's exit
@@ -125,8 +134,8 @@ elif switch-manager list --json 2>/dev/null | jq -e --arg u "${URL}" '.controlle
     else
         no "unifi-controller cannot log in to ${URL} — check ${CRED} (a LOCAL admin)"
     fi
-    if bash "${HERE}/controller-settings.sh" --check; then
-        ok "controller settings as TAPPaaS keeps them (device auto-upgrade off)"
+    if bash "${HERE}/controller-settings.sh" --check --syslog-ip "${IP}"; then
+        ok "controller settings as TAPPaaS keeps them (device auto-upgrade off, device syslog to ${IP}:514)"
     else
         no "controller settings differ (above) — update the module, or run ${HERE}/controller-settings.sh"
     fi

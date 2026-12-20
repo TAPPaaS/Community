@@ -110,9 +110,51 @@ ensure_cred_file
 # This instance as a controller of switch-manager (ADR-035 D6), on every run —
 # the idempotent path below exits early. Once its credentials are set.
 "${SCRIPT_DIR}/register-controller.sh" "${MODULE}" || warn "  ${MODULE}: not registered with switch-manager (see above)"
-# The controller settings TAPPaaS keeps (device auto-upgrade off), on every run
-# once there is a local admin to log in as.
-"${SCRIPT_DIR}/controller-settings.sh" || warn "  ${MODULE}: controller settings are not as TAPPaaS keeps them (see above)"
+# ── Device syslog relay: UDP 514 on this VM → its journal → the site's logging ──
+# UniFi devices send plain UDP syslog; logging's receivers take TCP from the
+# firewall and the nodes only. So the VM takes the devices' lines (rsyslog,
+# files/rsyslog-unifi-devices.conf) and its journal ships them (logging:logs).
+# On every run: a changed file is checked by rsyslogd -N1 before the restart,
+# and an invalid one is put back as it was.
+ensure_syslog_relay() {
+    local b64 out
+    b64="$(base64 < "${SCRIPT_DIR}/files/rsyslog-unifi-devices.conf" | tr -d '\n')"
+    out="$(vm "sudo bash -s" 2>&1 <<EOF
+set -eu
+export DEBIAN_FRONTEND=noninteractive
+if ! command -v rsyslogd >/dev/null; then
+    apt-get install -y -qq rsyslog >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq rsyslog >/dev/null; }
+fi
+f=/etc/rsyslog.d/10-tappaas-unifi-devices.conf
+new="\$(mktemp)"; echo '${b64}' | base64 -d > "\${new}"
+if cmp -s "\${new}" "\${f}"; then
+    rm -f "\${new}"
+    systemctl is-active --quiet rsyslog || systemctl restart rsyslog
+    echo unchanged; exit 0
+fi
+old=""; if [ -f "\${f}" ]; then old="\$(mktemp)"; cp "\${f}" "\${old}"; fi
+install -m 0644 "\${new}" "\${f}"; rm -f "\${new}"
+if ! check="\$(rsyslogd -N1 2>&1)"; then
+    if [ -n "\${old}" ]; then install -m 0644 "\${old}" "\${f}"; else rm -f "\${f}"; fi
+    echo "rsyslog refused the relay configuration: \$(tail -n 3 <<<"\${check}" | tr '\n' ' ')"; exit 1
+fi
+[ -z "\${old}" ] || rm -f "\${old}"
+systemctl enable --quiet rsyslog
+systemctl restart rsyslog
+echo changed
+EOF
+)" || { warn "  device syslog relay not set up on ${VMNAME}: ${out##*$'\n'}"; return 1; }
+    case "${out##*$'\n'}" in
+        changed) info "  ${GN}✓${CL} device syslog relay on ${VMNAME} (UDP 514 → journal → logging)" ;;
+        *)       debug "  ${GN}✓${CL} device syslog relay on ${VMNAME}: unchanged" ;;
+    esac
+}
+ensure_syslog_relay || true
+
+# The controller settings TAPPaaS keeps (device auto-upgrade off, device syslog
+# to this VM), on every run once there is a local admin to log in as.
+"${SCRIPT_DIR}/controller-settings.sh" --syslog-ip "${IP}" \
+    || warn "  ${MODULE}: controller settings are not as TAPPaaS keeps them (see above)"
 
 # ── Idempotency: skip if already at the pinned version ───────────────
 CURRENT="$(vm "cat ${MARKER} 2>/dev/null" || true)"

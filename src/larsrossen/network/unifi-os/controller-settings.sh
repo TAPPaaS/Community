@@ -6,6 +6,10 @@
 #                               says so. Left on, the controller upgrades and
 #                               reboots switches on its own schedule, and a
 #                               cluster whose links run through them loses quorum.
+#   rsyslogd.enabled = true     The devices' syslog goes to this module's VM,
+#   rsyslogd.ip = <the VM>      UDP 514, whose relay passes it into the VM's
+#   rsyslogd.port = 514         journal and on to the site's logging. Otherwise
+#                               device events stay on the devices.
 #
 # Each run reads the controller's settings and writes only what differs, then
 # reads them back. It logs in as the local admin in the credentials file
@@ -13,8 +17,11 @@
 # so it says so and changes nothing. update.sh runs it on every update and
 # setup-credentials.sh as soon as the login is stored; test.sh runs --check.
 #
-# Usage: controller-settings.sh [--check]
-#   --check   report only: exit 1 when a setting differs
+# Usage: controller-settings.sh [--check] [--syslog-ip IP] [--instance NAME]
+#   --check          report only: exit 1 when a setting differs
+#   --syslog-ip IP   where the devices send their syslog: the VM's address
+#                    (update.sh and test.sh know it). Without it, the address of
+#                    <vmname>.mgmt.internal of --instance (default unifi-os).
 # Exit: 0 as wanted (or set now, or no credentials yet); 1 differs or could not be set.
 #
 # UOS_CRED names the credentials file; UOS_PLUGIN the controller logic
@@ -26,15 +33,18 @@ if [[ -f /home/tappaas/bin/common-install-routines.sh ]]; then
     . /home/tappaas/bin/common-install-routines.sh
 fi
 command -v info >/dev/null 2>&1 || info() { echo "$*"; }
+command -v warn >/dev/null 2>&1 || warn() { echo "[Warning] $*" >&2; }
 command -v error >/dev/null 2>&1 || error() { echo "[Error] $*" >&2; }
 command -v debug >/dev/null 2>&1 || debug() { :; }
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-CHECK=0
+CHECK=0; SYSLOG_IP=""; INSTANCE="unifi-os"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --check) CHECK=1; shift ;;
-        -h|--help) sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --syslog-ip) SYSLOG_IP="${2:-}"; shift 2 ;;
+        --instance) INSTANCE="${2:-}"; shift 2 ;;
+        -h|--help) sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) error "controller-settings.sh: unknown argument: $1"; exit 1 ;;
     esac
 done
@@ -49,8 +59,19 @@ if [[ -z "$(cred url)" || -z "$(cred username)" || -z "$(cred password)" ]]; the
     exit 0
 fi
 
+if [[ -z "${SYSLOG_IP}" ]]; then
+    vmname="$(jq -r '.vmname // empty' "${CONFIG_DIR:-/home/tappaas/config}/${INSTANCE}.json" 2>/dev/null)"
+    SYSLOG_IP="$(getent ahostsv4 "${vmname:-${INSTANCE}}.mgmt.internal" 2>/dev/null | awk 'NR == 1 { print $1 }')"
+fi
+
 # The settings TAPPaaS keeps: {"<setting key>": {<field>: <value>, ...}}.
 WANT='{"mgmt": {"auto_upgrade": false}}'
+if [[ "${SYSLOG_IP}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+    WANT="$(jq -c --arg ip "${SYSLOG_IP}" '. + {rsyslogd: {enabled: true, ip: $ip, port: 514}}' <<<"${WANT}")"
+else
+    warn "  controller settings: no address for the device syslog (${SYSLOG_IP:-none found}) — device events stay on the devices; pass --syslog-ip"
+    [[ "${CHECK}" -eq 0 ]] || SYSLOG_MISSING=1
+fi
 
 _unifi_login || { error "  controller settings: cannot log in to the controller"; exit 1; }
 settings() { _unifi_get /rest/setting; }
@@ -95,4 +116,5 @@ while IFS= read -r key; do
     fi
     info "  ${GN:-}✓${CL:-} controller setting ${key}: $(jq -r 'to_entries | map("\(.key) = \(.value | tojson)") | join(", ")' <<<"${want}") (was: ${diff//$'\n'/; })"
 done < <(jq -r 'keys[]' <<<"${WANT}")
+[[ -z "${SYSLOG_MISSING:-}" ]] || rc=1
 exit "${rc}"

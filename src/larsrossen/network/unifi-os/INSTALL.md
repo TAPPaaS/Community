@@ -23,6 +23,7 @@ This automatically:
 - installs `podman` + the pinned UniFi OS Server release (MD5-verified, run unattended);
 - publishes the internal reverse-proxy name `unifi-os.<domain>` (zones `mgmt`/`home`/`work`,
   no internet);
+- runs a device syslog relay on the VM (rsyslog, UDP 514 → the VM's journal → `logging`);
 - creates a **credentials-file skeleton** for the API at
   `/home/tappaas/.unifi-os-credentials.txt` (chmod 600) — to be filled in post-install.
 
@@ -50,7 +51,8 @@ UniFi OS Server has **no default credentials**; the admin account is created int
    # prompts for the local-admin username + password (password hidden), validates them
    # via /api/auth/login, and writes url/username/password to
    # /home/tappaas/.unifi-os-credentials.txt (chmod 600), then registers this instance
-   # with switch-manager and turns device auto-upgrade off on the controller.
+   # with switch-manager, turns device auto-upgrade off on the controller and points
+   # its remote logging at the VM (device syslog → the site's logging).
    # Re-run anytime to rotate/verify. Another instance: --instance <name>.
    ```
 

@@ -133,6 +133,7 @@ UOS_CRED="${CRED}" "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/register-con
     || warn "  not registered with switch-manager (see above) — re-run: register-controller.sh ${INSTANCE}"
 
 # The first moment the controller can be logged in to: device auto-upgrade off
-# (controller-settings.sh), before the controller's own schedule runs.
-UOS_CRED="${CRED}" "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/controller-settings.sh" \
+# and device syslog to the VM (controller-settings.sh), before the controller's
+# own schedule runs.
+UOS_CRED="${CRED}" "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/controller-settings.sh" --instance "${INSTANCE}" \
     || warn "  controller settings not applied (see above) — re-run: controller-settings.sh"

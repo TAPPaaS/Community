@@ -54,6 +54,7 @@ ck "…and writes nothing" "0" "$(puts)"
 
 out="$(bash "${S}" 2>&1)"; rc=$?
 ck "set: rc 0" "0" "${rc}"
+ck "…without a syslog address, says so" "yes" "$(has 'no address for the device syslog' "${out}")"
 ck "…auto-upgrade is off" "false" "$(field mgmt auto_upgrade)"
 ck "…by one PUT of the mgmt setting" "PUT /rest/setting/mgmt/m1" "$(cat "${STUB_PUTS}")"
 ck "…the rest of the setting untouched" "3" "$(field mgmt auto_upgrade_hour)"
@@ -62,7 +63,21 @@ ck "…and said" "yes" "$(has 'auto_upgrade = false' "${out}")"
 rm -f "${STUB_PUTS}"
 bash "${S}" >/dev/null 2>&1; rc=$?
 ck "again: rc 0, nothing written" "0 0" "${rc} $(puts)"
-ck "--check now: rc 0" "0" "$(bash "${S}" --check >/dev/null 2>&1; echo $?)"
+ck "--check without a syslog address: rc 1 (device events would stay on the devices)" "1" "$(bash "${S}" --check >/dev/null 2>&1; echo $?)"
+
+fresh
+out="$(bash "${S}" --check --syslog-ip 10.0.0.81 2>&1)"; rc=$?
+ck "--check with remote logging off: rc 1" "1" "${rc}"
+ck "…names it" "yes" "$(has 'rsyslogd.enabled is false, wanted true' "${out}")"
+ck "…and the address it lacks" "yes" "$(has 'rsyslogd.ip is unset, wanted "10.0.0.81"' "${out}")"
+out="$(bash "${S}" --syslog-ip 10.0.0.81 2>&1)"; rc=$?
+ck "set with a syslog address: rc 0" "0" "${rc}"
+ck "…remote logging on, to the VM, UDP 514" '[true,"10.0.0.81",514]' "$(jq -c '[.data[] | select(.key == "rsyslogd") | .enabled, .ip, .port]' "${STUB_STATE}")"
+ck "…one PUT per setting" "PUT /rest/setting/mgmt/m1,PUT /rest/setting/rsyslogd/r1" "$(paste -sd, "${STUB_PUTS}")"
+ck "--check now: rc 0" "0" "$(bash "${S}" --check --syslog-ip 10.0.0.81 >/dev/null 2>&1; echo $?)"
+rm -f "${STUB_PUTS}"
+bash "${S}" --syslog-ip 10.0.0.82 >/dev/null 2>&1
+ck "a new VM address: only rsyslogd is written" "PUT /rest/setting/rsyslogd/r1 \"10.0.0.82\"" "$(cat "${STUB_PUTS}") $(field rsyslogd ip)"
 
 fresh
 out="$(STUB_REFUSE=mgmt bash "${S}" 2>&1)"; rc=$?

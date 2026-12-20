@@ -61,6 +61,19 @@ The setting is applied as soon as the controller can be logged in to (`setup-cre
 and on every update of the module after that, which turns it back off if it was switched on
 in the UniFi UI. `controller-settings.sh --check` reports it; the module test runs that check.
 
+## Device logs
+
+Switch and AP events (restarts, PoE changes, spanning-tree transitions, link state) leave the
+devices as syslog. The module points the controller's remote logging (`rsyslogd`) at its own
+VM on **UDP 514**, where rsyslog passes each line into the VM's journal tagged `unifi-device`
+(the device's name and the sender's address kept), and the journal ships to the site's
+`logging` (`logging:logs`). The events then outlive the controller that saw them.
+
+Like the firmware setting, the remote logging is set once the controller can be logged in to
+and re-applied on every update (also when the VM's address changed). The module test checks
+both the relay and the setting. A site without `logging` keeps the lines in the VM's journal
+until logging is installed. In Grafana: `{host="unifi-os", unit="rsyslog.service"}`.
+
 ## Access (internal only)
 
 `network:proxy` publishes the friendly name **`https://unifi-os.<domain>`** (split-horizon
@@ -75,6 +88,7 @@ DNS → Caddy → the VM's `:11443`, HTTPS upstream), with an access-list permit
 | `templates:debian` | OS prep (apt update/upgrade + qemu-guest-agent) |
 | `backup:vm` | Scheduled VM backup to PBS |
 | `network:proxy` | Internal-only reverse proxy for `unifi-os.<domain>` |
+| `logging:logs` (integrates with) | The VM's journal, device syslog included, in the site's logging |
 
 ## Sizing
 
